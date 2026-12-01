@@ -58,6 +58,8 @@ import { HistorySection } from './components/HistorySection';
 import { ApprovalsList } from './components/ApprovalsList';
 import { ApprovalPreviewDialog } from './components/ApprovalPreviewDialog';
 import { VersionHistoryModal } from '@/components/ui/VersionHistoryModal';
+import { ExcelImportDialog } from './components/ExcelImportDialog';
+import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
 import BoqTabBar from "@/components/BoqTabBar";
 import ProjectDocumentsDialog from "@/components/ProjectDocumentsDialog";
 
@@ -420,6 +422,47 @@ export default function CreateBom() {
   const [newComment, setNewComment] = useState("");
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [showProposalImportDialog, setShowProposalImportDialog] = useState(false);
+  const [showExcelImportDialog, setShowExcelImportDialog] = useState(false);
+
+  // ── Bulk select + delete of BOQ products (additive; uses the same DELETE
+  // endpoint the per-card trash button already uses) ─────────────────────────
+  const [selectedBoqIds, setSelectedBoqIds] = useState<string[]>([]);
+  const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  useEffect(() => { setSelectedBoqIds([]); }, [selectedVersionId]);
+
+  const toggleBoqSelected = (id: string, on: boolean) =>
+    setSelectedBoqIds(prev => (on ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter(x => x !== id)));
+
+  const bulkDeleteSelected = async (_action?: "archive" | "trash", reason?: string) => {
+    const ids = selectedBoqIds.slice();
+    if (!ids.length) return;
+    setIsBulkDeleting(true);
+    const deleted: string[] = [];
+    let failed = 0;
+    try {
+      const why = encodeURIComponent(reason || "Bulk delete");
+      for (let i = 0; i < ids.length; i += 5) {
+        const chunk = ids.slice(i, i + 5);
+        const results = await Promise.all(chunk.map(async (id) => {
+          try {
+            const r = await apiFetch(`/api/boq-items/${encodeURIComponent(id)}?reason=${why}`, { method: "DELETE" });
+            return r.ok ? id : null;
+          } catch { return null; }
+        }));
+        results.forEach((r) => { if (r) deleted.push(r); else failed++; });
+      }
+      setBoqItems(prev => prev.filter(i => !deleted.includes(i.id)));
+      setSelectedBoqIds(prev => prev.filter(id => !deleted.includes(id)));
+      toast(failed
+        ? { title: "Partly deleted", description: `${deleted.length} deleted, ${failed} could not be deleted (version may be locked).`, variant: "destructive" }
+        : { title: "Deleted", description: `${deleted.length} product(s) deleted.` });
+      await loadBoqItemsAndEdits();
+    } finally {
+      setIsBulkDeleting(false);
+      setShowBulkDeleteConfirm(false);
+    }
+  };
   const [selectedProposalImportIds, setSelectedProposalImportIds] = useState<string[]>([]);
   const [expandedProposalId, setExpandedProposalId] = useState<string | null>(null);
   const [proposalItemsPreview, setProposalItemsPreview] = useState<Record<string, any[]>>({});
@@ -4193,6 +4236,14 @@ export default function CreateBom() {
                                 <CheckCircle2 className="h-4 w-4" /> Import Approved Proposals ({approvedProposals.length})
                               </Button>
                             )}
+                            <Button
+                              onClick={() => setShowExcelImportDialog(true)}
+                              variant="outline"
+                              className="border-emerald-200 h-9 px-4 text-xs font-bold shadow-sm bg-white flex items-center gap-2 text-emerald-700 hover:bg-emerald-50"
+                              disabled={isVersionSubmitted || !selectedVersionId}
+                            >
+                              <ExcelImportIcon className="h-4 w-4" /> Import from Excel
+                            </Button>
                             <Button onClick={() => setShowCompareDialog(true)} variant="outline" className="border-blue-200 h-9 px-4 text-xs font-bold shadow-sm bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center gap-2" disabled={!selectedProjectId}>
                               <ChevronsUpDown className="h-4 w-4" /> Compare
                             </Button>
@@ -4372,6 +4423,23 @@ export default function CreateBom() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+
+                <DeleteConfirmationDialog
+                  isOpen={showBulkDeleteConfirm}
+                  onOpenChange={setShowBulkDeleteConfirm}
+                  onConfirm={bulkDeleteSelected}
+                  itemName={`${selectedBoqIds.length} selected product(s)`}
+                  title="Delete selected products?"
+                  permanentDelete={true}
+                />
+                <ExcelImportDialog
+                  open={showExcelImportDialog}
+                  onOpenChange={setShowExcelImportDialog}
+                  projectId={selectedProjectId}
+                  versionId={selectedVersionId}
+                  boqItems={boqItems}
+                  onChanged={loadBoqItemsAndEdits}
+                />
 
                 <ProductPicker open={showProductPicker} onOpenChange={setShowProductPicker} onSelectProduct={handleSelectProduct} selectedProjectId={selectedProjectId!} />
                 <MaterialPicker open={showMaterialPicker} onOpenChange={setShowMaterialPicker} onSelectTemplate={handleSelectMaterialTemplate} />
@@ -4623,6 +4691,34 @@ export default function CreateBom() {
                                   </div>
                                 </div>
 
+                                {!isVersionSubmitted && filteredItems.length > 0 && (
+                                  <div className="flex items-center gap-3 bg-white border border-slate-200 rounded-lg px-4 py-2 shadow-sm">
+                                    <Checkbox
+                                      id="select-all-boq-items"
+                                      checked={filteredItems.length > 0 && filteredItems.every((i: BOMItem) => selectedBoqIds.includes(i.id))}
+                                      onCheckedChange={(c) => setSelectedBoqIds(c ? filteredItems.map((i: BOMItem) => i.id) : [])}
+                                    />
+                                    <Label htmlFor="select-all-boq-items" className="text-xs font-bold text-slate-700 cursor-pointer">
+                                      Select all ({filteredItems.length})
+                                    </Label>
+                                    {selectedBoqIds.length > 0 && (
+                                      <>
+                                        <span className="text-xs text-slate-500">{selectedBoqIds.length} selected</span>
+                                        <Button variant="outline" size="sm" className="h-8 text-xs font-bold text-slate-600" onClick={() => setSelectedBoqIds([])}>Clear</Button>
+                                        <Button
+                                          size="sm"
+                                          className="h-8 text-xs font-bold bg-red-600 hover:bg-red-700 text-white ml-auto flex items-center gap-1.5"
+                                          disabled={isBulkDeleting}
+                                          onClick={() => setShowBulkDeleteConfirm(true)}
+                                        >
+                                          {isBulkDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                                          Delete selected ({selectedBoqIds.length})
+                                        </Button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+
                                 <div className="space-y-6">
                                   {paginatedItems.map((boqItem: BOMItem, pIdx: number) => {
                                     const boqIdx = boqItems.findIndex(bi => bi.id === boqItem.id);
@@ -4630,7 +4726,16 @@ export default function CreateBom() {
                                     const displayIdx = sortedAllItems.findIndex(bi => bi.id === boqItem.id);
 
                                     return (
-                                      <div key={boqItem.id} id={`boq-item-card-${boqItem.id}`} className="transition-all duration-300">
+                                      <div key={boqItem.id} id={`boq-item-card-${boqItem.id}`} className="relative transition-all duration-300">
+                                        {!isVersionSubmitted && (
+                                          <div className="absolute -left-5 top-[22px] z-10">
+                                            <Checkbox
+                                              checked={selectedBoqIds.includes(boqItem.id)}
+                                              onCheckedChange={(c) => toggleBoqSelected(boqItem.id, !!c)}
+                                              aria-label="Select product"
+                                            />
+                                          </div>
+                                        )}
                                         <BoqItemCard boqItem={boqItem} boqIdx={displayIdx} isVersionSubmitted={isVersionSubmitted}
                                           expandedProductIds={expandedProductIds} setExpandedProductIds={setExpandedProductIds}
                                           getEditedValue={getEditedValue} updateEditedField={updateEditedField}

@@ -74,6 +74,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import apiFetch from "@/lib/api";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
+import { PoBudgetDialog } from "@/components/PoBudgetDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import ProcurementTabBar from "@/components/ProcurementTabBar";
@@ -136,6 +137,7 @@ export default function PurchaseOrders() {
 
     // Project-wise PO change history (items added / removed / qty / rate changes with reasons)
     const [showProjectHistory, setShowProjectHistory] = useState(false);
+    const [showBudgetTracker, setShowBudgetTracker] = useState(false);
 
     // Edit icon for POs that are already synced to Zoho Books (edit + sync only the changes).
     // Direct POs open the PO editor; generated POs open their page straight in edit mode.
@@ -1155,6 +1157,11 @@ export default function PurchaseOrders() {
                                 PO History
                             </Button>
                         )}
+                        {selectedProjectId !== "" && selectedProjectId !== "all" && (
+                            <Button variant="outline" size="sm" onClick={() => setShowBudgetTracker(true)} className="h-9">
+                                Budget &amp; Activity
+                            </Button>
+                        )}
                         {selectedProjectId !== "" && (
                             <Button variant="ghost" size="sm" onClick={handleBackToProjects} className="h-9">
                                 <ChevronRight className="h-4 w-4 rotate-180" />
@@ -1512,14 +1519,14 @@ export default function PurchaseOrders() {
                                                                         >
                                                                             <CheckCircle2 className="h-4 w-4" />
                                                                         </Button>
-                                                                    ) : (mainPo!.source === 'manual' && !['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase())) ? null : (
+                                                                    ) : (
                                                                         <Button
                                                                             variant="ghost"
                                                                             size="sm"
                                                                             className={`h-8 w-8 p-0 ${mainPo!.zoho_sync_status === "failed" ? "text-red-600 hover:text-red-800 hover:bg-red-50" : "text-orange-600 hover:text-orange-800 hover:bg-orange-50"}`}
                                                                             onClick={(e) => openZohoConfirm(mainPo!, e)}
-                                                                            disabled={zohoSyncingId === mainPo!.id || (mainPo!.source === 'manual' && mainPo!.status?.toLowerCase() === 'pending_approval')}
-                                                                            title={(mainPo!.source === 'manual' && mainPo!.status?.toLowerCase() === 'pending_approval') ? "Awaiting Admin approval - sync is available once approved" : mainPo!.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                            disabled={zohoSyncingId === mainPo!.id || !['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase())}
+                                                                            title={!['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : mainPo!.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
                                                                         >
                                                                             {zohoSyncingId === mainPo!.id ? (
                                                                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1675,14 +1682,14 @@ export default function PurchaseOrders() {
                                                                         >
                                                                             <CheckCircle2 className="h-3.5 w-3.5" />
                                                                         </Button>
-                                                                    ) : (subPo.source === 'manual' && !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())) ? null : (
+                                                                    ) : (
                                                                         <Button
                                                                             variant="ghost"
                                                                             size="sm"
                                                                             className={`h-7 w-7 p-0 ${subPo.zoho_sync_status === "failed" ? "text-red-500 hover:text-red-700" : "text-orange-500 hover:text-orange-700"}`}
                                                                             onClick={(e) => openZohoConfirm(subPo, e)}
-                                                                            disabled={zohoSyncingId === subPo.id || (subPo.source === 'manual' && subPo.status?.toLowerCase() === 'pending_approval')}
-                                                                            title={(subPo.source === 'manual' && subPo.status?.toLowerCase() === 'pending_approval') ? "Awaiting Admin approval - sync is available once approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                            disabled={zohoSyncingId === subPo.id || !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())}
+                                                                            title={!['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
                                                                         >
                                                                             {zohoSyncingId === subPo.id ? (
                                                                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2164,6 +2171,13 @@ export default function PurchaseOrders() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            <PoBudgetDialog
+                open={showBudgetTracker}
+                onOpenChange={setShowBudgetTracker}
+                projectId={selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : null}
+                projectName={selectedProject?.name}
+            />
 
             {/* PDF Export Selection Dialog */}
             <PoHistoryDialog

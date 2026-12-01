@@ -25,6 +25,7 @@ import { logActivity } from "./audit";
 import { registerSketchRoutes } from "./sketch_routes";
 import { registerPoMergeRoutes } from "./po_merge_routes";
 import { registerManualPoRoutes } from "./manual_po_routes";
+import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget_tracker";
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerZohoBooksRoutes } from "./zoho_routes";
@@ -75,6 +76,9 @@ export async function registerRoutes(
     }
   });
 
+  // PO Budget & Activity tracker (additive, observe-only; must be mounted before the PO routes)
+  app.use(poActivityMiddleware);
+
   // Sketch Plan Routes
   await registerSketchRoutes(app);
 
@@ -84,6 +88,7 @@ export async function registerRoutes(
   // Direct "Create Purchase Order" routes + Zoho Books PO sync (additive modules)
   await registerManualPoRoutes(app);
   await registerPoChangeHistoryRoutes(app);
+  await registerPoBudgetTrackerRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
   await registerZohoBooksRoutes(app);
 
@@ -15453,9 +15458,9 @@ export async function registerRoutes(
 
       const result = await query(
         `UPDATE purchase_orders 
-         SET status = $1, approval_comments = $2, updated_at = NOW() 
+         SET status = $1, approval_comments = CASE WHEN $4::boolean THEN COALESCE($2::text, approval_comments) ELSE $2::text END, updated_at = NOW() 
          WHERE id = $3 RETURNING * `,
-        [status, comment || null, id]
+        [status, comment || null, id, !!approve]
       );
 
       if (result.rows.length === 0) {

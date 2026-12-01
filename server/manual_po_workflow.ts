@@ -207,3 +207,28 @@ export async function findLockedManualPos(poIds: string[]): Promise<string[]> {
         return [];
     }
 }
+
+/**
+ * Zoho Books sync gate for EVERY Purchase Order (direct, BOM-generated, merged
+ * or revised): a PO that is not yet in Zoho Books may only be synced after it
+ * has been approved by an Admin (approved / ordered / delivered).
+ * Draft, pending-approval and rejected POs can never sync.
+ * Returns null when the PO is approved (or does not exist - the caller 404s).
+ */
+export async function guardPoApprovedForZohoSync(poId: string): Promise<ManualPoGuardError | null> {
+    try {
+        const r = await query(`SELECT status FROM purchase_orders WHERE id::text = $1`, [poId]);
+        if (r.rows.length === 0) return null;
+        const status = norm(r.rows[0].status) || "draft";
+        if (status === "approved" || status === "ordered" || status === "delivered") return null;
+        return {
+            code: 409,
+            message:
+                status === "pending_approval"
+                    ? "This Purchase Order is awaiting Admin approval. It can be synced to Zoho Books once approved."
+                    : "A Purchase Order can be synced to Zoho Books only after it is approved by an Admin.",
+        };
+    } catch {
+        return null;
+    }
+}

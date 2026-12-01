@@ -71,6 +71,7 @@ import { useAuth } from "@/lib/auth-context";
 import html2pdf from "html2pdf.js";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
+import { PoChangeLogPreview, PoApprovalChanges, fetchPoChanges, type PoChangeData } from "@/components/PoChangeLog";
 import { diffPoLines } from "@/lib/poChanges";
 
 interface PurchaseOrder {
@@ -611,6 +612,10 @@ export default function PurchaseOrderDetail() {
     };
     const [comment, setComment] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // Approve = review changes (if any) -> OK. No reason dialog for approving.
+    const [showApproveConfirm, setShowApproveConfirm] = useState(false);
+    const [approveChanges, setApproveChanges] = useState<PoChangeData | null>(null);
+    const [isCheckingChanges, setIsCheckingChanges] = useState(false);
 
 
 
@@ -735,6 +740,46 @@ export default function PurchaseOrderDetail() {
             }
         } catch (error) {
             toast({ title: "Error", description: "Failed to update status", variant: "destructive" });
+        }
+    };
+
+    const approveDirect = async () => {
+        setIsSubmitting(true);
+        try {
+            const res = await apiFetch(`/api/purchase-orders/${id}/approve`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ approve: true }),
+            });
+            if (res.ok) {
+                toast({ title: "Approved", description: "Annexure has been approved. It can now be synced to Zoho Books." });
+                setShowApproveConfirm(false);
+                fetchPODetail();
+            } else {
+                const err = await res.json().catch(() => ({}));
+                toast({ title: "Error", description: err.message || "Failed to process approval", variant: "destructive" });
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "Failed to process approval", variant: "destructive" });
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // Changes present -> show them for confirmation; none -> approve straight away.
+    const handleApproveClick = async () => {
+        if (!po) return;
+        setIsCheckingChanges(true);
+        try {
+            const data = await fetchPoChanges(String(po.id), po.approval_comments ?? "");
+            if (data.has) {
+                setApproveChanges(data);
+                setShowApproveConfirm(true);
+            } else {
+                await approveDirect();
+            }
+        } finally {
+            setIsCheckingChanges(false);
         }
     };
 
@@ -1359,7 +1404,7 @@ export default function PurchaseOrderDetail() {
                                 <Button variant="outline" size="icon" className="h-9 w-9 border-red-600 text-red-600 hover:bg-red-50" title="Reject" aria-label="Reject" onClick={() => { setApprovalAction("reject"); setShowApprovalDialog(true); }}>
                                     <XCircle className="h-4 w-4" />
                                 </Button>
-                                <Button size="icon" className="h-9 w-9 bg-green-600 hover:bg-green-700 text-white" title="Approve" aria-label="Approve" onClick={() => { setApprovalAction("approve"); setShowApprovalDialog(true); }}>
+                                <Button size="icon" className="h-9 w-9 bg-green-600 hover:bg-green-700 text-white" title="Approve" aria-label="Approve" disabled={isCheckingChanges} onClick={handleApproveClick}>
                                     <CheckCircle2 className="h-4 w-4" />
                                 </Button>
                             </>
@@ -1604,7 +1649,7 @@ export default function PurchaseOrderDetail() {
                             </div>
 
                             {/* Approval Comments / Revision Reason */}
-                            {po?.approval_comments && (
+                            {po?.approval_comments && !(mode === "approval" && po.status === "pending_approval" && (po.source !== "manual" || user?.role === "admin")) && (
                                 <div className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 rounded-r-md no-print">
                                     <div className="flex items-start">
                                         <div className="flex-shrink-0">
@@ -1616,14 +1661,22 @@ export default function PurchaseOrderDetail() {
                                             <h3 className="text-sm font-medium text-amber-800">
                                                 {po.status === 'rejected' ? 'Rejection Reason' : 'Revision/Approval Note'}
                                             </h3>
-                                            <div className="mt-2 text-sm text-amber-700 whitespace-pre-wrap">
-                                                {po.approval_comments}
+                                            <div className="mt-2">
+                                                <PoChangeLogPreview text={po.approval_comments} poId={po.id} />
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             )}
 
+
+                            {/* Admin review: every change made to this PO, highlighted, before approving */}
+                            {mode === "approval" && po?.status === "pending_approval" && (po.source !== "manual" || user?.role === "admin") && (
+                                <div className="border border-slate-200 rounded-md p-4 mb-6 no-print bg-white">
+                                    <h3 className="text-sm font-bold text-slate-800 mb-2">Changes to review before approval</h3>
+                                    <PoApprovalChanges poId={String(po.id)} note={po.approval_comments ?? ""} compact />
+                                </div>
+                            )}
 
                             {/* Items Table Control Bar */}
                             {isReviseMode && (
@@ -1875,11 +1928,11 @@ export default function PurchaseOrderDetail() {
                                                     onChange={(e) => setComment(e.target.value)}
                                                 />
                                             ) : (
-                                                (po?.comments || po?.approval_comments || po?.vendor_terms) ? (
+                                                (po?.comments || po?.vendor_terms) ? (
                                                     <div className="space-y-4">
-                                                        {(po.comments || po.approval_comments) && (
+                                                        {po.comments && (
                                                             <div className="text-[11px] text-slate-600 whitespace-pre-wrap bg-slate-50/70 p-4 rounded-md border border-slate-100 italic leading-relaxed">
-                                                                {po.comments || po.approval_comments}
+                                                                {po.comments}
                                                             </div>
                                                         )}
                                                         {po.vendor_terms && !/^\d+$/.test(po.vendor_terms.trim()) && (
@@ -1940,8 +1993,8 @@ export default function PurchaseOrderDetail() {
                     </Card>
                 </div>
 
-                {/* Related PO Versions */}
-                {relatedPos.length > 0 && (
+                {/* Related PO Versions (hidden on the approval page - the approver only needs this PO) */}
+                {relatedPos.length > 0 && mode !== "approval" && (
                     <Card id="related-versions" className="max-w-[1000px] mx-auto border-blue-200 shadow-lg bg-blue-50/30 no-print mt-6 scroll-mt-20">
                         <CardContent className="p-6">
                             <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
@@ -1999,6 +2052,26 @@ export default function PurchaseOrderDetail() {
                             >
                                 {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                                 {approvalAction === "approve" ? "Confirm Approve" : "Confirm Reject"}
+                            </Button>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+
+                {/* Approve confirmation (shown only when the PO has changes) */}
+                <Dialog open={showApproveConfirm} onOpenChange={setShowApproveConfirm}>
+                    <DialogContent className="max-w-4xl max-h-[85vh] overflow-hidden flex flex-col">
+                        <DialogHeader>
+                            <DialogTitle>Review changes and approve</DialogTitle>
+                            <DialogDescription>This Annexure has changes. Review them, then press OK to approve.</DialogDescription>
+                        </DialogHeader>
+                        <div className="overflow-auto flex-1 pr-1">
+                            {po && <PoApprovalChanges poId={String(po.id)} note={po.approval_comments ?? ""} data={approveChanges} />}
+                        </div>
+                        <DialogFooter>
+                            <Button variant="outline" onClick={() => setShowApproveConfirm(false)} disabled={isSubmitting}>Cancel</Button>
+                            <Button className="bg-green-600 hover:bg-green-700 text-white" onClick={approveDirect} disabled={isSubmitting}>
+                                {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                                OK, Approve
                             </Button>
                         </DialogFooter>
                     </DialogContent>

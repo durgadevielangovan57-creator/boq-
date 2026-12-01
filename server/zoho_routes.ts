@@ -5,7 +5,7 @@ import { isZohoConfigured } from "./zoho/token_service";
 import { zohoApiRequest, ZOHO_BOOKS_ORGANIZATION_ID, ZOHO_DEFAULT_TAX_ID, ZOHO_DEFAULT_TAX_EXEMPTION_ID } from "./zoho/api_client";
 import { findZohoVendorMatch, searchZohoVendorContacts, getZohoContactGstInfo } from "./zoho/vendor_matching";
 import { findZohoItemMatch, searchZohoBooksItems, createZohoBooksItem, getZohoItemTax, getZohoItemUsability, listZohoTaxes, findEquivalentTax, classifyTax, logZohoTaxGroupsDiagnostic } from "./zoho/item_matching";
-import { guardManualPoZohoSync } from "./manual_po_workflow";
+import { guardManualPoZohoSync, guardPoApprovedForZohoSync } from "./manual_po_workflow";
 import { registerZohoDescriptionBackfillRoutes } from "./zoho/description_backfill";
 import { registerSyncedPoEditRoutes, ZOHO_EDITABLE_PO_STATUSES } from "./zoho/synced_po_edit";
 import { vendorNeedsReverseCharge, isReverseChargeRequiredError, pickReverseChargeTaxId } from "./zoho/reverse_charge";
@@ -293,6 +293,16 @@ export async function registerZohoBooksRoutes(app: Express) {
                 const wfError = await guardManualPoZohoSync(String(id));
                 if (wfError) {
                     return res.status(wfError.code).json({ message: wfError.message });
+                }
+
+                // Every PO (not only direct ones) must be Admin-approved before its FIRST push to
+                // Zoho Books. Edit-after-sync of a PO that is already in Zoho Books (updateMode)
+                // keeps working exactly as before.
+                if (!updateMode) {
+                    const approvalError = await guardPoApprovedForZohoSync(String(id));
+                    if (approvalError) {
+                        return res.status(approvalError.code).json({ message: approvalError.message });
+                    }
                 }
 
                 // Prevent duplicate concurrent clicks: atomically claim the PO by
