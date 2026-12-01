@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Loader2, ListChecks } from "lucide-react";
 import apiFetch from "@/lib/api";
-import { CHANGE_LABEL } from "@/lib/poChanges";
+import { CHANGE_LABEL, cleanReason } from "@/lib/poChanges";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
 
 // Presentation helpers for Purchase Order change logs. They only READ the
@@ -141,7 +141,7 @@ export function PoChangeRows({ rows, showReason = true, showPo = false }: { rows
                                         </div>
                                     )}
                                 </td>
-                                {showReason && <td className="p-2 text-xs max-w-[240px]">{r.reason || <span className="text-slate-400">-</span>}</td>}
+                                {showReason && <td className="p-2 text-xs max-w-[240px] whitespace-pre-line">{cleanReason(r.reason) || <span className="text-slate-400">-</span>}</td>}
                                 <td className="p-2 text-xs whitespace-nowrap">
                                     {r.changed_by_name || "-"}
                                     <div className="text-slate-500">{r.changed_at ? new Date(r.changed_at).toLocaleString("en-IN") : ""}</div>

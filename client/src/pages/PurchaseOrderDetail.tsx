@@ -72,7 +72,7 @@ import html2pdf from "html2pdf.js";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
 import { PoChangeLogPreview, PoApprovalChanges, fetchPoChanges, type PoChangeData } from "@/components/PoChangeLog";
-import { diffPoLines } from "@/lib/poChanges";
+import { diffPoLines, cleanReason } from "@/lib/poChanges";
 
 interface PurchaseOrder {
     id: string;
@@ -1033,7 +1033,10 @@ export default function PurchaseOrderDetail() {
 
     const handleDeleteItem = (itemId: string) => {
         const itemToDelete = editedItems.find(i => i.id === itemId);
-        if (itemToDelete) {
+        // A line that was added during this same edit (id "new-...") never existed on the PO, so
+        // removing it just drops it. It must not be recorded as a removed / deferred item.
+        const addedInThisEdit = String(itemId).startsWith("new-") && !initialItems.some(i => i.id === itemId);
+        if (itemToDelete && !addedInThisEdit) {
             setDeletedItems(prev => [...prev, itemToDelete]);
         }
         setEditedItems(prev => prev.filter(i => i.id !== itemId));
@@ -1076,7 +1079,7 @@ export default function PurchaseOrderDetail() {
         if (isSyncEditMode) {
             await submitSyncEdit(reasons);
         } else {
-            await submitRevision(Object.values(reasons).join("\n"), reasons);
+            await submitRevision(cleanReason(Object.values(reasons).join("\n")), reasons);
         }
     };
 

@@ -65,3 +65,20 @@ export function keyLines<T>(rows: T[], get: (r: T) => { materialId?: unknown; na
         return { key: `${base}#${seen[base]}`, name: g.name, qty: g.qty, rate: g.rate };
     });
 }
+
+/**
+ * Tidies a saved reason: drops blank lines and repeated lines (same text typed once for many
+ * changes used to be saved N times). Older rows already in the database are cleaned on display.
+ */
+export function cleanReason(text: unknown): string {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const line of String(text ?? "").split(/\r?\n/)) {
+        const t = line.trim();
+        const k = t.toLowerCase();
+        if (!t || seen.has(k)) continue;
+        seen.add(k);
+        out.push(t);
+    }
+    return out.join("\n");
+}

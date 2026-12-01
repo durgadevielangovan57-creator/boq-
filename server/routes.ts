@@ -25,6 +25,7 @@ import { logActivity } from "./audit";
 import { registerSketchRoutes } from "./sketch_routes";
 import { registerPoMergeRoutes } from "./po_merge_routes";
 import { registerManualPoRoutes } from "./manual_po_routes";
+import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_notification_routes";
 import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget_tracker";
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
@@ -87,6 +88,8 @@ export async function registerRoutes(
 
   // Direct "Create Purchase Order" routes + Zoho Books PO sync (additive modules)
   await registerManualPoRoutes(app);
+  // PO notifications (in-app feed + e-mail to Admin/Presales) — previously defined but never registered
+  await registerPoNotificationRoutes(app);
   await registerPoChangeHistoryRoutes(app);
   await registerPoBudgetTrackerRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
@@ -15157,6 +15160,11 @@ export async function registerRoutes(
       if (result.rows.length === 0) {
         res.status(404).json({ message: "Purchase order not found" });
         return;
+      }
+
+      // Direct PO submitted / resubmitted for approval -> e-mail Admin + Presales (non-blocking)
+      if (status === "pending_approval" && result.rows[0].source === "manual") {
+        notifyDirectPoSubmitted(String(id), (req as any).user).catch(() => { });
       }
 
       // If the entire PO is marked as delivered, mark all its items as delivered too

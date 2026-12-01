@@ -223,6 +223,7 @@ function buildEmailHtml(n: {
   items: PoItemInput[];
   newItems: PoItemInput[];
   reason: string | null;
+  heading?: string;
 }) {
   const row = (it: PoItemInput) =>
     `<tr>
@@ -246,7 +247,7 @@ function buildEmailHtml(n: {
   return `
   <div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#0f172a;">
     <div style="background:#1e293b;padding:20px 28px;border-radius:8px 8px 0 0;">
-      <h2 style="margin:0;color:#fff;font-size:18px;">New Purchase Order Created</h2>
+      <h2 style="margin:0;color:#fff;font-size:18px;">${esc(n.heading || "New Purchase Order Created")}</h2>
     </div>
     <div style="padding:24px 28px;border:1px solid #e2e8f0;border-top:none;">
       <table style="width:100%;font-size:14px;border-collapse:collapse;">
@@ -292,6 +293,67 @@ async function sendPoCreatedEmail(html: string, subject: string) {
 }
 
 const isNotifyRole = (req: Request) => NOTIFY_ROLES.includes((req as any).user?.role);
+
+/**
+ * Direct ("Create Purchase Order") POs: e-mail Admin + Presales when a PO is
+ * submitted (or resubmitted) for approval. Fire-and-forget: never throws and
+ * never affects the PO flow. Does nothing for non-direct POs.
+ */
+export async function notifyDirectPoSubmitted(
+  poId: string,
+  user?: { id?: string; username?: string } | null
+): Promise<void> {
+  try {
+    const poRes = await query(
+      `SELECT po.id::text AS id, po.po_number, po.project_id, po.vendor_name, po.subtotal, po.tax,
+              po.total, po.source, COALESCE(p.name, po.project_name) AS project_name
+       FROM purchase_orders po
+       LEFT JOIN boq_projects p ON po.project_id = p.id
+       WHERE po.id::text = $1`,
+      [String(poId)]
+    );
+    const po = poRes.rows[0];
+    if (!po || po.source !== "manual") return;
+
+    const itemsRes = await query(
+      `SELECT material_id AS "materialId", item, qty, unit, rate
+       FROM purchase_order_items WHERE po_id = $1 ORDER BY created_at ASC`,
+      [po.id]
+    );
+    const items: PoItemInput[] = itemsRes.rows;
+    const newItems = po.project_id ? await detectNewItems(String(po.project_id), items, po.id) : [];
+
+    let createdBy: string = user?.username || "Unknown user";
+    try {
+      if (user?.id) {
+        const u = await query(`SELECT full_name FROM users WHERE id::text = $1`, [String(user.id)]);
+        if (u.rows[0]?.full_name) createdBy = `${u.rows[0].full_name} (${user.username})`;
+      }
+    } catch {
+      /* fall back to username */
+    }
+
+    const html = buildEmailHtml({
+      heading: "Direct Purchase Order Submitted for Approval",
+      poNumber: po.po_number,
+      projectName: po.project_name || "—",
+      vendorName: po.vendor_name || "",
+      createdBy,
+      subtotal: Number(po.subtotal) || 0,
+      tax: Number(po.tax) || 0,
+      total: Number(po.total) || 0,
+      items,
+      newItems,
+      reason: null,
+    });
+    await sendPoCreatedEmail(
+      html,
+      `Direct PO ${po.po_number} submitted for approval — ${po.project_name || "Project"}`
+    );
+  } catch (err) {
+    console.error("[po-notifications] notifyDirectPoSubmitted failed:", err);
+  }
+}
 
 export async function registerPoNotificationRoutes(app: Express) {
   await ensureSchema();
@@ -409,8 +471,7 @@ export async function registerPoNotificationRoutes(app: Express) {
           });
           await sendPoCreatedEmail(
             html,
-            `New PO ${po.po_number} — ${po.project_name || "Project"}${
-              newItems.length ? ` (${newItems.length} new item${newItems.length > 1 ? "s" : ""})` : ""
+            `New PO ${po.po_number} — ${po.project_name || "Project"}${newItems.length ? ` (${newItems.length} new item${newItems.length > 1 ? "s" : ""})` : ""
             }`
           );
         })().catch((e) => console.error("[po-notifications] email task error:", e));

@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Badge } from "@/components/ui/badge";
 import { Loader2 } from "lucide-react";
 import apiFetch from "@/lib/api";
-import { CHANGE_LABEL } from "@/lib/poChanges";
+import { CHANGE_LABEL, cleanReason } from "@/lib/poChanges";
 
 interface Props {
     open: boolean;
@@ -94,7 +94,7 @@ export function PoHistoryDialog({ open, onOpenChange, projectId, poId, title }: 
                                             <Badge variant="outline" className={`text-[10px] ${COLOR[r.change_type] || ""}`}>{CHANGE_LABEL[r.change_type] || r.change_type}</Badge>
                                             <div className="text-xs text-slate-600 mt-1">{detail(r)}</div>
                                         </td>
-                                        <td className="p-2 text-xs max-w-[240px]">{r.reason || <span className="text-slate-400">-</span>}</td>
+                                        <td className="p-2 text-xs max-w-[240px] whitespace-pre-line">{cleanReason(r.reason) || <span className="text-slate-400">-</span>}</td>
                                         <td className="p-2 text-xs whitespace-nowrap">{r.changed_by_name || "-"}</td>
                                     </tr>
                                 ))}

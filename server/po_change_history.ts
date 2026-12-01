@@ -85,6 +85,29 @@ export function findMissingReasons(changes: PoChange[], reasons: Record<string, 
     return missing;
 }
 
+/** Reason given for the same item under another change type (e.g. added vs removed). */
+function reasonForSameItem(reasons: Record<string, string> | undefined, c: PoChange): string {
+    const suffix = `|${norm(c.itemName)}`;
+    for (const [k, v] of Object.entries(reasons || {})) {
+        if (k.endsWith(suffix) && String(v ?? "").trim()) return String(v).trim();
+    }
+    return "";
+}
+
+/** Keeps each line of a reason once (the same text typed for many changes can arrive repeated). */
+function dedupeReasonLines(text: string): string {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const line of String(text ?? "").split(/\r?\n/)) {
+        const t = line.trim();
+        const k = t.toLowerCase();
+        if (!t || seen.has(k)) continue;
+        seen.add(k);
+        out.push(t);
+    }
+    return out.join("\n");
+}
+
 let tableReady: Promise<void> | null = null;
 export function ensurePoChangeHistoryTable(): Promise<void> {
     if (!tableReady) {
@@ -132,6 +155,7 @@ export async function recordPoChanges(
     user: { id?: string; fullName?: string; username?: string } | undefined
 ) {
     if (changes.length === 0) return;
+    const fallback = dedupeReasonLines(fallbackReason);
     for (const c of changes) {
         await runner.query(
             `INSERT INTO po_change_history
@@ -152,7 +176,7 @@ export async function recordPoChanges(
                 c.newRate,
                 c.oldAmount,
                 c.newAmount,
-                reasonFor(reasons, c) || fallbackReason || null,
+                reasonFor(reasons, c) || reasonForSameItem(reasons, c) || fallback || null,
                 action,
                 user?.id != null ? String(user.id) : null,
                 user?.fullName || user?.username || null,

@@ -482,7 +482,7 @@ export default function POApprovals() {
                                                     <Button variant="outline" size="sm" onClick={() => setLocation(item.type === 'Annexure' ? `/purchase-orders/${item.id}?mode=approval` : `/po-requests/${item.id}?mode=approval`)}>
                                                         <Eye className="h-4 w-4 mr-1" /> View
                                                     </Button>
-                                                    {item.source === 'manual' && !isAdmin ? (
+                                                    {!(item.status === "pending_approval" || item.status === "pending") ? null : item.source === 'manual' && !isAdmin ? (
                                                         <span className="text-xs text-muted-foreground italic self-center">Admin approval required</span>
                                                     ) : (
                                                         <>

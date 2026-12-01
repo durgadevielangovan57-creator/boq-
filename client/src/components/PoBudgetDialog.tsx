@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Loader2, TrendingUp, AlertTriangle, Wallet, PiggyBank } from "lucide-react";
 import apiFetch from "@/lib/api";
+import { cleanReason } from "@/lib/poChanges";
 
 interface Props {
     open: boolean;
@@ -389,7 +390,7 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                                     <TableCell className={`text-right text-sm whitespace-nowrap ${impact != null && impact > 0 ? "text-red-700" : impact != null && impact < 0 ? "text-green-700" : ""}`}>
                                                         {impact == null || impact === 0 ? "-" : `${impact > 0 ? "+" : ""}${inr(impact)}`}
                                                     </TableCell>
-                                                    <TableCell className="text-xs max-w-[220px]">{a.reason || "-"}</TableCell>
+                                                    <TableCell className="text-xs max-w-[220px] whitespace-pre-line">{cleanReason(a.reason) || "-"}</TableCell>
                                                 </TableRow>
                                             );
                                         })}

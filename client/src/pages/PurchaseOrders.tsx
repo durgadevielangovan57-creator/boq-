@@ -43,6 +43,7 @@ import {
     PlusCircle,
     Merge,
     Edit,
+    Pin,
 } from "lucide-react";
 import {
     Table,
@@ -88,6 +89,7 @@ interface PurchaseOrder {
     status: string;
     total_amount: string;
     created_at: string;
+    updated_at?: string | null;
     project_name?: string;
     vendor_name?: string;
     version_number?: string;
@@ -125,6 +127,21 @@ export default function PurchaseOrders() {
         return params.get("projectId") || "";
     });
     const [projectSearch, setProjectSearch] = useState<string>("");
+
+    // Pinned + recently opened projects (stored per user in this browser)
+    const projectPrefsKey = (user as any)?.id || "anon";
+    const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>([]);
+    const [recentProjectOpens, setRecentProjectOpens] = useState<Record<string, number>>({});
+    useEffect(() => {
+        try {
+            const pins = JSON.parse(localStorage.getItem(`po_pinned_projects_${projectPrefsKey}`) || "[]");
+            const recents = JSON.parse(localStorage.getItem(`po_recent_projects_${projectPrefsKey}`) || "{}");
+            setPinnedProjectIds(Array.isArray(pins) ? pins : []);
+            setRecentProjectOpens(recents && typeof recents === "object" && !Array.isArray(recents) ? recents : {});
+        } catch {
+            /* ignore corrupt storage */
+        }
+    }, [projectPrefsKey]);
     const [deletingPo, setDeletingPo] = useState<PurchaseOrder | null>(null);
 
     // Bulk Delete State
@@ -1051,7 +1068,24 @@ export default function PurchaseOrders() {
         project.name.toLowerCase().includes(projectSearch.toLowerCase())
     );
 
+    const markProjectOpened = (projectId: string) => {
+        setRecentProjectOpens((prev) => {
+            const next = { ...prev, [projectId]: Date.now() };
+            try { localStorage.setItem(`po_recent_projects_${projectPrefsKey}`, JSON.stringify(next)); } catch { /* ignore */ }
+            return next;
+        });
+    };
+
+    const togglePinProject = (projectId: string) => {
+        setPinnedProjectIds((prev) => {
+            const next = prev.includes(projectId) ? prev.filter((id) => id !== projectId) : [...prev, projectId];
+            try { localStorage.setItem(`po_pinned_projects_${projectPrefsKey}`, JSON.stringify(next)); } catch { /* ignore */ }
+            return next;
+        });
+    };
+
     const handleSelectProject = (projectId: string) => {
+        markProjectOpened(projectId);
         setSelectedProjectId(projectId);
         setProjectFilter(projectId);
         setLocation(`/purchase-orders?projectId=${projectId}`);
@@ -1114,6 +1148,25 @@ export default function PurchaseOrders() {
         acc[po.project_id] = (acc[po.project_id] || 0) + 1;
         return acc;
     }, {});
+
+    // Project picker: only projects that already have Annexures; pinned first,
+    // then most recently worked (latest Annexure activity or last time opened).
+    const lastPoActivity: Record<string, number> = {};
+    purchaseOrders.forEach((po) => {
+        const t = new Date(po.updated_at || po.created_at).getTime();
+        if (!isNaN(t) && t > (lastPoActivity[po.project_id] || 0)) lastPoActivity[po.project_id] = t;
+    });
+    const lastWorkedAt = (id: string) => Math.max(lastPoActivity[id] || 0, recentProjectOpens[id] || 0);
+    const hasProjectsWithPOs = projects.some((p) => (projectPOTotals[p.id] || 0) > 0);
+    const projectListItems = filteredProjects
+        .filter((p) => (projectPOTotals[p.id] || 0) > 0)
+        .sort((a, b) => {
+            const pa = pinnedProjectIds.includes(a.id) ? 1 : 0;
+            const pb = pinnedProjectIds.includes(b.id) ? 1 : 0;
+            if (pa !== pb) return pb - pa;
+            const diff = lastWorkedAt(b.id) - lastWorkedAt(a.id);
+            return diff !== 0 ? diff : a.name.localeCompare(b.name);
+        });
 
     const selectedProject = projects.find((project) => project.id === selectedProjectId);
     const showProjectList = selectedProjectId === "" && projects.length > 0;
@@ -1194,29 +1247,39 @@ export default function PurchaseOrders() {
                             </div>
                         </CardHeader>
                         <CardContent>
-                            {filteredProjects.length === 0 ? (
+                            {projectListItems.length === 0 ? (
                                 <div className="py-12 text-center text-sm text-muted-foreground">
-                                    {projects.length === 0 ? "No projects available." : "No matching projects found."}
+                                    {projects.length === 0 ? "No projects available." : !hasProjectsWithPOs ? "No projects with Annexures yet." : "No matching projects found."}
                                 </div>
                             ) : (
                                 <div className="space-y-2">
-                                    {filteredProjects.map((project) => (
-                                        <button
-                                            key={project.id}
-                                            type="button"
-                                            onClick={() => handleSelectProject(project.id)}
-                                            className="w-full rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-primary/80 hover:bg-slate-50"
-                                        >
-                                            <div className="flex items-center justify-between gap-4">
-                                                <div className="min-w-0">
-                                                    <p className="text-sm font-semibold text-slate-900 truncate">{project.name}</p>
-                                                    <p className="text-xs text-muted-foreground mt-1">
-                                                        {projectPOTotals[project.id] || 0} Annexure{(projectPOTotals[project.id] || 0) === 1 ? "" : "s"}
-                                                    </p>
+                                    {projectListItems.map((project) => (
+                                        <div key={project.id} className="relative">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSelectProject(project.id)}
+                                                className="w-full rounded-lg border border-slate-200 bg-white p-4 pl-12 text-left shadow-sm transition hover:border-primary/80 hover:bg-slate-50"
+                                            >
+                                                <div className="flex items-center justify-between gap-4">
+                                                    <div className="min-w-0">
+                                                        <p className="text-sm font-semibold text-slate-900 truncate">{project.name}</p>
+                                                        <p className="text-xs text-muted-foreground mt-1">
+                                                            {projectPOTotals[project.id] || 0} Annexure{(projectPOTotals[project.id] || 0) === 1 ? "" : "s"}
+                                                        </p>
+                                                    </div>
+                                                    <ChevronRight className="h-4 w-4 text-slate-400" />
                                                 </div>
-                                                <ChevronRight className="h-4 w-4 text-slate-400" />
-                                            </div>
-                                        </button>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-label={pinnedProjectIds.includes(project.id) ? "Unpin project" : "Pin project"}
+                                                title={pinnedProjectIds.includes(project.id) ? "Unpin" : "Pin to top"}
+                                                onClick={() => togglePinProject(project.id)}
+                                                className="absolute left-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 hover:bg-slate-100"
+                                            >
+                                                <Pin className={`h-4 w-4 ${pinnedProjectIds.includes(project.id) ? "fill-primary text-primary" : "text-slate-400"}`} />
+                                            </button>
+                                        </div>
                                     ))}
                                 </div>
                             )}

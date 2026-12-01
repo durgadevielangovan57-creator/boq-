@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import {
     Card,
@@ -81,17 +81,23 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [statusFilter, setStatusFilter] = useState<string>("pending_approval");
 
+    const requestSeq = useRef(0);
+
+    // Re-fetch whenever the filter changes so Approved / Rejected actually load their own data
     useEffect(() => {
         fetchApprovals();
-    }, []);
+    }, [statusFilter]);
 
     const fetchApprovals = async () => {
+        const seq = ++requestSeq.current;
+        const wanted = statusFilter; // pending_approval | approved | rejected
         try {
             setLoading(true);
             const [poData, reqData] = await Promise.all([
-                apiFetch("/api/purchase-orders?status=pending_approval").then(r => r.ok ? r.json() : { purchaseOrders: [] }),
-                apiFetch("/api/po-requests?status=pending_approval").then(r => r.ok ? r.json() : { poRequests: [] })
+                apiFetch(`/api/purchase-orders?status=${wanted}`).then(r => r.ok ? r.json() : { purchaseOrders: [] }),
+                apiFetch(`/api/po-requests?status=${wanted}`).then(r => r.ok ? r.json() : { poRequests: [] })
             ]);
+            if (seq !== requestSeq.current) return; // a newer filter change superseded this request
 
             const mappedPos = (poData.purchaseOrders || []).map((po: any) => ({
                 id: po.id,
@@ -128,7 +134,7 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                 variant: "destructive",
             });
         } finally {
-            setLoading(false);
+            if (seq === requestSeq.current) setLoading(false);
         }
     };
 
@@ -283,7 +289,7 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                                                     }}>
                                                         <Eye className="h-4 w-4 mr-1" /> View
                                                     </Button>
-                                                    {item.source === 'manual' && !isAdmin ? (
+                                                    {!(item.status === "pending_approval" || item.status === "pending") ? null : item.source === 'manual' && !isAdmin ? (
                                                         <span className="text-xs text-muted-foreground italic self-center">Admin approval required</span>
                                                     ) : (
                                                         <>
