@@ -13,11 +13,13 @@ export const ALL_SIDEBAR_MODULES = [
   { key: "manage_categories", label: "Manage Categories" },
   { key: "bulk_upload", label: "Bulk Upload" },
   { key: "generate_bom", label: "Generate BOM" },
+  { key: "bom_full_access", label: "BOM → Full Edit Access (Purchase / Finance team)" },
   { key: "generate_po", label: "Generate PO" },
   { key: "finalize_boq", label: "Finalize BOQ" },
   { key: "purchase_orders", label: "Purchase Orders" },
   { key: "delivery_tracker", label: "Delivery Tracker" },
   { key: "po_approvals", label: "PO Approvals" },
+  { key: "invoices", label: "Invoices (Zoho Books)" },
   { key: "form_builder", label: "Form Builder / Quotes" },
   { key: "raise_po_request", label: "Raise PO Request" },
   { key: "my_po_requests", label: "My Requests" },
@@ -98,11 +100,15 @@ export const PERMISSION_GROUPS = [
   },
   {
     section: "BOQ / Projects",
-    keys: ["generate_bom", "generate_po", "finalize_boq"],
+    keys: ["generate_bom", "bom_full_access", "generate_po", "finalize_boq"],
   },
   {
     section: "Procurement",
     keys: ["purchase_orders", "delivery_tracker", "po_approvals", "form_builder"],
+  },
+  {
+    section: "Finance",
+    keys: ["invoices"],
   },
   {
     section: "PO Requests",

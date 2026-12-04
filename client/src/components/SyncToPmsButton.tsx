@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, CheckCheck, ChevronsUpDown, Loader2, Search, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
@@ -24,7 +23,11 @@ type Props = {
 type Employee = { id: string; name: string; empCode: string; department: string; designation: string };
 type PmsProject = { id: string; title: string; projectCode: string };
 
-const ALL = "__all__";
+/** Who a group of PMS tasks goes to. Empty `departments` = all departments. */
+type Assignment = { departments: string[]; assignerId: string; taskOwnerId: string; assigneeIds: string[] };
+type PartKey = "self" | "linked_bom";
+const EMPTY_ASSIGNMENT: Assignment = { departments: [], assignerId: "", taskOwnerId: "", assigneeIds: [] };
+const isValidAssignment = (a: Assignment) => !!a.assignerId && !!a.taskOwnerId;
 
 type Option = { value: string; label: string; hint?: string };
 
@@ -112,7 +115,11 @@ function SearchableSelect({
 /** Multi-select dropdown (tick several) with a search box. Stays open while ticking. */
 function MultiSelect({
     values, onChange, options, placeholder,
-}: { values: string[]; onChange: (v: string[]) => void; options: Option[]; placeholder: string }) {
+    searchPlaceholder = "Search assignees…", emptyText = "No employees found", countNoun = "assignees",
+}: {
+    values: string[]; onChange: (v: string[]) => void; options: Option[]; placeholder: string;
+    searchPlaceholder?: string; emptyText?: string; countNoun?: string;
+}) {
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState("");
     const shown = useMemo(() => filterOptions(options, q), [options, q]);
@@ -122,7 +129,7 @@ function MultiSelect({
             ? placeholder
             : selectedOpts.length <= 2
                 ? selectedOpts.map((o) => o.label).join(", ")
-                : `${selectedOpts.length} assignees selected`;
+                : `${selectedOpts.length} ${countNoun} selected`;
 
     const toggle = (id: string) =>
         onChange(values.includes(id) ? values.filter((x) => x !== id) : [...values, id]);
@@ -133,9 +140,9 @@ function MultiSelect({
             onToggle={() => { setOpen((v) => !v); setQ(""); }}
             triggerLabel={label}
             isPlaceholder={selectedOpts.length === 0}
-            q={q} setQ={setQ} searchPlaceholder="Search assignees…"
+            q={q} setQ={setQ} searchPlaceholder={searchPlaceholder}
         >
-            {shown.length === 0 && <div className="px-3 py-3 text-xs text-slate-500">No employees found</div>}
+            {shown.length === 0 && <div className="px-3 py-3 text-xs text-slate-500">{emptyText}</div>}
             {shown.map((o) => {
                 const checked = values.includes(o.value);
                 return (
@@ -161,6 +168,78 @@ function MultiSelect({
     );
 }
 
+/**
+ * Department (one or more) + Assigner + Task Owner + Assignees for ONE group of tasks.
+ * Department only narrows the people lists (nothing selected = everyone), so picking
+ * several departments lets assignees come from all of them.
+ */
+function AssignmentFields({
+    value, onChange, employees, departments,
+}: { value: Assignment; onChange: (v: Assignment) => void; employees: Employee[]; departments: string[] }) {
+    const people = useMemo(
+        () => (value.departments.length === 0 ? employees : employees.filter((e) => value.departments.includes(e.department))),
+        [employees, value.departments],
+    );
+    const personOptions: Option[] = useMemo(
+        () => people.map((e) => ({ value: e.id, label: `${e.name}${e.empCode ? ` (${e.empCode})` : ""}`, hint: e.department })),
+        [people],
+    );
+    const departmentOptions: Option[] = useMemo(() => departments.map((d) => ({ value: d, label: d })), [departments]);
+
+    const onDepartmentsChange = (ds: string[]) => {
+        // Drop selections that no longer belong to the chosen department(s).
+        const ok = (id: string) => ds.length === 0 || ds.includes(employees.find((e) => e.id === id)?.department ?? "");
+        onChange({
+            departments: ds,
+            assignerId: value.assignerId && ok(value.assignerId) ? value.assignerId : "",
+            taskOwnerId: value.taskOwnerId && ok(value.taskOwnerId) ? value.taskOwnerId : "",
+            assigneeIds: value.assigneeIds.filter(ok),
+        });
+    };
+
+    return (
+        <div className="space-y-4 min-w-0 w-full">
+            <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                    <Label className="text-xs font-bold uppercase">Department</Label>
+                    <span className="text-[11px] text-slate-500">
+                        {value.departments.length > 0 ? `${value.departments.length} selected` : "all departments – pick one or more to narrow"}
+                    </span>
+                </div>
+                <MultiSelect
+                    values={value.departments}
+                    onChange={onDepartmentsChange}
+                    options={departmentOptions}
+                    placeholder="All departments"
+                    searchPlaceholder="Search departments…"
+                    emptyText="No departments found"
+                    countNoun="departments"
+                />
+            </div>
+
+            <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase">Assigner</Label>
+                <SearchableSelect value={value.assignerId} onChange={(v) => onChange({ ...value, assignerId: v })} options={personOptions} placeholder="Select assigner" />
+            </div>
+
+            <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase">Task Owner</Label>
+                <SearchableSelect value={value.taskOwnerId} onChange={(v) => onChange({ ...value, taskOwnerId: v })} options={personOptions} placeholder="Select task owner" />
+            </div>
+
+            <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                    <Label className="text-xs font-bold uppercase">Assignees</Label>
+                    <span className="text-[11px] text-slate-500">
+                        {value.assigneeIds.length > 0 ? `${value.assigneeIds.length} selected` : "none selected – task owner will be the assignee"}
+                    </span>
+                </div>
+                <MultiSelect values={value.assigneeIds} onChange={(v) => onChange({ ...value, assigneeIds: v })} options={personOptions} placeholder="Select assignees (optional)" />
+            </div>
+        </div>
+    );
+}
+
 export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type }: Props) {
     const { toast } = useToast();
     const [enabled, setEnabled] = useState(false);
@@ -173,11 +252,11 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
     const [projects, setProjects] = useState<PmsProject[]>([]);
     const [matchedBy, setMatchedBy] = useState<"saved" | "name" | null>(null);
 
-    const [department, setDepartment] = useState<string>(ALL);
     const [pmsProjectId, setPmsProjectId] = useState<string>("");
-    const [assignerId, setAssignerId] = useState<string>("");
-    const [taskOwnerId, setTaskOwnerId] = useState<string>("");
-    const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+    // "self" = this version's tasks (shared block); "linked_bom" = Procurement tasks of a BOQ's source BOM.
+    const [assignments, setAssignments] = useState<Record<PartKey, Assignment>>({ self: EMPTY_ASSIGNMENT, linked_bom: EMPTY_ASSIGNMENT });
+    // true = one set of people for every task (original behaviour).
+    const [sameForBoth, setSameForBoth] = useState(true);
 
     type PreviewPart = { type: "bom" | "boq"; keyStep: string; versionNumber: number; total: number; newCount: number; skipCount: number };
     const [preview, setPreview] = useState<{ total: number; newCount: number; skipCount: number; keyStep: string; parts?: PreviewPart[] } | null>(null);
@@ -253,37 +332,38 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
 
     const openDialog = () => {
         setOpen(true);
-        setDepartment(ALL);
-        setAssignerId("");
-        setTaskOwnerId("");
-        setAssigneeIds([]);
+        setAssignments({ self: EMPTY_ASSIGNMENT, linked_bom: EMPTY_ASSIGNMENT });
+        setSameForBoth(true);
         loadDialogData();
     };
 
-    const people = useMemo(
-        () => (department === ALL ? employees : employees.filter((e) => e.department === department)),
-        [employees, department],
-    );
-
-    const personOptions: Option[] = useMemo(
-        () => people.map((e) => ({ value: e.id, label: `${e.name}${e.empCode ? ` (${e.empCode})` : ""}`, hint: e.department })),
-        [people],
-    );
     const projectOptions: Option[] = useMemo(
         () => projects.map((p) => ({ value: p.id, label: p.title, hint: p.projectCode })),
         [projects],
     );
 
-    const onDepartmentChange = (d: string) => {
-        setDepartment(d);
-        // Drop selections that no longer belong to the chosen department.
-        const ok = (id: string) => d === ALL || employees.find((e) => e.id === id)?.department === d;
-        if (assignerId && !ok(assignerId)) setAssignerId("");
-        if (taskOwnerId && !ok(taskOwnerId)) setTaskOwnerId("");
-        setAssigneeIds((prev) => prev.filter(ok));
+    const partKeyOf = (pi: number): PartKey => (pi === 0 ? "self" : "linked_bom");
+    // Parts that still have new tasks to create (BOQ with linked BOM => up to two).
+    const activeKeys: PartKey[] = (preview?.parts || [])
+        .map((p, pi) => (p.newCount > 0 ? partKeyOf(pi) : null))
+        .filter((k): k is PartKey => k !== null);
+    // Separate people per part only when there are two parts to sync AND the user turned "same for both" off.
+    const canSplit = activeKeys.length > 1;
+    const split = canSplit && !sameForBoth;
+
+    const setAssignment = (key: PartKey, v: Assignment) => setAssignments((prev) => ({ ...prev, [key]: v }));
+
+    const onSameForBothChange = (checked: boolean) => {
+        setSameForBoth(checked);
+        // Start the Procurement block from what is already filled in, so nothing has to be re-picked.
+        if (!checked) setAssignments((prev) => ({ ...prev, linked_bom: prev.self }));
     };
 
-    const canSync = !!pmsProjectId && !!assignerId && !!taskOwnerId && !!preview && preview.newCount > 0 && !syncing;
+    const assignmentFilled = split
+        ? activeKeys.every((k) => isValidAssignment(assignments[k]))
+        : isValidAssignment(assignments.self);
+
+    const canSync = !!pmsProjectId && assignmentFilled && !!preview && preview.newCount > 0 && !syncing;
 
     const BATCH_SIZE = 5;
 
@@ -310,16 +390,17 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                 // Send the tasks in small batches so the progress bar can move.
                 // Each batch only touches lines not yet in PMS, so retries never duplicate.
                 for (let guard = 0; guard < 1000; guard++) {
+                    const a = split ? assignments[partKeyOf(pi)] : assignments.self;
                     const resp = await apiFetch("/api/pms-sync/sync", {
                         method: "POST",
                         body: JSON.stringify({
                             versionId,
                             part: pi === 0 ? "self" : "linked_bom",
                             pmsProjectId,
-                            assignerId,
-                            taskOwnerId,
-                            assigneeIds,
-                            department: department === ALL ? null : department,
+                            assignerId: a.assignerId,
+                            taskOwnerId: a.taskOwnerId,
+                            assigneeIds: a.assigneeIds,
+                            department: a.departments.length > 0 ? a.departments.join(", ") : null,
                             limit: BATCH_SIZE,
                             skip: failedInPart,
                         }),
@@ -416,38 +497,46 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                                 <SearchableSelect value={pmsProjectId} onChange={setPmsProjectId} options={projectOptions} placeholder="Select PMS project" />
                             </div>
 
-                            <div className="space-y-1.5">
-                                <Label className="text-xs font-bold uppercase">Department</Label>
-                                <Select value={department} onValueChange={onDepartmentChange}>
-                                    <SelectTrigger><SelectValue placeholder="All departments" /></SelectTrigger>
-                                    <SelectContent className="max-h-[260px]">
-                                        <SelectItem value={ALL}>All departments</SelectItem>
-                                        {departments.map((d) => (
-                                            <SelectItem key={d} value={d}>{d}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs font-bold uppercase">Assigner</Label>
-                                <SearchableSelect value={assignerId} onChange={setAssignerId} options={personOptions} placeholder="Select assigner" />
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs font-bold uppercase">Task Owner</Label>
-                                <SearchableSelect value={taskOwnerId} onChange={setTaskOwnerId} options={personOptions} placeholder="Select task owner" />
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <div className="flex items-center justify-between">
-                                    <Label className="text-xs font-bold uppercase">Assignees</Label>
-                                    <span className="text-[11px] text-slate-500">
-                                        {assigneeIds.length > 0 ? `${assigneeIds.length} selected` : "none selected – task owner will be the assignee"}
+                            {canSplit && (
+                                <label className="flex items-center gap-2 rounded-md border bg-slate-50 px-3 py-2 text-xs text-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        className="h-4 w-4 accent-indigo-600"
+                                        checked={sameForBoth}
+                                        onChange={(e) => onSameForBothChange(e.target.checked)}
+                                    />
+                                    <span>
+                                        Use the same people for <b>Execution</b> and <b>Procurement</b> tasks
                                     </span>
-                                </div>
-                                <MultiSelect values={assigneeIds} onChange={setAssigneeIds} options={personOptions} placeholder="Select assignees (optional)" />
-                            </div>
+                                </label>
+                            )}
+
+                            {split ? (
+                                activeKeys.map((k) => {
+                                    const part = preview?.parts?.[k === "self" ? 0 : 1];
+                                    return (
+                                        <div key={k} className="space-y-3 min-w-0 rounded-md border border-indigo-100 p-3">
+                                            <div className="text-xs font-semibold text-indigo-800">
+                                                {part ? `${part.keyStep} tasks (${part.type.toUpperCase()} V${part.versionNumber})` : k}
+                                                {part ? ` – ${part.newCount} new` : ""}
+                                            </div>
+                                            <AssignmentFields
+                                                value={assignments[k]}
+                                                onChange={(v) => setAssignment(k, v)}
+                                                employees={employees}
+                                                departments={departments}
+                                            />
+                                        </div>
+                                    );
+                                })
+                            ) : (
+                                <AssignmentFields
+                                    value={assignments.self}
+                                    onChange={(v) => setAssignment("self", v)}
+                                    employees={employees}
+                                    departments={departments}
+                                />
+                            )}
 
                             {syncing && progress && progress.total > 0 && (() => {
                                 const handled = progress.done + progress.failed;

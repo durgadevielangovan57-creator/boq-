@@ -180,7 +180,7 @@ export function registerSyncedPoEditRoutes(app: Express) {
 
             // ---- 3. NO-INCREASE rule, per material already on the PO ----
             const baseRes = await query(
-                `SELECT id::text AS id, material_id, item, description, qty, original_qty, amount FROM purchase_order_items
+                `SELECT id::text AS id, material_id, item, description, qty, original_qty, rate, amount FROM purchase_order_items
                       WHERE po_id::text = $1 ORDER BY created_at ASC`,
                 [id]
             );

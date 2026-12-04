@@ -167,7 +167,13 @@ function ActionChip({
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 export default function CreateBom() {
-  const { user } = useData();
+  const { user, customModules, isCustomManaged, permsLoaded } = useData();
+  // Opt-in, per-user full BOM access. Purchase team (and finance team) are view-only by
+  // default; an admin can tick "BOM → Full Edit Access" for a specific member in
+  // Access Control and that member then gets the normal editable BOM page.
+  const hasBomFullAccess =
+    (user?.role === 'purchase_team' || user?.role === 'finance_team') &&
+    permsLoaded && isCustomManaged && customModules.has('bom_full_access');
   const [projects, setProjects] = useState<Project[]>([]);
   const [boqItems, setBoqItems] = useState<BOMItem[]>([]);
   const [versions, setVersions] = useState<BOMVersion[]>([]);
@@ -1235,7 +1241,7 @@ export default function CreateBom() {
         // Purchase team only sees approved versions. Finance team is still
         // read-only (see isReadOnlyMode below) but should also see draft
         // versions, so they are intentionally excluded from this filter.
-        const approvedOnlyMode = user?.role === 'purchase_team';
+        const approvedOnlyMode = user?.role === 'purchase_team' && !hasBomFullAccess;
         if (approvedOnlyMode) {
           list = list.filter((v: BOMVersion) => v.status === 'approved');
         }
@@ -1276,7 +1282,7 @@ export default function CreateBom() {
         }
       })
       .catch(err => console.warn("Failed to fetch approved proposals", err));
-  }, [selectedProjectId]);
+  }, [selectedProjectId, hasBomFullAccess]);
 
   // Load History
   const loadHistory = useCallback(async () => {
@@ -3703,7 +3709,7 @@ export default function CreateBom() {
 
   // ── Derived ────────────────────────────────────────────────────────────────
 
-  const isReadOnlyMode = user?.role === 'finance_team' || user?.role === 'purchase_team';
+  const isReadOnlyMode = (user?.role === 'finance_team' || user?.role === 'purchase_team') && !hasBomFullAccess;
   const isVersionSubmitted = isReadOnlyMode || (!!selectedVersion && ["submitted", "pending_approval", "approved", "edit_requested"].includes(selectedVersion.status));
   // Budget reason logging removed for Generate BOM page
 

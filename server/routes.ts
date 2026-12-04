@@ -23,6 +23,7 @@ import { query } from "./db/client";
 import { sendSketchPlanEmail, sendSiteReportEmail, sendProposalStatusEmail, sendMaterialRateChangeEmail, sendCommentMentionEmail, sendPasswordUpdatedEmail, sendMaterialSubmissionRejectedEmail, sendVersionSubmittedEmail, sendVersionApprovedEmail } from "./email";
 import { logActivity } from "./audit";
 import { registerSketchRoutes } from "./sketch_routes";
+import { registerVoiceAssistantRoutes } from "./voice_assistant_routes";
 import { registerPoMergeRoutes } from "./po_merge_routes";
 import { registerManualPoRoutes } from "./manual_po_routes";
 import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_notification_routes";
@@ -30,6 +31,7 @@ import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerZohoBooksRoutes } from "./zoho_routes";
+import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import {
   guardManualPoStatusChange,
@@ -83,6 +85,9 @@ export async function registerRoutes(
   // Sketch Plan Routes
   await registerSketchRoutes(app);
 
+  // Sketch a Plan AI voice assistant (isolated, additive; intent recognition only)
+  registerVoiceAssistantRoutes(app);
+
   // PO merge-selected-items routes (additive)
   await registerPoMergeRoutes(app);
 
@@ -94,6 +99,8 @@ export async function registerRoutes(
   await registerPoBudgetTrackerRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
   await registerZohoBooksRoutes(app);
+  // Zoho Books Invoices (isolated, additive; no new tables)
+  await registerZohoInvoiceRoutes(app);
 
   // Project documents (quotes etc.) — isolated, additive module
   registerProjectDocumentsRoutes(app);

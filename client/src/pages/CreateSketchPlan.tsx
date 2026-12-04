@@ -11,6 +11,7 @@ import apiFetch from "@/lib/api";
 import { motion, Reorder, useDragControls, AnimatePresence } from "framer-motion";
 import { SketchPad } from "@/components/SketchPad";
 import { BoqPreviewModal } from "@/components/sketch/BoqPreviewModal";
+import VoiceAssistant from "@/components/sketch/VoiceAssistant";
 import {
   Plus, Trash2, Save, ArrowLeft, Camera, Pencil, Layers, X, GripVertical,
   FileText, Search, MessageSquare, Image as ImageIcon, Move, Lock, Unlock,
@@ -4113,6 +4114,158 @@ export default function CreateSketchPlan() {
                     </span>
                   )}
                 </h1>
+
+                {/* AI Voice Assistant (optional, additive – does nothing unless switched ON) */}
+                <VoiceAssistant
+                  displayedRows={filteredItems}
+                  allItems={items}
+                  selectMaterial={selectMaterial}
+                  clearMaterial={(i: number) => {
+                    // identical to the manual "clear item" action
+                    updateItem(i, "material_id", undefined);
+                    updateItem(i, "item_name", "");
+                    updateItem(i, "rate", 0);
+                  }}
+                  pageActions={{
+                    addRows: (n: number) => { for (let k = 0; k < n; k++) addItem(); }, // same as "Add New Row"
+                    removeRows: (idxs: number[]) => { [...idxs].sort((a, b) => b - a).forEach(i => removeItem(i)); }, // same as the row "delete" button
+                    cloneRow: (i: number) => cloneItem(i),
+                    moveRow: (fromIdx: number, toIdx: number) => moveItemToPosition(fromIdx, toIdx),
+                    previewBom: () => setIsBoqPreviewOpen(true), // same as "Preview BOM"
+                    generateBom: () => { // same as "Generate BOM Now" (opens its confirmation dialog)
+                      setSelectedTargetProjectId(projectId || "none");
+                      loadTargetVersions(projectId || "none");
+                      setIsDirectToBoqDialogOpen(true);
+                    },
+                    updateNote: (i: number, text: string) => updateItem(i, "description", text),
+                    setDimensions: (i: number, opts: { length?: string | null; width?: string | null; height?: string | null; unit?: string | null; mode?: "set" | "clear" | "add_sub" }) => {
+                      setItems(prevItems => {
+                        const newItems = [...prevItems];
+                        if (!newItems[i]) return prevItems;
+                        const item = { ...newItems[i] };
+                        if (opts.unit) item.dimension_unit = opts.unit as any;
+                        const dims = item.dimensions?.length ? [...item.dimensions] : [{ id: "def", length: item.length, width: item.width, height: item.height, note: item.description }];
+                        if (opts.mode === "clear") {
+                          dims[0] = { ...dims[0], length: "", width: "", height: "" };
+                          item.dimensions = [dims[0]];
+                          item.length = ""; item.width = ""; item.height = "";
+                        } else if (opts.mode === "add_sub") {
+                          dims.push({ id: `dim-${Date.now()}`, length: opts.length || "", width: opts.width || "", height: opts.height || "", note: "" });
+                          item.dimensions = dims;
+                        } else {
+                          dims[0] = {
+                            ...dims[0],
+                            length: opts.length !== undefined && opts.length !== null ? opts.length : dims[0].length,
+                            width: opts.width !== undefined && opts.width !== null ? opts.width : dims[0].width,
+                            height: opts.height !== undefined && opts.height !== null ? opts.height : dims[0].height,
+                          };
+                          item.dimensions = dims;
+                          item.length = dims[0].length;
+                          item.width = dims[0].width;
+                          item.height = dims[0].height;
+                        }
+                        if (item.dimension_unit === "ls") {
+                          item.qty = "1";
+                        } else {
+                          let totalQty = 0;
+                          dims.forEach(d => {
+                            const l = parseFloat(d.length) || 0;
+                            const w = parseFloat(d.width) || 0;
+                            const h = parseFloat(d.height) || 0;
+                            if (l !== 0 || w !== 0 || h !== 0) {
+                              const p = [l, w, h].filter(v => v !== 0 && !isNaN(v));
+                              if (p.length > 0) totalQty += p.reduce((acc, v) => acc * v, 1);
+                            }
+                          });
+                          item.qty = totalQty !== 0 ? (item.dimension_unit === "mm" ? Math.round(totalQty).toString() : totalQty.toFixed(2)) : "0";
+                        }
+                        newItems[i] = item;
+                        return newItems;
+                      });
+                      setSortBy("none");
+                    },
+                    setUnit: (i: number, unit: string) => updateItem(i, "dimension_unit", unit),
+                    setQty: (i: number, qty: string) => updateItem(i, "qty", qty),
+                    setCategory: (i: number, cat: string) => updateItem(i, "category", cat),
+                    getCategories: () => categories,
+                    openImagePreview: (img: { url: string; name: string } | null) => setPreviewImage(img),
+                    getPlanImages: () => planImages,
+                    selectRows: (ids: string[], mode: "select" | "unselect" | "all" | "none") => {
+                      if (mode === "all") setSelectedItemIds(new Set(items.map(it => it.id)));
+                      else if (mode === "none") setSelectedItemIds(new Set());
+                      else {
+                        setSelectedItemIds(prev => {
+                          const next = new Set(prev);
+                          ids.forEach(id => mode === "select" ? next.add(id) : next.delete(id));
+                          return next;
+                        });
+                      }
+                    },
+                    getSelectedCount: () => selectedItemIds.size,
+                    openAssignDialog: (kind: "vendor" | "user" | "category") => {
+                      if (kind === "vendor") { loadVendors(); setShowAssignDialog(true); }
+                      else if (kind === "user") { loadUsers(); setShowAssignUserDialog(true); }
+                      else setShowAssignCategoryDialog(true);
+                    },
+                    savePlan: async () => {
+                      if (!name.trim()) return { ok: false, reason: "missing_name" };
+                      await performSave();
+                      return { ok: true };
+                    },
+                    getPlanMeta: () => ({ name, location: locationStr, date: planDate, projectId, projects, isEditing, currentId, currentPage, totalPages, isCompact, selectedCount: selectedItemIds.size }),
+                    setPlanMeta: (field: "name" | "location" | "date" | "project", val: string) => {
+                      if (field === "name") setName(val);
+                      else if (field === "location") setLocationStr(val);
+                      else if (field === "date") setPlanDate(val);
+                      else if (field === "project") setProjectId(val);
+                    },
+                    openExport: () => setIsPdfDialogOpen(true),
+                    openEmail: () => setIsEmailDialogOpen(true),
+                    saveAsTemplate: async (templateName: string) => {
+                      const res = await apiFetch("/api/sketch-templates", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: templateName, template_data: { items, location: locationStr } })
+                      });
+                      if (res.ok) toast({ title: "Success", description: "Template saved" });
+                      return res.ok;
+                    },
+                    checkDuplicates: () => findDuplicatesInCurrentPlan(),
+                    openNewVersion: () => setShowNewVersionDialog(true),
+                    lockPlan: async () => {
+                      if (!currentId) return false;
+                      const res = await apiFetch(`/api/sketch-plans/${currentId}/lock`, { method: "POST" });
+                      if (res.ok) {
+                        toast({ title: "Plan Locked", description: "This plan is now read-only." });
+                        setIsLocked(true);
+                      }
+                      return res.ok;
+                    },
+                    deleteVersion: async () => {
+                      if (!currentId) return false;
+                      const res = await apiFetch(`/api/sketch-plans/${currentId}`, { method: "DELETE" });
+                      if (res.ok) {
+                        toast({ title: "Version Deleted", description: `Version ${currentVersionNumber} has been deleted.` });
+                        const remaining = siblingVersions.filter(v => v.id !== currentId);
+                        setLocation(remaining.length > 0 ? `/edit-sketch-plan/${remaining[remaining.length - 1].id}` : "/sketch-plans");
+                      }
+                      return res.ok;
+                    },
+                    openImport: () => setImportDialogOpen(true),
+                    setCompact: (val: boolean | "toggle") => setIsCompact(prev => val === "toggle" ? !prev : val),
+                    setPage: (p: number) => setCurrentPage(Math.min(Math.max(p, 1), Math.max(totalPages, 1))),
+                    setSearchFilter: (q: string) => setSearchTerm(q),
+                    setCategoryFilter: (cat: string) => { setCategoryFilter(cat); setCurrentPage(1); },
+                    setSort: (criteria: string) => handleSort(criteria),
+                    toggleColumn: (col: string) => {
+                      if (col === "all") showAllColumns();
+                      else if (col === "reset") resetDefaultLayout();
+                      else if (col in columnVisibility) toggleColumn(col as keyof ColumnVisibility);
+                    },
+                    goBack: () => setLocation("/sketch-plans"),
+                  }}
+                  disabled={isLocked || isSupplierReadOnly}
+                />
 
                 {/* Presence Avatars */}
                 <div className="flex items-center gap-2 ml-4">

@@ -76,6 +76,7 @@ import CreatePurchaseOrder from "@/pages/CreatePurchaseOrder";
 import PurchaseOrderDetail from "@/pages/PurchaseOrderDetail";
 import POApprovals from "@/pages/POApprovals";
 import DeliveryTracker from "@/pages/DeliveryTracker";
+import Invoices from "@/pages/Invoices";
 
 import RaisePORequest from "@/pages/RaisePORequest";
 import MyPORequests from "@/pages/MyPORequests";
@@ -142,6 +143,7 @@ function Router() {
       <Route path="/po-approvals" component={POApprovals} />
       <Route path="/po-requests/:id" component={PORequestDetail} />
       <Route path="/delivery-tracker" component={DeliveryTracker} />
+      <Route path="/invoices" component={Invoices} />
 
       {/* ================= PO REQUESTS ================= */}
       <Route path="/raise-po-request" component={RaisePORequest} />

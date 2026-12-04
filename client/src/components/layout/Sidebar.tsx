@@ -43,6 +43,7 @@ import {
   PlusCircle,
   FileStack,
   BarChart3,
+  Receipt,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -1244,6 +1245,18 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
               </div>
             );
           })()}
+
+          {/* Invoices (Zoho Books) — new, additive section */}
+          {isVisible('invoices', isAdminOrSoftware || user?.role === 'finance_team') && (
+            <div className="space-y-0.5">
+              <DirectSectionLink
+                href="/invoices"
+                icon={Receipt}
+                label="Invoices"
+                activePaths={["/invoices"]}
+              />
+            </div>
+          )}
 
           {/* Reports Section (Admin & Software Team Only) */}
           {isAdminOrSoftware && (
