@@ -12,6 +12,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Store } from 'lucide-react';
+import { MaterialShopMappingDialog, MappingRow } from '@/components/MaterialShopMappingDialog';
 
 interface AllMaterialsSplitViewProps {
   materials: any[]; localShops: any[]; categories: string[];
@@ -29,6 +32,24 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | string | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [isFullScreen, setIsFullScreen] = useState(false);
+  // Bulk shop mapping (additive): tick materials, then map them to one shop for approval
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [mapOpen, setMapOpen] = useState(false);
+  const canMapShops = ['admin', 'software_team', 'purchase_team', 'pre_sales'].includes(userRole);
+  const allChecked = materials.length > 0 && materials.every((m) => checkedIds.has(String(m.id)));
+  const toggleChecked = (id: string) => setCheckedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleAllChecked = () => setCheckedIds(allChecked ? new Set() : new Set(materials.map((m) => String(m.id))));
+  const mappingRows = useMemo<MappingRow[]>(() => materials.filter((m) => checkedIds.has(String(m.id))).map((m) => ({
+    key: String(m.id),
+    name: m.name || '',
+    unit: m.unit || '',
+    rate: m.rate ?? 0,
+    category: m.category || '',
+    subcategory: m.subcategory || m.subCategory || m.sub_category || '',
+    hsn_code: m.hsn_code || m.hsnCode || '',
+    sac_code: m.sac_code || m.sacCode || '',
+    material_id: String(m.id),
+  })), [materials, checkedIds]);
   // Only draw a page of rows at a time; drawing thousands of rows is what froze the page.
   const PAGE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE);
@@ -63,6 +84,16 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <DebouncedInput value={materialSearch} onValueChange={setMaterialSearch} placeholder="Search materials..." className="pl-9 h-9 bg-slate-50/50 border-slate-200 focus-visible:ring-blue-500" />
           </div>
+          {canMapShops && (
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                <Checkbox checked={allChecked} onCheckedChange={toggleAllChecked} /> Select all ({materials.length})
+              </label>
+              <Button size="sm" variant="outline" disabled={checkedIds.size === 0} onClick={() => setMapOpen(true)} className="h-8 gap-1.5 text-violet-700 border-violet-200 hover:bg-violet-50">
+                <Store className="h-3.5 w-3.5" /> Map to Shop ({checkedIds.size})
+              </Button>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Select value={materialCategoryFilter} onValueChange={(val) => { setMaterialCategoryFilter(val); setMaterialSubcategoryFilter('all'); }}>
               <SelectTrigger className="h-8 text-xs bg-slate-50/50"><SelectValue placeholder="Category" /></SelectTrigger>
@@ -88,7 +119,7 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
           ) : (
             <div className="divide-y divide-slate-100">
               {!selectedMaterial && materials.length > 0 && (
-                <div className="flex items-center justify-between w-full px-4 py-3 bg-slate-100/80 border-b text-[10px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 z-10 backdrop-blur-sm">
+                <div className={`flex items-center justify-between w-full px-4 py-3 bg-slate-100/80 border-b text-[10px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 z-10 backdrop-blur-sm${canMapShops ? ' pl-12' : ''}`}>
                   <div className="flex items-center gap-4 flex-1">
                     <div className="w-20 shrink-0 text-center">Code</div>
                     <div className="flex-1">Material Name</div>
@@ -102,36 +133,43 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
                 </div>
               )}
               {visibleMaterials.map((mat) => (
-                <div key={mat.id} onClick={() => { setSelectedMaterialId(mat.id); if (editingMaterialId !== mat.id) { setEditingMaterialId(null); } }} className={`cursor-pointer transition-all hover:bg-blue-50/50 border-l-4 ${selectedMaterialId === mat.id ? 'bg-blue-50 border-blue-500' : 'border-transparent bg-white'} ${!selectedMaterial ? 'p-3 hover:shadow-sm' : 'p-4'}`}>
-                  {!selectedMaterial ? (
-                    <div className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-4 flex-1">
-                        <Badge variant="outline" className="text-[10px] font-medium uppercase px-1.5 py-0.5 bg-slate-50 w-20 justify-center shrink-0 border-slate-200">{mat.code || 'N/A'}</Badge>
-                        <h4 className="font-semibold text-sm text-slate-800 line-clamp-1 flex-1">{mat.name}</h4>
-                        <span className="text-xs text-slate-500 w-48 truncate hidden md:block">{mat.category || 'No Category'}</span>
-                        <span className="text-xs text-slate-500 w-48 truncate hidden lg:block">{shopNameById.get(String(mat.shopId || mat.shop_id)) || 'Unassigned'}</span>
-                      </div>
-                      <div className="flex items-center gap-4 shrink-0">
-                        <span className="text-xs text-slate-500 w-16 text-right font-medium hidden sm:block">{mat.unit || '-'}</span>
-                        <span className="text-sm font-bold text-green-600 w-24 text-right">₹{Number(mat.rate || 0).toLocaleString()}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <div className="flex justify-between items-start mb-1">
-                        <h4 className="font-semibold text-sm text-slate-900 line-clamp-1">{mat.name}</h4>
-                        <span className="text-xs font-bold text-green-600 shrink-0 ml-2">₹{Number(mat.rate || 0).toLocaleString()}</span>
-                      </div>
-                      <div className="flex items-center text-xs text-slate-500 mb-2 gap-2">
-                        <Badge variant="outline" className="text-[10px] font-medium uppercase px-1.5 py-0 bg-slate-100">{mat.code || 'N/A'}</Badge>
-                        <span className="truncate">{mat.category || 'No Category'}</span>
-                      </div>
-                      <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                        <span>{shopNameById.get(String(mat.shopId || mat.shop_id)) || 'Unassigned'}</span>
-                        <span>{mat.unit || '-'}</span>
-                      </div>
+                <div key={mat.id} className="flex items-stretch bg-white">
+                  {canMapShops && (
+                    <div onClick={(e) => e.stopPropagation()} className="flex items-center pl-3 pr-1 shrink-0">
+                      <Checkbox checked={checkedIds.has(String(mat.id))} onCheckedChange={() => toggleChecked(String(mat.id))} />
                     </div>
                   )}
+                  <div onClick={() => { setSelectedMaterialId(mat.id); if (editingMaterialId !== mat.id) { setEditingMaterialId(null); } }} className={`flex-1 min-w-0 cursor-pointer transition-all hover:bg-blue-50/50 border-l-4 ${selectedMaterialId === mat.id ? 'bg-blue-50 border-blue-500' : 'border-transparent bg-white'} ${!selectedMaterial ? 'p-3 hover:shadow-sm' : 'p-4'}`}>
+                    {!selectedMaterial ? (
+                      <div className="flex items-center justify-between w-full">
+                        <div className="flex items-center gap-4 flex-1">
+                          <Badge variant="outline" className="text-[10px] font-medium uppercase px-1.5 py-0.5 bg-slate-50 w-20 justify-center shrink-0 border-slate-200">{mat.code || 'N/A'}</Badge>
+                          <h4 className="font-semibold text-sm text-slate-800 line-clamp-1 flex-1">{mat.name}</h4>
+                          <span className="text-xs text-slate-500 w-48 truncate hidden md:block">{mat.category || 'No Category'}</span>
+                          <span className="text-xs text-slate-500 w-48 truncate hidden lg:block">{shopNameById.get(String(mat.shopId || mat.shop_id)) || 'Unassigned'}</span>
+                        </div>
+                        <div className="flex items-center gap-4 shrink-0">
+                          <span className="text-xs text-slate-500 w-16 text-right font-medium hidden sm:block">{mat.unit || '-'}</span>
+                          <span className="text-sm font-bold text-green-600 w-24 text-right">₹{Number(mat.rate || 0).toLocaleString()}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex justify-between items-start mb-1">
+                          <h4 className="font-semibold text-sm text-slate-900 line-clamp-1">{mat.name}</h4>
+                          <span className="text-xs font-bold text-green-600 shrink-0 ml-2">₹{Number(mat.rate || 0).toLocaleString()}</span>
+                        </div>
+                        <div className="flex items-center text-xs text-slate-500 mb-2 gap-2">
+                          <Badge variant="outline" className="text-[10px] font-medium uppercase px-1.5 py-0 bg-slate-100">{mat.code || 'N/A'}</Badge>
+                          <span className="truncate">{mat.category || 'No Category'}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 flex items-center justify-between">
+                          <span>{shopNameById.get(String(mat.shopId || mat.shop_id)) || 'Unassigned'}</span>
+                          <span>{mat.unit || '-'}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))}
               {materials.length > visibleMaterials.length && (
@@ -145,6 +183,15 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
           )}
         </ScrollArea>
       </div>
+
+      <MaterialShopMappingDialog
+        open={mapOpen}
+        onOpenChange={setMapOpen}
+        source="materials_page"
+        rows={mappingRows}
+        shops={localShops}
+        onSubmitted={() => setCheckedIds(new Set())}
+      />
 
       {selectedMaterial && (
         <div className="flex-1 bg-white flex flex-col overflow-hidden relative shadow-[-10px_0_15px_-3px_rgba(0,0,0,0.05)] animate-in slide-in-from-right-8 duration-300 z-10 border-l border-slate-200">

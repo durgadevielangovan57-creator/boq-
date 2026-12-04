@@ -69,6 +69,8 @@ type Layout = {
     supAmtCol: number;
     labAmtCol: number;
     firstDataRow: number;
+    /** simple sheet: one Rate column (no Supply / Labour split), headings may carry a qty */
+    singleRate?: boolean;
 };
 
 function findLayout(grid: any[][]): Layout | null {
@@ -100,7 +102,17 @@ function findLayout(grid: any[][]): Layout | null {
             });
             if (sp.length && lb.length) { sup = sp; lab = lb; subRow = r; break; }
         }
-        if (!sup.length || !lab.length) continue;
+        if (!sup.length || !lab.length) {
+            // Simple sheets: a single "Rate" column and no Supply / Labour split.
+            const rateCol = row.findIndex((c) => /^(unit\s*)?rate/.test(lc(c)));
+            if (rateCol < 0) continue;
+            const amtCol = row.findIndex((c, idx) => idx > rateCol && /^(amount|total)/.test(lc(c)));
+            return {
+                headerRow: i, slCol, descCol, qtyCol, unitCol,
+                supCol: rateCol, labCol: -1, supAmtCol: amtCol, labAmtCol: -1,
+                firstDataRow: i + 1, singleRate: true,
+            };
+        }
 
         return {
             headerRow: i,
@@ -116,6 +128,25 @@ function findLayout(grid: any[][]): Layout | null {
         };
     }
     return null;
+}
+
+/**
+ * Sheets with NO header row, laid out as:
+ *   A: Sl no | B: Description | C: Qty | D: Unit | E: Rate | F: Amount
+ * Used only when no header row was found. Needs at least 2 rows that look like this.
+ */
+function findHeaderlessLayout(grid: any[][]): Layout | null {
+    let hits = 0;
+    for (const row of grid) {
+        if (!row) continue;
+        if (s(row[1]) && num(row[2]) !== null && num(row[4]) !== null && s(row[3]) && num(row[3]) === null) hits++;
+    }
+    if (hits < 2) return null;
+    return {
+        headerRow: -1, slCol: 0, descCol: 1, qtyCol: 2, unitCol: 3,
+        supCol: 4, labCol: -1, supAmtCol: -1, labAmtCol: -1,
+        firstDataRow: 0, singleRate: true,
+    };
 }
 
 function firstLine(text: string, max = 140): string {
@@ -170,7 +201,7 @@ function parseSheet(name: string, grid: any[][], layout: Layout, rows: ImportRow
         }
 
         // product heading: has a serial no. but nothing priced
-        if (sl && !hasQty && !hasRate) {
+        if (sl && !hasRate && (!hasQty || layout.singleRate)) {
             heading = firstLine(desc, 120);
             headingText = desc;
             last = null;
@@ -184,7 +215,7 @@ function parseSheet(name: string, grid: any[][], layout: Layout, rows: ImportRow
         }
 
         // priced line
-        const isTopLevelInt = /^\d+$/.test(sl);
+        const isTopLevelInt = layout.singleRate ? /^(\d+|[A-Za-z])$/.test(sl) : /^\d+$/.test(sl);
         if (isTopLevelInt) { heading = ""; headingText = ""; }
         const issues: string[] = [];
 
@@ -238,7 +269,7 @@ export async function parseBoqWorkbook(file: File): Promise<ParsedWorkbook> {
     for (const name of wb.SheetNames) {
         const ws = wb.Sheets[name];
         const grid = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, raw: true, defval: null, blankrows: true });
-        const layout = findLayout(grid);
+        const layout = findLayout(grid) || findHeaderlessLayout(grid);
         if (!layout) {
             skippedSheets.push({ sheet: name, reason: "Not an item sheet (no description / qty / unit / supply / labour columns)" });
             continue;

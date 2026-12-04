@@ -33,6 +33,7 @@ import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
+import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
 import {
   guardManualPoStatusChange,
   guardManualPoDecision,
@@ -104,6 +105,9 @@ export async function registerRoutes(
 
   // Project documents (quotes etc.) — isolated, additive module
   registerProjectDocumentsRoutes(app);
+
+  // Bulk material → shop mapping (isolated, additive; reuses material_submissions, no new tables)
+  await registerBomMaterialMappingRoutes(app);
 
   // Upload Route for Supabase Storage
   app.post("/api/upload", authMiddleware, upload.single("file"), async (req: Request, res: Response): Promise<any> => {
@@ -1584,6 +1588,9 @@ export async function registerRoutes(
       "ALTER TABLE step11_product_items ADD COLUMN IF NOT EXISTS wastage_pct DECIMAL(15,4)",
       "ALTER TABLE step11_product_items ADD COLUMN IF NOT EXISTS is_project_pricing BOOLEAN DEFAULT FALSE",
       "ALTER TABLE step11_product_items ADD COLUMN IF NOT EXISTS description TEXT",
+      // Manual / Excel-imported lines have no material id; "Save As" approval must not fail on them.
+      "ALTER TABLE step11_product_items ALTER COLUMN material_id DROP NOT NULL",
+      "ALTER TABLE product_step3_config_items ALTER COLUMN material_id DROP NOT NULL",
     ];
     for (const sql of addCols) {
       try { await query(sql); } catch { /* column may already exist */ }
@@ -5697,6 +5704,37 @@ export async function registerRoutes(
             submission.max_quantity ?? null,
           ],
         );
+
+        // BOM Excel "Map to Shop": show the approved shop on the BOM line itself.
+        // Only for rows created by /api/material-mapping/submit (new_material + boq_item_id,
+        // no previous_material_id). Writes shop only; qty/rate/totals are not touched.
+        if (submission.source === "new_material" && submission.boq_item_id && !submission.previous_material_id) {
+          try {
+            const bi = await query("SELECT table_data FROM boq_items WHERE id = $1", [submission.boq_item_id]);
+            if (bi.rows.length > 0) {
+              const td = typeof bi.rows[0].table_data === "string" ? JSON.parse(bi.rows[0].table_data) : bi.rows[0].table_data;
+              if (td && td.import_source === "excel" && Array.isArray(td.step11_items)) {
+                const shopRow = await query("SELECT name FROM shops WHERE id::text = $1", [String(submission.shop_id)]);
+                const shopNm = shopRow.rows[0]?.name || submission.requested_shop_name;
+                td.step11_items = td.step11_items.map((l: any) => ({ ...l, shop_name: shopNm, shop_id: submission.shop_id, material_id: materialId }));
+                td.shop_name = shopNm;
+                td.shop_id = submission.shop_id;
+                td.material_id = materialId;
+                // HSN / SAC / category / subcategory approved with the material
+                if (submission.hsn_code) { td.hsn_code = submission.hsn_code; td.hsn_sac_type = "hsn"; td.hsn_sac_code = submission.hsn_code; }
+                if (submission.sac_code) { td.sac_code = submission.sac_code; if (!submission.hsn_code) { td.hsn_sac_type = "sac"; td.hsn_sac_code = submission.sac_code; } }
+                if (submission.category) {
+                  td.category = submission.category;
+                  td.step11_items = td.step11_items.map((l: any) => ({ ...l, category: submission.category }));
+                }
+                if (submission.subcategory) td.subcategory = submission.subcategory;
+                await query("UPDATE boq_items SET table_data = $1 WHERE id = $2", [JSON.stringify(td), submission.boq_item_id]);
+              }
+            }
+          } catch (e) {
+            console.error("[approve] Failed to apply shop to BOM Excel line", e);
+          }
+        }
 
         const updateResult = await query(
           "UPDATE material_submissions SET approved = true WHERE id = $1 RETURNING *",

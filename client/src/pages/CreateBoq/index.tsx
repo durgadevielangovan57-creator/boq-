@@ -59,6 +59,7 @@ import { ApprovalsList } from './components/ApprovalsList';
 import { ApprovalPreviewDialog } from './components/ApprovalPreviewDialog';
 import { VersionHistoryModal } from '@/components/ui/VersionHistoryModal';
 import { ExcelImportDialog } from './components/ExcelImportDialog';
+import { BomExcelMaterialMapping } from './components/BomExcelMaterialMapping';
 import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
 import BoqTabBar from "@/components/BoqTabBar";
 import ProjectDocumentsDialog from "@/components/ProjectDocumentsDialog";
@@ -176,6 +177,7 @@ export default function CreateBom() {
     permsLoaded && isCustomManaged && customModules.has('bom_full_access');
   const [projects, setProjects] = useState<Project[]>([]);
   const [boqItems, setBoqItems] = useState<BOMItem[]>([]);
+  const [isBomItemsOpen, setIsBomItemsOpen] = useState(true);
   const [versions, setVersions] = useState<BOMVersion[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
     return sessionStorage.getItem('bom_selectedProjectId') || null;
@@ -4250,6 +4252,7 @@ export default function CreateBom() {
                             >
                               <ExcelImportIcon className="h-4 w-4" /> Import from Excel
                             </Button>
+                            <BomExcelMaterialMapping boqItems={boqItems} versionId={selectedVersionId} />
                             <Button onClick={() => setShowCompareDialog(true)} variant="outline" className="border-blue-200 h-9 px-4 text-xs font-bold shadow-sm bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center gap-2" disabled={!selectedProjectId}>
                               <ChevronsUpDown className="h-4 w-4" /> Compare
                             </Button>
@@ -4462,113 +4465,122 @@ export default function CreateBom() {
                     <div className="sticky top-0 z-20 bg-white rounded-t-2xl shadow-sm border-b border-slate-100 p-6 pb-4">
                       <div className="flex flex-col gap-4">
                         <div className="flex items-center justify-between">
-                          <h2 className="text-[17px] font-extrabold font-outfit text-slate-900">BOQ Items</h2>
-                          <div className="flex items-center gap-4">
-                            <IconActionButton
-                              icon={Rows3}
-                              label={isCompactView ? "Exit compact view" : "Compact view"}
-                              tone="indigo"
-                              active={isCompactView}
-                              onClick={() => setIsCompactView(!isCompactView)}
-                            />
-                            <div className="flex items-center gap-2">
-                              <div className="flex items-center space-x-2 mr-2 bg-amber-50 px-3 py-1.5 rounded-md border border-amber-200">
-                                <Checkbox
-                                  id="project-pricing-filter-bom"
-                                  checked={projectPricingFilter}
-                                  onCheckedChange={(c) => { setProjectPricingFilter(c as boolean); setCurrentPage(1); }}
-                                />
-                                <Label
-                                  htmlFor="project-pricing-filter-bom"
-                                  className="text-xs font-bold text-amber-900 cursor-pointer flex items-center gap-1"
-                                >
-                                  Project Pricing Only
-                                </Label>
-                              </div>
-                              <Select value={itemCategoryFilter} onValueChange={setItemCategoryFilter}>
-                                <SelectTrigger className="h-9 w-[160px] text-xs border-slate-200">
-                                  <SelectValue placeholder="Item Category" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="all">All Item Categories</SelectItem>
-                                  {itemCategories.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                                </SelectContent>
-                              </Select>
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={() => setIsBomItemsOpen(o => !o)} aria-label={isBomItemsOpen ? "Collapse BOM Items" : "Expand BOM Items"} title={isBomItemsOpen ? "Collapse" : "Expand"} className="h-7 w-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+                              <ChevronDown className={cn("h-4 w-4 transition-transform duration-200", !isBomItemsOpen && "-rotate-90")} />
+                            </button>
+                            <h2 className="text-[17px] font-extrabold font-outfit text-slate-900">BOM Items</h2>
+                          </div>
+                          {isBomItemsOpen && (
+                            <div className="flex items-center gap-4">
+                              <IconActionButton
+                                icon={Rows3}
+                                label={isCompactView ? "Exit compact view" : "Compact view"}
+                                tone="indigo"
+                                active={isCompactView}
+                                onClick={() => setIsCompactView(!isCompactView)}
+                              />
+                              <div className="flex items-center gap-2">
+                                <div className="flex items-center space-x-2 mr-2 bg-amber-50 px-3 py-1.5 rounded-md border border-amber-200">
+                                  <Checkbox
+                                    id="project-pricing-filter-bom"
+                                    checked={projectPricingFilter}
+                                    onCheckedChange={(c) => { setProjectPricingFilter(c as boolean); setCurrentPage(1); }}
+                                  />
+                                  <Label
+                                    htmlFor="project-pricing-filter-bom"
+                                    className="text-xs font-bold text-amber-900 cursor-pointer flex items-center gap-1"
+                                  >
+                                    Project Pricing Only
+                                  </Label>
+                                </div>
+                                <Select value={itemCategoryFilter} onValueChange={setItemCategoryFilter}>
+                                  <SelectTrigger className="h-9 w-[160px] text-xs border-slate-200">
+                                    <SelectValue placeholder="Item Category" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="all">All Item Categories</SelectItem>
+                                    {itemCategories.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                                  </SelectContent>
+                                </Select>
 
-                              <Select value={String(pageSize)} onValueChange={(v) => { setPageSize(Number(v)); setCurrentPage(1); }}>
-                                <SelectTrigger className="h-9 w-[100px] text-xs border-slate-200">
-                                  <SelectValue placeholder="Page Size" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="10">10 / page</SelectItem>
-                                  <SelectItem value="20">20 / page</SelectItem>
-                                  <SelectItem value="50">50 / page</SelectItem>
-                                  <SelectItem value="100">100 / page</SelectItem>
-                                </SelectContent>
-                              </Select>
+                                <Select value={String(pageSize)} onValueChange={(v) => { setPageSize(Number(v)); setCurrentPage(1); }}>
+                                  <SelectTrigger className="h-9 w-[100px] text-xs border-slate-200">
+                                    <SelectValue placeholder="Page Size" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="10">10 / page</SelectItem>
+                                    <SelectItem value="20">20 / page</SelectItem>
+                                    <SelectItem value="50">50 / page</SelectItem>
+                                    <SelectItem value="100">100 / page</SelectItem>
+                                  </SelectContent>
+                                </Select>
 
-                              <div className="relative w-64">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                                <Input
-                                  placeholder="Search products..."
-                                  value={productSearch}
-                                  onChange={(e) => setProductSearch(e.target.value)}
-                                  className="pl-9 h-9 text-sm border-slate-200 focus:ring-blue-500 shadow-sm"
-                                />
+                                <div className="relative w-64">
+                                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                  <Input
+                                    placeholder="Search products..."
+                                    value={productSearch}
+                                    onChange={(e) => setProductSearch(e.target.value)}
+                                    className="pl-9 h-9 text-sm border-slate-200 focus:ring-blue-500 shadow-sm"
+                                  />
+                                </div>
                               </div>
                             </div>
-                          </div>
+                          )}
                         </div>
 
-                        <div className="overflow-x-auto pb-2 custom-scrollbar">
-                          <Tabs value={productCategoryFilter} onValueChange={(v) => { setProductCategoryFilter(v); setCurrentPage(1); }} className="w-full">
-                            <TabsList className="bg-transparent p-0 flex justify-start h-10 flex-nowrap gap-1 w-full overflow-visible">
-                              <TabsTrigger
-                                value="all"
-                                className={cn(
-                                  "px-4 h-9 text-[11px] font-bold uppercase tracking-wider transition-all border shrink-0",
-                                  productCategoryFilter === "all"
-                                    ? "bg-blue-600 text-white border-blue-600 shadow-md translate-y-[-2px]"
-                                    : "bg-white text-slate-500 border-slate-200 hover:border-blue-300 hover:text-blue-600"
-                                )}
-                              >
-                                All ({boqItems.length})
-                              </TabsTrigger>
-                              <Reorder.Group
-                                axis="x"
-                                values={productCategoryOrder}
-                                onReorder={setProductCategoryOrder}
-                                className="flex gap-1"
-                              >
-                                {productCategoryOrder.map((cat) => {
-                                  const count = boqItems.filter(bi => {
-                                    const td = parseTableData(bi.table_data);
-                                    return (td.category_name || td.category || "General") === cat;
-                                  }).length;
-                                  return (
-                                    <Reorder.Item
-                                      key={cat}
-                                      value={cat}
-                                      className="shrink-0"
-                                    >
-                                      <TabsTrigger
+                        {isBomItemsOpen && (
+                          <div className="overflow-x-auto pb-2 custom-scrollbar">
+                            <Tabs value={productCategoryFilter} onValueChange={(v) => { setProductCategoryFilter(v); setCurrentPage(1); }} className="w-full">
+                              <TabsList className="bg-transparent p-0 flex justify-start h-10 flex-nowrap gap-1 w-full overflow-visible">
+                                <TabsTrigger
+                                  value="all"
+                                  className={cn(
+                                    "px-4 h-9 text-[11px] font-bold uppercase tracking-wider transition-all border shrink-0",
+                                    productCategoryFilter === "all"
+                                      ? "bg-blue-600 text-white border-blue-600 shadow-md translate-y-[-2px]"
+                                      : "bg-white text-slate-500 border-slate-200 hover:border-blue-300 hover:text-blue-600"
+                                  )}
+                                >
+                                  All ({boqItems.length})
+                                </TabsTrigger>
+                                <Reorder.Group
+                                  axis="x"
+                                  values={productCategoryOrder}
+                                  onReorder={setProductCategoryOrder}
+                                  className="flex gap-1"
+                                >
+                                  {productCategoryOrder.map((cat) => {
+                                    const count = boqItems.filter(bi => {
+                                      const td = parseTableData(bi.table_data);
+                                      return (td.category_name || td.category || "General") === cat;
+                                    }).length;
+                                    return (
+                                      <Reorder.Item
+                                        key={cat}
                                         value={cat}
-                                        className={cn(
-                                          "px-4 h-9 text-[11px] font-bold uppercase tracking-wider transition-all border",
-                                          productCategoryFilter === cat
-                                            ? "bg-blue-600 text-white border-blue-600 shadow-md translate-y-[-2px]"
-                                            : "bg-white text-slate-500 border-slate-200 hover:border-blue-300 hover:text-blue-600"
-                                        )}
+                                        className="shrink-0"
                                       >
-                                        {cat} ({count})
-                                      </TabsTrigger>
-                                    </Reorder.Item>
-                                  );
-                                })}
-                              </Reorder.Group>
-                            </TabsList>
-                          </Tabs>
-                        </div>
+                                        <TabsTrigger
+                                          value={cat}
+                                          className={cn(
+                                            "px-4 h-9 text-[11px] font-bold uppercase tracking-wider transition-all border",
+                                            productCategoryFilter === cat
+                                              ? "bg-blue-600 text-white border-blue-600 shadow-md translate-y-[-2px]"
+                                              : "bg-white text-slate-500 border-slate-200 hover:border-blue-300 hover:text-blue-600"
+                                          )}
+                                        >
+                                          {cat} ({count})
+                                        </TabsTrigger>
+                                      </Reorder.Item>
+                                    );
+                                  })}
+                                </Reorder.Group>
+                              </TabsList>
+                            </Tabs>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="pt-6">

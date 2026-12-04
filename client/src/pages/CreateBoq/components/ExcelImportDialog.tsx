@@ -64,7 +64,7 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
         try {
             const p = await parseBoqWorkbook(file);
             if (!p.rows.length) {
-                toast({ title: "Nothing to import", description: "No item sheets were found in this file.", variant: "destructive" });
+                toast({ title: "Nothing to import", description: "No item rows were found. Expected columns: Sl No, Description, Qty, Unit and Rate (or Supply / Labour).", variant: "destructive" });
                 reset();
                 return;
             }

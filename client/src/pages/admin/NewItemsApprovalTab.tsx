@@ -100,7 +100,9 @@ export default function NewItemsApprovalTab({ canAct }: { canAct: boolean }) {
       queryClient.invalidateQueries({ queryKey: ["/api/products"] });
     } catch (err) {
       console.error(err);
-      toast({ title: "Error", description: "Failed to approve request", variant: "destructive" });
+      let detail = "";
+      try { detail = JSON.parse((err as any)?.message || "{}")?.error || ""; } catch { /* body was not JSON */ }
+      toast({ title: "Error", description: detail ? `Failed to approve request: ${detail}` : "Failed to approve request", variant: "destructive" });
     } finally {
       setActionLoading(null);
     }

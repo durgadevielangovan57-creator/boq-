@@ -3,7 +3,9 @@
  * --------------------------------------------------------------------------
  * Pushes the FINAL BOM / BOQ version of a project into the PMS app as tasks.
  *
- *   BOM  (type = 'bom') -> key step "Procurement": one task per material line
+ *   BOM  (type = 'bom') -> key step "Procurement": one task per material
+ *                          SUBCATEGORY (all BOM materials of that subcategory
+ *                          are listed inside the single task)
  *   BOQ  (type = 'boq') -> key step "Execution"  : one task per consolidated
  *                                                  product (BOQ item)
  *
@@ -125,6 +127,9 @@ export type SyncLine = {
     unit: string;
     category: string;
     extra: string;
+    /** BOM only: material ids / stored subcategory, used to group procurement tasks. */
+    materialIds?: string[];
+    lineSubcategory?: string;
 };
 
 /** Flatten nested consolidated products (same helper the PO generator uses). */
@@ -271,6 +276,12 @@ async function buildLines(versionId: string, type: "bom" | "boq"): Promise<SyncL
                     unit: String(l.unit || l.uom || "nos"),
                     category,
                     extra: vendor ? `Vendor: ${vendor}` : "",
+                    materialIds: [l.id, l.material_id, l.materialId, l.materialID]
+                        .map((v: any) => (v === undefined || v === null ? "" : String(v).trim()))
+                        .filter(Boolean),
+                    lineSubcategory: String(
+                        l.subcategory || l.subCategory || l.sub_category || l.material_subcategory || l.materialSubcategory || "",
+                    ).trim(),
                 });
             }
         }
@@ -289,6 +300,77 @@ async function buildLines(versionId: string, type: "bom" | "boq"): Promise<SyncL
 
 export const taskNameFor = (type: "bom" | "boq", l: SyncLine) =>
     `${type === "bom" ? "Procure" : "Execute"}: ${l.name} – ${fmtQty(l.qty)} ${l.unit}`.slice(0, 250);
+
+/* ------------- BOM procurement: one task per material subcategory ------------- */
+
+export type SyncGroup = {
+    /** normalised subcategory (grouping key) */
+    key: string;
+    /** display name of the subcategory */
+    subcategory: string;
+    /** every BOM material line of this subcategory - nothing is dropped */
+    lines: SyncLine[];
+};
+
+/**
+ * Group BOM lines by their material subcategory.
+ * Subcategory = the one stored on the BOM line, else the existing subcategory of the
+ * material in the materials master (looked up by material id, falling back to its
+ * template), else the line is skipped (no task is created for uncategorized materials).
+ * Order of groups = order of first appearance in the BOM (stable across calls).
+ */
+async function groupLinesBySubcategory(lines: SyncLine[]): Promise<SyncGroup[]> {
+    const ids = Array.from(new Set(lines.flatMap((l) => l.materialIds || [])));
+    const subById = new Map<string, string>();
+    if (ids.length > 0) {
+        try {
+            const r = await query(
+                `SELECT m.id::text AS id,
+                        COALESCE(NULLIF(TRIM(m.subcategory), ''), NULLIF(TRIM(mt.subcategory), '')) AS sub
+                   FROM materials m
+                   LEFT JOIN material_templates mt ON mt.id = m.template_id
+                  WHERE m.id::text = ANY($1::text[])`,
+                [ids],
+            );
+            for (const row of r.rows) if (row.sub) subById.set(String(row.id), String(row.sub).trim());
+        } catch (err: any) {
+            console.error("[pms-sync] subcategory lookup failed, using stored/fallback values:", err?.message || err);
+        }
+    }
+
+    const groups = new Map<string, SyncGroup>();
+    for (const l of lines) {
+        let sub = l.lineSubcategory || "";
+        if (!sub) for (const id of l.materialIds || []) { if (subById.has(id)) { sub = subById.get(id)!; break; } }
+        // No subcategory anywhere -> leave it out (no PMS task for uncategorized items)
+        if (!sub) continue;
+        const key = norm(sub);
+        let g = groups.get(key);
+        if (!g) { g = { key, subcategory: sub, lines: [] }; groups.set(key, g); }
+        g.lines.push(l);
+    }
+    return Array.from(groups.values());
+}
+
+/** "Procure Welding Materials"  (the material names go in the task description, not the title) */
+export function groupTaskName(g: SyncGroup): string {
+    return `Procure ${g.subcategory}`.slice(0, 250);
+}
+
+function groupDescription(ver: { type: string; version_number: number }, g: SyncGroup): string {
+    const rows = g.lines.map((l) => {
+        const parts = [`• ${l.name} – ${fmtQty(l.qty)} ${l.unit}`];
+        if (l.extra) parts.push(l.extra);
+        if (l.category) parts.push(`Area: ${l.category}`);
+        return parts.join(" | ");
+    });
+    return [
+        `Source: BOQ app – ${ver.type.toUpperCase()} V${ver.version_number}`,
+        `Subcategory: ${g.subcategory}`,
+        `Materials (${g.lines.length}):`,
+        ...rows,
+    ].join("\n");
+}
 
 /* --------------------------- table bootstrap -------------------------- */
 
@@ -336,13 +418,34 @@ async function linkedBomOf(ver: VersionRow): Promise<VersionRow | undefined> {
 }
 
 /** How many lines of one version are new vs already in PMS. */
-async function countFor(ver: VersionRow) {
+async function countFor(ver: VersionRow, grouped = false) {
     const lines = await buildLines(ver.id, ver.type);
     const existing = await query(
         `SELECT source_key FROM pms_sync_task_map WHERE boq_project_id = $1 AND sync_type = $2`,
         [ver.project_id, ver.type],
     );
     const have = new Set(existing.rows.map((r: any) => r.source_key));
+    if (grouped) {
+        // One task per subcategory. A subcategory counts as "already synced" once all
+        // of its material lines are in PMS; otherwise only its NEW lines form a task.
+        const all = await groupLinesBySubcategory(lines);
+        const pendingKeys = new Set((await groupLinesBySubcategory(lines.filter((l) => !have.has(l.key)))).map((g) => g.key));
+        const gItems = all.map((g) => ({
+            name: groupTaskName(g),
+            category: g.subcategory,
+            alreadySynced: !pendingKeys.has(g.key),
+        }));
+        const gSkip = gItems.filter((i) => i.alreadySynced).length;
+        return {
+            type: ver.type,
+            keyStep: "Procurement",
+            versionNumber: ver.version_number,
+            total: gItems.length,
+            newCount: gItems.length - gSkip,
+            skipCount: gSkip,
+            items: gItems,
+        };
+    }
     const items = lines.map((l) => ({
         name: taskNameFor(ver.type, l),
         category: l.category,
@@ -362,9 +465,9 @@ async function countFor(ver: VersionRow) {
 
 /** Counts for a version plus (for a BOQ) its linked source BOM. */
 async function countWithLinked(ver: VersionRow) {
-    const self = await countFor(ver);
+    const self = await countFor(ver, ver.type === "bom");   // BOM -> grouped by subcategory
     const bomVer = await linkedBomOf(ver);
-    const linked = bomVer ? await countFor(bomVer) : null;
+    const linked = bomVer ? await countFor(bomVer, true) : null;  // BOQ's linked BOM (Procurement): grouped by subcategory too
     const parts = [self, ...(linked ? [linked] : [])];
     return {
         ...self,
@@ -512,6 +615,9 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
 
             const lines = await buildLines(ver.id, ver.type);
             if (lines.length === 0) return res.status(400).json({ message: "This version has no items to sync" });
+            // Every BOM Procurement sync (BOM page, or the BOQ page's "linked BOM" part)
+            // -> one task per material subcategory. BOQ Execution tasks are untouched.
+            const grouped = ver.type === "bom";
 
             const existing = await query(
                 `SELECT source_key FROM pms_sync_task_map WHERE boq_project_id = $1 AND sync_type = $2`,
@@ -525,6 +631,9 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
             const limit = Math.max(0, Math.floor(Number(req.body?.limit) || 0));
             const skip = Math.max(0, Math.floor(Number(req.body?.skip) || 0));
             const toCreate = limit > 0 ? pending.slice(skip, skip + limit) : pending.slice(skip);
+            const pendingGroups = grouped ? await groupLinesBySubcategory(pending) : [];
+            const toCreateGroups = limit > 0 ? pendingGroups.slice(skip, skip + limit) : pendingGroups.slice(skip);
+            const createCount = grouped ? toCreateGroups.length : toCreate.length;
 
             const keyStepTitle = ver.type === "bom" ? "Procurement" : "Execution";
             const start = istDate(0);
@@ -534,7 +643,7 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
             const steps = await pmsList(`/api/projects/${encodeURIComponent(pmsProjectId)}/key-steps?status=all`);
             let keyStep = steps.find((s: any) => !s.parentKeyStepId && norm(s.title) === norm(keyStepTitle));
             let keyStepCreated = false;
-            if (!keyStep && toCreate.length > 0) {
+            if (!keyStep && createCount > 0) {
                 const maxPhase = steps.reduce((m: number, s: any) => Math.max(m, Number(s.phase) || 0), 0);
                 keyStep = await pms(`/api/key-steps`, {
                     method: "POST",
@@ -555,7 +664,7 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
             //    mid-way failure never causes duplicates on retry.
             let created = 0;
             const failures: { name: string; error: string }[] = [];
-            for (const l of toCreate) {
+            for (const l of (grouped ? [] : toCreate)) {
                 try {
                     const task = await pms(`/api/tasks`, {
                         method: "POST",
@@ -592,6 +701,44 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
                 }
             }
 
+            // 2b. BOM: ONE task per subcategory; every material line of the group is listed
+            //     in it and recorded against that task (so nothing is created twice).
+            for (const g of toCreateGroups) {
+                try {
+                    const task = await pms(`/api/tasks`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                            projectId: pmsProjectId,
+                            keyStepId: keyStep.id,
+                            taskName: groupTaskName(g),
+                            status: "pending",
+                            priority: "medium",
+                            startDate: start,
+                            endDate: end,
+                            assignerId,
+                            taskOwnerId,
+                            taskMembers: members,
+                        }),
+                    });
+                    const recordLines = () =>
+                        query(
+                            `INSERT INTO pms_sync_task_map
+                   (boq_project_id, sync_type, source_key, version_id, pms_project_id, pms_keystep_id, pms_task_id)
+                 SELECT $1,$2,k,$3,$4,$5,$6 FROM unnest($7::text[]) AS k
+                 ON CONFLICT (boq_project_id, sync_type, source_key) DO NOTHING`,
+                            [ver.project_id, ver.type, ver.id, pmsProjectId, keyStep.id, task.id, g.lines.map((l) => l.key)],
+                        );
+                    try {
+                        await recordLines();
+                    } catch {
+                        await recordLines(); // one retry: the PMS task already exists
+                    }
+                    created++;
+                } catch (e: any) {
+                    failures.push({ name: `${g.subcategory} (${g.lines.length} materials)`, error: e?.message || "failed" });
+                }
+            }
+
             // Remember the project mapping for next time.
             await query(
                 `INSERT INTO pms_sync_project_map (boq_project_id, pms_project_id) VALUES ($1,$2)
@@ -600,14 +747,18 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
             );
 
             console.log(
-                `[pms-sync] ${ver.type} V${ver.version_number} project=${ver.project_id}: created=${created} skipped=${lines.length - pending.length} failed=${failures.length} assignees=${members.length} dept=${department || "-"}`,
+                `[pms-sync] ${ver.type} V${ver.version_number} project=${ver.project_id}: created=${created} skipped=${grouped ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroups.length) : lines.length - pending.length} failed=${failures.length} assignees=${members.length} dept=${department || "-"}`,
             );
             res.json({
                 keyStep: keyStepTitle,
                 keyStepCreated,
                 created,
-                skipped: lines.length - pending.length,
-                remaining: Math.max(0, pending.length - skip - toCreate.length),
+                skipped: grouped
+                    ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroups.length)
+                    : lines.length - pending.length,
+                remaining: grouped
+                    ? Math.max(0, pendingGroups.length - skip - toCreateGroups.length)
+                    : Math.max(0, pending.length - skip - toCreate.length),
                 failed: failures.length,
                 failures: failures.slice(0, 20),
             });

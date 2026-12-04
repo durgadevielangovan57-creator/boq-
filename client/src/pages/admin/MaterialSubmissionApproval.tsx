@@ -43,6 +43,7 @@ interface MaterialSubmission {
   created_at: string;
   source?: string;
   boq_item_id?: string | null;
+  previous_material_id?: string | null;
   previous_shop_name?: string | null;
   previous_rate?: number | null;
 }
@@ -449,6 +450,16 @@ export default function MaterialSubmissionApproval() {
                         {submission.source === "generate_bom" && (
                           <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-indigo-700 text-[10px] px-1.5 py-0">
                             FROM BOM
+                          </Badge>
+                        )}
+                        {submission.source !== "generate_bom" && submission.boq_item_id && (
+                          <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-700 text-[10px] px-1.5 py-0">
+                            BOM EXCEL
+                          </Badge>
+                        )}
+                        {submission.source !== "generate_bom" && !submission.boq_item_id && submission.previous_material_id && (
+                          <Badge variant="outline" className="border-teal-300 bg-teal-50 text-teal-700 text-[10px] px-1.5 py-0">
+                            SHOP MAPPING
                           </Badge>
                         )}
                       </p>
