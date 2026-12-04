@@ -30,6 +30,8 @@ export type ImportRow = {
     labourRate: number;
     issues: string[];
     include: boolean;
+    /** true when the item name came from a separate Product / Item column */
+    nameFromColumn?: boolean;
 };
 
 export type SheetCheck = {
@@ -71,6 +73,8 @@ type Layout = {
     firstDataRow: number;
     /** simple sheet: one Rate column (no Supply / Labour split), headings may carry a qty */
     singleRate?: boolean;
+    /** optional "Product" / "Item" name column (separate from Description); -1 / undefined if none */
+    productCol?: number;
 };
 
 function findLayout(grid: any[][]): Layout | null {
@@ -78,6 +82,7 @@ function findLayout(grid: any[][]): Layout | null {
     for (let i = 0; i < limit; i++) {
         const row = grid[i] || [];
         const descCol = row.findIndex((c) => /^description/.test(lc(c)));
+        const productCol = row.findIndex((c, idx) => idx !== descCol && /^(product|item)(\s*name)?$/.test(lc(c)));
         const slCol = row.findIndex((c) => /^s(l|r)\.?\s*no/.test(lc(c)));
         if (descCol < 0 || slCol < 0) continue;
 
@@ -110,7 +115,7 @@ function findLayout(grid: any[][]): Layout | null {
             return {
                 headerRow: i, slCol, descCol, qtyCol, unitCol,
                 supCol: rateCol, labCol: -1, supAmtCol: amtCol, labAmtCol: -1,
-                firstDataRow: i + 1, singleRate: true,
+                firstDataRow: i + 1, singleRate: true, productCol,
             };
         }
 
@@ -125,6 +130,7 @@ function findLayout(grid: any[][]): Layout | null {
             supAmtCol: sup[1] ?? -1,
             labAmtCol: lab[1] ?? -1,
             firstDataRow: subRow + 1,
+            productCol,
         };
     }
     return null;
@@ -168,6 +174,7 @@ function parseSheet(name: string, grid: any[][], layout: Layout, rows: ImportRow
 
         const sl = s(row[layout.slCol]);
         const desc = s(row[layout.descCol]);
+        const nameCell = layout.productCol !== undefined && layout.productCol >= 0 ? s(row[layout.productCol]) : "";
         const qtyRaw = row[layout.qtyCol];
         const supRaw = row[layout.supCol];
         const labRaw = row[layout.labCol];
@@ -243,7 +250,8 @@ function parseSheet(name: string, grid: any[][], layout: Layout, rows: ImportRow
             sl,
             category,
             product,
-            title: firstLine(desc),
+            title: nameCell ? firstLine(nameCell) : firstLine(desc),
+            nameFromColumn: !!nameCell,
             description,
             unit: s(row[layout.unitCol]) || "Nos",
             qty,

@@ -3,7 +3,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Store, X, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Loader2, Store, X, CheckCircle2, AlertTriangle, ChevronDown, Check } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
 import { useData } from "@/lib/store";
 
@@ -59,6 +61,85 @@ type Props = {
 };
 
 const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+/** Searchable shop picker: opens BELOW the field, same width as the field, with a search box. */
+function ShopPicker({ shops, value, onChange }: { shops: any[]; value: string; onChange: (id: string) => void }) {
+    const [open, setOpen] = useState(false);
+    const current = shops.find((s: any) => String(s.id) === value);
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    className="mt-1 flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 text-left text-sm hover:bg-slate-50"
+                >
+                    <span className={`truncate ${current ? "text-slate-900" : "text-slate-500"}`}>{current ? current.name : "Select shop…"}</span>
+                    <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-60" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent
+                align="start"
+                side="bottom"
+                sideOffset={4}
+                className="w-[var(--radix-popover-trigger-width)] min-w-[280px] p-0"
+            >
+                <Command>
+                    <CommandInput placeholder="Search shop…" />
+                    <CommandList className="max-h-64" onWheel={(e) => e.stopPropagation()}>
+                        <CommandEmpty>No shop found.</CommandEmpty>
+                        {shops.map((s: any) => (
+                            <CommandItem
+                                key={s.id}
+                                value={`${s.name} ${s.id}`}
+                                onSelect={() => { onChange(String(s.id)); setOpen(false); }}
+                                className="text-sm"
+                            >
+                                <Check className={`mr-2 h-4 w-4 ${String(s.id) === value ? "opacity-100" : "opacity-0"}`} />
+                                <span className="truncate">{s.name}</span>
+                            </CommandItem>
+                        ))}
+                    </CommandList>
+                </Command>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+/** Compact searchable picker for the table cells (category / subcategory). Opens below the cell. */
+function OptionPicker({ options, value, onChange, disabled, searchPlaceholder }: { options: string[]; value: string; onChange: (v: string) => void; disabled?: boolean; searchPlaceholder: string }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    disabled={disabled}
+                    className="flex h-8 w-full items-center justify-between rounded-md border border-input bg-background px-2 text-left text-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    <span className={`truncate ${value ? "text-slate-900" : "text-slate-500"}`}>{value || "—"}</span>
+                    <ChevronDown className="ml-1 h-3.5 w-3.5 shrink-0 opacity-60" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" side="bottom" sideOffset={4} className="w-[var(--radix-popover-trigger-width)] min-w-[220px] p-0">
+                <Command>
+                    <CommandInput placeholder={searchPlaceholder} />
+                    <CommandList className="max-h-60" onWheel={(e) => e.stopPropagation()}>
+                        <CommandEmpty>Nothing found.</CommandEmpty>
+                        <CommandItem value="— none" onSelect={() => { onChange(""); setOpen(false); }} className="text-xs text-slate-500">
+                            <Check className={`mr-2 h-3.5 w-3.5 ${!value ? "opacity-100" : "opacity-0"}`} /> — (none)
+                        </CommandItem>
+                        {options.map((o) => (
+                            <CommandItem key={o} value={o} onSelect={() => { onChange(o); setOpen(false); }} className="text-xs">
+                                <Check className={`mr-2 h-3.5 w-3.5 ${o === value ? "opacity-100" : "opacity-0"}`} />
+                                <span className="truncate">{o}</span>
+                            </CommandItem>
+                        ))}
+                    </CommandList>
+                </Command>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
 const selectCls = "h-8 w-full rounded-md border border-input bg-background px-2 text-xs";
 
 const authHeaders = (): Record<string, string> => {
@@ -260,10 +341,7 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
                         <div className="flex flex-wrap items-end gap-3">
                             <div className="w-full sm:w-80">
                                 <label className="text-xs font-semibold uppercase text-slate-500">Shop <span className="text-red-500">*</span></label>
-                                <select className={`${selectCls} h-9 text-sm`} value={shopId} onChange={(e) => setShopId(e.target.value)}>
-                                    <option value="">Select shop…</option>
-                                    {shopList.map((s: any) => (<option key={s.id} value={String(s.id)}>{s.name}</option>))}
-                                </select>
+                                <ShopPicker shops={shopList} value={shopId} onChange={setShopId} />
                             </div>
                             {loadingInfo && <span className="text-xs text-slate-500 flex items-center gap-1 pb-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading existing material details…</span>}
                         </div>
@@ -297,16 +375,10 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
                                                     {r.matched && <Badge variant="outline" className="mt-1 text-[9px] px-1 py-0 border-emerald-300 bg-emerald-50 text-emerald-700">Existing material</Badge>}
                                                 </td>
                                                 <td className="p-1.5">
-                                                    <select className={selectCls} value={r.category} onChange={(e) => patch(r.key, { category: e.target.value, subcategory: "" })}>
-                                                        <option value="">—</option>
-                                                        {catOptions(r.category).map((c) => (<option key={c} value={c}>{c}</option>))}
-                                                    </select>
+                                                    <OptionPicker options={catOptions(r.category)} value={r.category} onChange={(v) => patch(r.key, { category: v, subcategory: "" })} searchPlaceholder="Search category…" />
                                                 </td>
                                                 <td className="p-1.5">
-                                                    <select className={selectCls} value={r.subcategory} onChange={(e) => patch(r.key, { subcategory: e.target.value })} disabled={!r.category}>
-                                                        <option value="">—</option>
-                                                        {subOptions(r.category, r.subcategory).map((c) => (<option key={c} value={c}>{c}</option>))}
-                                                    </select>
+                                                    <OptionPicker options={subOptions(r.category, r.subcategory)} value={r.subcategory} onChange={(v) => patch(r.key, { subcategory: v })} disabled={!r.category} searchPlaceholder="Search subcategory…" />
                                                 </td>
                                                 <td className="p-1.5"><Input value={r.unit} onChange={(e) => patch(r.key, { unit: e.target.value })} className="h-8 text-xs" /></td>
                                                 <td className="p-1.5"><Input value={r.rate} inputMode="decimal" onChange={(e) => patch(r.key, { rate: e.target.value })} className={`h-8 text-xs ${badRate ? "border-red-400" : ""}`} /></td>

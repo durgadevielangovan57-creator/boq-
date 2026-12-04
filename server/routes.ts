@@ -34,6 +34,7 @@ import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
+import { registerRichTextRoutes } from "./rich_text_routes";
 import {
   guardManualPoStatusChange,
   guardManualPoDecision,
@@ -108,6 +109,7 @@ export async function registerRoutes(
 
   // Bulk material → shop mapping (isolated, additive; reuses material_submissions, no new tables)
   await registerBomMaterialMappingRoutes(app);
+  await registerRichTextRoutes(app);
 
   // Upload Route for Supabase Storage
   app.post("/api/upload", authMiddleware, upload.single("file"), async (req: Request, res: Response): Promise<any> => {

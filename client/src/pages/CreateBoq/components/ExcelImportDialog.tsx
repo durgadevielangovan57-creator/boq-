@@ -237,8 +237,8 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
                                                 <td className="p-2"><Checkbox checked={r.include} onCheckedChange={(v) => patch(r.key, (x) => ({ ...x, include: !!v }))} /></td>
                                                 <td className="p-2 whitespace-nowrap">{r.sheet} · {r.excelRow}</td>
                                                 <td className="p-2 max-w-[140px] truncate" title={r.category}>{r.category}</td>
-                                                <td className="p-2 max-w-[160px] truncate" title={r.product}>{r.product}</td>
-                                                <td className="p-2 max-w-[320px] truncate" title={r.description}>{r.title}</td>
+                                                <td className="p-2 max-w-[160px] truncate" title={r.product || (r.nameFromColumn ? r.title : "")}>{r.product || (r.nameFromColumn ? r.title : "")}</td>
+                                                <td className="p-2 max-w-[320px] truncate" title={r.description}>{r.nameFromColumn ? r.description : r.title}</td>
                                                 <td className="p-2">
                                                     <input
                                                         className="w-16 border rounded px-1 py-0.5 text-right bg-white text-slate-800"
