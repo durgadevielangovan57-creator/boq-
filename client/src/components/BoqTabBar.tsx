@@ -3,6 +3,8 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { ShoppingCart, CheckCircle2, FileText, Hammer } from "lucide-react";
 import { useData } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
+import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
 export type BoqTabKey = "sketch" | "bom" | "boq" | "po";
@@ -73,8 +75,10 @@ export function boqDefaultCondition(
  */
 export default function BoqTabBar({ active }: { active: BoqTabKey }) {
     const { user, customModules, isCustomManaged, permsLoaded } = useData();
+    const { user: authUser } = useAuth();
 
     const isVisible = (moduleKey: string): boolean => {
+        if (!isOrgModuleAllowed(authUser?.orgPlan, moduleKey)) return false;
         if (user?.role === "client") return false;
         if (user?.role === "admin" || user?.role === "software_team") return true;
         if (!permsLoaded) return false;

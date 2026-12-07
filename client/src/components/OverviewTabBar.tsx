@@ -3,6 +3,8 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { LayoutDashboard, FolderKanban, AlertCircle, ShieldCheck, Eye } from "lucide-react";
 import { useData } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
+import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
 export type OverviewTabKey = "dashboard" | "project-dashboard" | "alerts" | "access-control" | "spy";
@@ -64,10 +66,12 @@ export function overviewDefaultCondition(moduleKey: string, role?: string | null
  */
 export default function OverviewTabBar({ active, alertsCount }: { active: OverviewTabKey; alertsCount?: number }) {
     const { user, customModules, isCustomManaged, permsLoaded } = useData();
+    const { user: authUser } = useAuth();
 
     const isVoltAmpele = user?.username === "VoltAmpele@gmail.com";
 
     const isVisible = (moduleKey: string): boolean => {
+        if (!isOrgModuleAllowed(authUser?.orgPlan, moduleKey)) return false;
         if (user?.role === "client") return false;
         if (user?.role === "admin" || user?.role === "software_team") return true;
         if (!permsLoaded) return false;

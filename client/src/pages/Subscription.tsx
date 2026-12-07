@@ -1,10 +1,63 @@
+import { useEffect, useState } from "react";
 import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check } from "lucide-react";
 import ResourcesTabBar from "@/components/ResourcesTabBar";
+import { Link } from "wouter";
+import { useAuth } from "@/lib/auth-context";
+import OrgPlan from "./org/OrgPlan";
+import type { OrgMe } from "./org/OrgApp";
 
 export default function Subscription() {
+  const { user, token, refreshAuthUser } = useAuth();
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+
+  useEffect(() => {
+    if (user?.role !== "admin" || !token || user?.orgPlan) {
+      setIsSuperAdmin(false);
+      return;
+    }
+    fetch("/api/org/superadmin/status", {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : { isSuperAdmin: false }))
+      .then((data) => setIsSuperAdmin(data?.isSuperAdmin === true))
+      .catch(() => setIsSuperAdmin(false));
+  }, [user?.role, token, user?.orgPlan]);
+
+  if (user?.orgPlan) {
+    const me: OrgMe = {
+      userId: Number(user.id),
+      name: user.fullName || user.username,
+      email: user.username,
+      role: (user.role || "user") as OrgMe["role"],
+      organizationId: user.orgPlan.organizationId,
+      companyName: user.companyName || "Company",
+      planId: user.orgPlan.planId,
+      planName: user.orgPlan.planName,
+      billingCycle: user.orgPlan.billingCycle,
+      subscriptionStatus: user.orgPlan.subscriptionStatus,
+      currentPeriodStart: "",
+      currentPeriodEnd: null,
+      limits: user.orgPlan.limits,
+      allowedRoles: user.orgPlan.allowedRoles,
+      features: user.orgPlan.features,
+      usage: user.orgPlan.usage,
+      projectCount: user.orgPlan.projectCount,
+      staffCount: user.orgPlan.staffCount,
+      projectValue: user.orgPlan.projectValue,
+      latestRequest: user.orgPlan.latestRequest,
+    };
+    return (
+      <Layout>
+        <div className="space-y-6">
+          <ResourcesTabBar active="subscription" />
+          <OrgPlan me={me} onChange={() => { void refreshAuthUser(); }} />
+        </div>
+      </Layout>
+    );
+  }
   const plans = [
     {
       name: "Free",
@@ -31,6 +84,18 @@ export default function Subscription() {
     <Layout>
       <div className="space-y-8">
         <ResourcesTabBar active="subscription" />
+        {user?.role === "admin" && (
+          <div className="flex justify-end gap-2">
+            {isSuperAdmin && (
+              <Button asChild>
+                <Link href="/admin/org-requests">Organization Plan Requests</Link>
+              </Button>
+            )}
+            <Button asChild variant="outline">
+              <Link href="/admin/company-requests">Company Plan Requests</Link>
+            </Button>
+          </div>
+        )}
         <div className="text-center">
           <h1 className="text-4xl font-bold font-heading">Subscription Plans</h1>
           <p className="text-muted-foreground mt-2">Choose the plan that fits your needs</p>

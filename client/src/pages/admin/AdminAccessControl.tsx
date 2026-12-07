@@ -157,6 +157,7 @@ export default function AdminAccessControl() {
                 <p className="text-sm text-muted-foreground">
                   Manage permissions and modules
                 </p>
+                <a href="/admin/roles-permissions" className="text-xs text-primary underline">Roles &amp; Permissions (role-wise access) →</a>
               </div>
             </div>
 

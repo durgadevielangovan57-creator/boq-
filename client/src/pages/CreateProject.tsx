@@ -249,9 +249,10 @@ export default function CreateProject() {
         setProjects((p) => [newProject, ...p]);
         toast({ title: "Success", description: "Project created" });
       } else {
+        const errData = await response.json().catch(() => null);
         toast({
           title: "Error",
-          description: "Failed to create project",
+          description: errData?.message || "Failed to create project",
           variant: "destructive",
         });
       }

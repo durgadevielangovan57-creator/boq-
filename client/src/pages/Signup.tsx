@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { cn } from "@/lib/utils";
+import { signupPlans } from "@/lib/plans";
 
 /* =========================
    ROLE DEFINITIONS
@@ -47,6 +48,11 @@ export default function Signup() {
   const [, setLocation] = useLocation();
 
   const [selectedRole, setSelectedRole] = useState("user");
+  // A link like /signup?plan=pro pre-selects a plan (default is Free)
+  const [selectedPlan, setSelectedPlan] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("plan");
+    return signupPlans.find((p) => p.name.toLowerCase() === requested)?.name ?? "Free";
+  });
   const [formData, setFormData] = useState({
     email: "",
     password: "",
@@ -160,7 +166,8 @@ export default function Signup() {
         formData.employeeCode,
         formData.companyName,
         formData.gstNumber,
-        formData.businessAddress
+        formData.businessAddress,
+        selectedPlan.toLowerCase()
       );
 
       if (selectedRole === "supplier") {
@@ -353,6 +360,32 @@ export default function Signup() {
                 )}
               </div>
 
+              <div className="space-y-2">
+                <Label>Choose a plan</Label>
+                <RadioGroup
+                  value={selectedPlan}
+                  onValueChange={setSelectedPlan}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  {signupPlans.map((plan) => (
+                    <label
+                      key={plan.name}
+                      className={cn(
+                        "flex cursor-pointer items-start gap-3 rounded-xl border p-3",
+                        selectedPlan === plan.name ? "border-primary bg-primary/5" : "border-slate-200"
+                      )}
+                    >
+                      <RadioGroupItem value={plan.name} className="mt-1" />
+                      <span>
+                        <span className="block font-semibold text-slate-800">{plan.name}</span>
+                        <span className="block text-sm text-slate-700">{plan.price}</span>
+                        <span className="block text-xs text-muted-foreground">{plan.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
+              </div>
+
               <div className="flex items-start space-x-2 border-t pt-4">
                 <Checkbox
                   id="confirm"
@@ -394,4 +427,3 @@ export default function Signup() {
     </div>
   );
 }
-

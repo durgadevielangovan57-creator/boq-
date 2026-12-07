@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,9 @@ import { useAuth } from "@/lib/auth-context";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
+import { companyApi, COMPANY_TOKEN_KEY } from "@/lib/companyApi";
+import { orgApi, ORG_TOKEN_KEY } from "@/lib/orgApi";
+import { ACTIVE_ACCOUNT_MODE_KEY } from "@/lib/api";
 
 export default function Login() {
   const [, setLocation] = useLocation();
@@ -29,6 +32,13 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [orgEnabled, setOrgEnabled] = useState(false);
+
+  useEffect(() => {
+    orgApi<{ enabled: boolean }>("config")
+      .then((d) => setOrgEnabled(d.enabled === true))
+      .catch(() => setOrgEnabled(false));
+  }, []);
 
   /* =========================
      SUBMIT HANDLER
@@ -103,6 +113,29 @@ export default function Login() {
         setLocation("/supplier-pending"); // ✅ FIXED ROUTE
         setIsLoading(false);
         return;
+      }
+
+      // Not a BOQ user account: try a new-flow org account first, then legacy company account
+      if (orgEnabled) {
+        try {
+          const data = await orgApi<{ token: string }>("login", { email, password });
+          localStorage.setItem(ORG_TOKEN_KEY, data.token);
+          localStorage.setItem(ACTIVE_ACCOUNT_MODE_KEY, "org");
+          window.dispatchEvent(new Event("org_auth_changed"));
+          setLocation("/dashboard");
+          return;
+        } catch {
+          // try legacy company login below
+        }
+      }
+
+      try {
+        const data = await companyApi("login", { email, password });
+        localStorage.setItem(COMPANY_TOKEN_KEY, data.token);
+        setLocation("/company");
+        return;
+      } catch {
+        // not a company account either, so show the original error
       }
 
       /**
@@ -226,6 +259,17 @@ export default function Login() {
                 Sign Up
               </Link>
             </div>
+            {orgEnabled && (
+              <div className="text-center text-sm text-gray-600">
+                New company?{" "}
+                <Link
+                  href="/register-company"
+                  className="text-blue-600 hover:underline font-medium"
+                >
+                  Register your company
+                </Link>
+              </div>
+            )}
           </CardFooter>
         </Card>
       </motion.div>

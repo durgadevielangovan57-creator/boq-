@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import NotFound from "@/pages/not-found";
+import { lazy, Suspense } from "react";
 import Login from "@/pages/Login";
 import Signup from "@/pages/Signup";
 import ForgotPassword from "@/pages/ForgotPassword";
@@ -88,6 +89,18 @@ import SiteReports from "@/pages/SiteReports";
 import CreateSiteReport from "@/pages/CreateSiteReport";
 import SiteReportDetail from "@/pages/SiteReportDetail";
 import Reports from "@/pages/Reports";
+import CompanyRegister from "@/pages/CompanyRegister";
+import CompanyHome from "@/pages/CompanyHome";
+import CompanyRequests from "@/pages/admin/CompanyRequests";
+import OrgPlanRequests from "@/pages/admin/OrgPlanRequests";
+
+// Company pages are downloaded only when one of their addresses is opened
+const OrgApp = lazy(() => import("@/pages/org/OrgApp"));
+const orgPage = () => (
+  <Suspense fallback={null}>
+    <OrgApp />
+  </Suspense>
+);
 
 function Router() {
   return (
@@ -96,6 +109,17 @@ function Router() {
       <Route path="/" component={Landing} />
       <Route path="/login" component={Login} />
       <Route path="/signup" component={Signup} />
+      <Route path="/register-company" component={orgPage} />
+      <Route path="/org/login" component={orgPage} />
+      <Route path="/org" component={orgPage} />
+      <Route path="/org/projects" component={orgPage} />
+      <Route path="/org/team" component={orgPage} />
+      <Route path="/org/plan" component={orgPage} />
+      <Route path="/org/module/:slug" component={orgPage} />
+      <Route path="/company/register" component={CompanyRegister} />
+      <Route path="/company" component={CompanyHome} />
+      <Route path="/admin/company-requests" component={CompanyRequests} />
+      <Route path="/admin/org-requests" component={OrgPlanRequests} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
       <Route path="/register/vendor/:token" component={VendorRegistration} />

@@ -9,6 +9,38 @@ const API_BASE =
 
 // This will be used with a hook to inject token dynamically
 let globalToken: string | null = null;
+export const ACTIVE_ACCOUNT_MODE_KEY = "activeAccountMode";
+const ORG_TOKEN_KEY = "orgToken";
+
+export function isOrgSessionActive(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(ACTIVE_ACCOUNT_MODE_KEY) === "org" && !!localStorage.getItem(ORG_TOKEN_KEY);
+}
+
+// Intercept raw fetch("/api/...") calls for company sessions so existing pages
+// (which sometimes use fetch instead of apiFetch) send the company's orgToken.
+if (typeof window !== "undefined" && !(window as any).__orgFetchBridgeInstalled) {
+  (window as any).__orgFetchBridgeInstalled = true;
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.pathname + input.search : input.url;
+    if (
+      isOrgSessionActive() &&
+      typeof url === "string" &&
+      url.startsWith("/api/") &&
+      !url.startsWith("/api/org/") &&
+      !url.startsWith("/api/auth/")
+    ) {
+      const orgToken = localStorage.getItem(ORG_TOKEN_KEY);
+      if (orgToken) {
+        const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+        headers.set("Authorization", `Bearer ${orgToken}`);
+        return nativeFetch(input, { ...(init || {}), headers, cache: "no-store" });
+      }
+    }
+    return nativeFetch(input, init);
+  };
+}
 
 export function setAuthToken(token: string | null) {
   globalToken = token;
@@ -60,12 +92,13 @@ async function parseJSONSafely(res: Response) {
 }
 
 export async function apiFetch(path: string, init?: RequestInit) {
+  const orgMode = isOrgSessionActive();
   const tokenFromStorage =
     typeof localStorage !== "undefined"
-      ? localStorage.getItem("authToken")
+      ? localStorage.getItem(orgMode ? ORG_TOKEN_KEY : "authToken")
       : null;
 
-  const token = globalToken || tokenFromStorage;
+  const token = orgMode ? tokenFromStorage : globalToken || tokenFromStorage;
   const masked = token ? `${token.slice(0, 8)}...${token.slice(-8)}` : null;
 
   const headers = new Headers(init?.headers || {});
@@ -100,7 +133,11 @@ export async function apiFetch(path: string, init?: RequestInit) {
     masked
   );
 
-  const res = await fetch(url, { ...(init || {}), headers });
+  const res = await fetch(url, {
+    ...(init || {}),
+    headers,
+    ...(orgMode ? { cache: "no-store" as RequestCache } : {}),
+  });
 
   if (res.status === 401) {
     console.log("[apiFetch] 401 received, clearing globalToken");

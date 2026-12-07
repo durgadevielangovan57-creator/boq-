@@ -5,7 +5,10 @@ import React, {
   ReactNode,
   useEffect,
 } from "react";
-import { setAuthToken } from "./api";
+import { ACTIVE_ACCOUNT_MODE_KEY, isOrgSessionActive, setAuthToken } from "./api";
+import { ORG_TOKEN_KEY } from "./orgApi";
+import { queryClient } from "./queryClient";
+import type { BillingCycle, LiveFeatureKey, OrgRole, PlanId, PlanLimits } from "@shared/plans";
 
 export type UserRole =
   | "admin"
@@ -21,6 +24,40 @@ export type UserRole =
   | "vendor"
   | "client"
   | null;
+
+export interface OrgPlanInfo {
+  organizationId: number;
+  planId: PlanId;
+  planName: string;
+  billingCycle: BillingCycle;
+  subscriptionStatus: string;
+  limits: PlanLimits;
+  allowedRoles: OrgRole[];
+  features: LiveFeatureKey[];
+  usage: {
+    projects: number;
+    staffUsers: number;
+    sketchPlans: number;
+    voiceQueries: number;
+    categories: number;
+    shops: number;
+    materials: number;
+    products: number;
+    usagePeriod: string;
+  };
+  projectCount: number;
+  staffCount: number;
+  projectValue: number;
+  latestRequest: {
+    requestedPlanId: PlanId;
+    requestedPlanName: string;
+    requestedBillingCycle: BillingCycle;
+    status: "pending" | "approved" | "rejected";
+    requestedAt: string;
+    reviewedBy: string | null;
+    reviewedAt: string | null;
+  } | null;
+}
 
 interface User {
   id: string;
@@ -38,6 +75,7 @@ interface User {
   createdAt?: string;
   updatedAt?: string;
   shopId?: string;
+  orgPlan?: OrgPlanInfo;
 }
 
 interface AuthContextType {
@@ -57,9 +95,11 @@ interface AuthContextType {
     employeeCode?: string,
     companyName?: string,
     gstNumber?: string,
-    businessAddress?: string
+    businessAddress?: string,
+    plan?: string
   ) => Promise<void>;
   logout: () => void;
+  refreshAuthUser: () => Promise<void>;
   isLoading: boolean;
   error: string | null;
 }
@@ -74,10 +114,82 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const restoreOrgUser = async () => {
+    const orgToken = localStorage.getItem(ORG_TOKEN_KEY);
+    if (!orgToken) {
+      setUser(null);
+      setToken(null);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/org/me`, {
+        headers: { Authorization: `Bearer ${orgToken}` },
+      });
+      if (res.ok) {
+        const me = await res.json();
+        setToken(orgToken);
+        setUser({
+          id: String(me.userId),
+          username: me.email,
+          role: me.role,
+          fullName: me.name,
+          companyName: me.companyName,
+          orgPlan: {
+            organizationId: me.organizationId,
+            planId: me.planId,
+            planName: me.planName,
+            billingCycle: me.billingCycle,
+            subscriptionStatus: me.subscriptionStatus,
+            limits: me.limits,
+            allowedRoles: me.allowedRoles,
+            features: me.features,
+            usage: me.usage,
+            projectCount: me.projectCount,
+            staffCount: me.staffCount,
+            projectValue: me.projectValue,
+            latestRequest: me.latestRequest,
+          },
+        });
+      } else {
+        localStorage.removeItem(ORG_TOKEN_KEY);
+        localStorage.removeItem(ACTIVE_ACCOUNT_MODE_KEY);
+        setUser(null);
+        setToken(null);
+      }
+    } catch (err) {
+      console.warn("Failed to restore org user", err);
+    }
+  };
+
+  const refreshAuthUser = async () => {
+    if (isOrgSessionActive()) {
+      await restoreOrgUser();
+      return;
+    }
+    const stored = localStorage.getItem("authToken");
+    if (stored) {
+      try {
+        const res = await fetch(`${API_BASE}/auth/me`, {
+          headers: { Authorization: `Bearer ${stored}` },
+        });
+        if (res.ok) {
+          setUser(await res.json());
+        }
+      } catch (err) {
+        console.warn("Failed to refresh user", err);
+      }
+    }
+  };
+
   /* =========================
      RESTORE TOKEN ON REFRESH
   ========================= */
   useEffect(() => {
+    if (isOrgSessionActive()) {
+      void restoreOrgUser();
+      return;
+    }
+
     const stored = localStorage.getItem("authToken");
     const remembered = localStorage.getItem("rememberMe") !== "false"; // default true for old sessions
 
@@ -101,12 +213,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  useEffect(() => {
+    const handleOrgChange = () => {
+      if (isOrgSessionActive()) {
+        void restoreOrgUser();
+      }
+    };
+    window.addEventListener("org_auth_changed", handleOrgChange);
+    return () => window.removeEventListener("org_auth_changed", handleOrgChange);
+  }, []);
+
   /* =========================
      RESTORE USER FROM TOKEN
      - Fetch user profile if token exists
   ========================= */
   useEffect(() => {
     const restoreUser = async () => {
+      if (isOrgSessionActive()) return;
       if (token) {
         try {
           const res = await fetch(`${API_BASE}/auth/me`, {
@@ -132,6 +255,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
      SYNC TOKEN
   ========================= */
   useEffect(() => {
+    if (isOrgSessionActive()) return;
     setAuthToken(token);
     if (token) {
       localStorage.setItem("authToken", token);
@@ -173,6 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(userObj);
       setToken(authToken);
       try {
+        localStorage.setItem(ACTIVE_ACCOUNT_MODE_KEY, "boq");
         localStorage.setItem("rememberMe", rememberMe ? "true" : "false");
         sessionStorage.setItem("authSession", "1");
       } catch {
@@ -203,7 +328,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     employeeCode?: string,
     companyName?: string,
     gstNumber?: string,
-    businessAddress?: string
+    businessAddress?: string,
+    plan?: string
   ) => {
     setIsLoading(true);
     setError(null);
@@ -223,6 +349,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           companyName: companyName || "",
           gstNumber: gstNumber || "",
           businessAddress: businessAddress || "",
+          plan,
         }),
       });
 
@@ -256,8 +383,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = () => {
     setUser(null);
     setToken(null);
+    setAuthToken(null);
+    queryClient.clear();
     try {
       localStorage.removeItem("authToken");
+      localStorage.removeItem(ORG_TOKEN_KEY);
+      localStorage.removeItem(ACTIVE_ACCOUNT_MODE_KEY);
       localStorage.removeItem("rememberMe");
       sessionStorage.removeItem("authSession");
     } catch {
@@ -273,6 +404,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         signup,
         logout,
+        refreshAuthUser,
         isLoading,
         error,
       }}

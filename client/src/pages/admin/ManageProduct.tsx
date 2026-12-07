@@ -65,7 +65,7 @@ const parseImages = (imageField: string | null | undefined): string[] => {
 
 export default function ManageProduct() {
     const { user } = useAuth();
-    const { materials: storeMaterials, products: storeProducts, refreshMaterials, refreshProducts } = useData();
+    const { materials: storeMaterials, products: storeProducts, refreshMaterials, refreshProducts, materialsLoading, productsLoading } = useData();
 
     // Header refresh icon: re-fetch only what this page reads — the approved
     // materials/rates and products in the store, plus the category lists and
@@ -265,7 +265,7 @@ export default function ManageProduct() {
     // from the store sidesteps a second independent fetch of this endpoint
     // entirely, using the same data every other page in the app already
     // relies on.
-    const loadingProducts = !storeProducts || storeProducts.length === 0;
+    const loadingProducts = productsLoading;
     const productsData = useMemo(
         () => [...(storeProducts || [])].sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")) as Product[],
         [storeProducts]
@@ -463,7 +463,7 @@ export default function ManageProduct() {
     // it needed to. loadingMaterials now just means "the store hasn't
     // finished its one-time app load yet", which in practice is only true
     // for a brief moment right after the app first opens.
-    const loadingMaterials = !storeMaterials || storeMaterials.length === 0;
+    const loadingMaterials = materialsLoading;
     const materialsData = useMemo(
         () => [...(storeMaterials || [])].sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")) as Material[],
         [storeMaterials]

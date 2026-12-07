@@ -3,6 +3,8 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { Package, Tags } from "lucide-react";
 import { useData } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
+import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
 export type ManagementTabKey = "manage-product" | "manage-materials" | "manage-categories" | "bulk-upload";
@@ -68,10 +70,12 @@ export function managementDefaultCondition(
  */
 export default function ManagementTabBar({ active }: { active: ManagementTabKey }) {
     const { user, customModules, isCustomManaged, permsLoaded } = useData();
+    const { user: authUser } = useAuth();
 
     const isVoltAmpele = user?.username === "VoltAmpele@gmail.com";
 
     const isVisible = (moduleKey: string): boolean => {
+        if (!isOrgModuleAllowed(authUser?.orgPlan, moduleKey)) return false;
         if (user?.role === "client") return false;
         if (user?.role === "admin" || user?.role === "software_team") return true;
         if (!permsLoaded) return false;

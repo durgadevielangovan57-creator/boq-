@@ -48,6 +48,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useData } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
+import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
 type SubcategoryItem = {
@@ -136,6 +138,9 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
   const [subcategories, setSubcategories] = useState<SubcategoryItem[]>([]);
   const [loadingSubcategories, setLoadingSubcategories] = useState(true);
   const { user, logout, supportMessages, materialApprovalRequests } = useData();
+  const { user: authUser } = useAuth();
+  const orgPlan = authUser?.orgPlan;
+  const orgAllows = (moduleKey: string): boolean => isOrgModuleAllowed(orgPlan, moduleKey);
   const [alertsCount, setAlertsCount] = useState(0);
 
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -601,6 +606,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
   // Helper: returns true if the module is allowed.
   // Full access for admin and software_team; others filter if managed by admin.
   const isVisible = (moduleKey: string, defaultCondition: boolean): boolean => {
+    if (!orgAllows(moduleKey)) return false;
     if (user?.role === 'client') return false; // Clients don't use standard internal modules
     if (user?.role === 'admin' || user?.role === 'software_team') return true;
     // Wait for permissions to load before showing items for non-admin users.
@@ -875,28 +881,33 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         }}
       >
         <div
-          className={cn("flex h-16 items-center justify-between border-b transition-all", isCollapsed ? "px-2 flex-col justify-center gap-1 py-1" : "px-4")}
+          className={cn("flex h-16 items-center justify-between border-b transition-all shrink-0", isCollapsed ? "px-2 flex-col justify-center gap-1 py-1" : "px-3")}
           style={{
             backgroundColor: theme.bg,
             borderColor: theme.border,
           }}
         >
           {!isCollapsed ? (
-            <h1 className="text-xl font-bold tracking-tight font-heading truncate">
-              <span style={{ color: theme.logoBuild }}>BUILD</span>
-              <span style={{ color: theme.logoEstimate }}>ESTIMATE</span>
-            </h1>
+            <div className="min-w-0 flex-1 pr-1">
+              <h1 className="text-[15px] font-bold tracking-tight font-heading whitespace-nowrap leading-tight">
+                <span style={{ color: theme.logoBuild }}>BUILD</span>
+                <span style={{ color: theme.logoEstimate }}>ESTIMATE</span>
+              </h1>
+            </div>
           ) : (
-            <h1 className="text-sm font-bold tracking-tight font-heading text-center shrink-0">
+            <h1
+              className="text-sm font-bold tracking-tight font-heading text-center shrink-0"
+              title={orgPlan && authUser?.companyName ? authUser.companyName : "BUILDESTIMATE"}
+            >
               <span style={{ color: theme.logoBuild }}>B</span>
               <span style={{ color: theme.logoEstimate }}>E</span>
             </h1>
           )}
-          <div className={cn("flex items-center gap-1", isCollapsed && "flex-col w-full")}>
+          <div className={cn("flex items-center gap-0.5", isCollapsed && "flex-col w-full")}>
             <Button
               variant="ghost"
               size="icon"
-              className={cn("shrink-0", isCollapsed ? "h-6 w-6" : "h-8 w-8")}
+              className={cn("shrink-0", isCollapsed ? "h-6 w-6" : "h-7 w-7")}
               style={{
                 color: isEditMode ? (isDark ? '#FFFFFF' : '#6366f1') : theme.headerText,
                 backgroundColor: isEditMode
@@ -913,7 +924,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             <Button
               variant="ghost"
               size="icon"
-              className={cn("shrink-0", isCollapsed ? "h-6 w-6" : "h-8 w-8")}
+              className={cn("shrink-0", isCollapsed ? "h-6 w-6" : "h-7 w-7")}
               style={{
                 color: theme.headerText,
                 backgroundColor: collapseHover ? theme.headerHoverBg : "transparent",
@@ -933,7 +944,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 shrink-0"
+                className="h-7 w-7 shrink-0"
                 style={{
                   color: theme.headerText,
                   backgroundColor: themeHover ? theme.headerHoverBg : "transparent",
@@ -943,11 +954,49 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                 onClick={toggleTheme}
                 title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               >
-                {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </Button>
             )}
           </div>
         </div>
+
+        {!isCollapsed && orgPlan && authUser?.companyName && (
+          <div
+            className="mx-3 mt-3 px-3 py-2.5 rounded-xl border shadow-sm shrink-0"
+            style={{
+              background: isDark
+                ? 'linear-gradient(135deg, #1E1B4B 0%, #312E81 100%)'
+                : 'linear-gradient(135deg, #4F46E5 0%, #6D28D9 100%)',
+              borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(79,70,229,0.35)',
+            }}
+          >
+            <div className="flex items-center gap-2.5">
+              <div
+                className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 font-bold"
+                style={{
+                  backgroundColor: 'rgba(255,255,255,0.18)',
+                  color: '#FFFFFF',
+                }}
+              >
+                <Building2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p
+                  className="text-[15px] font-extrabold tracking-tight leading-snug line-clamp-2 break-words text-white"
+                  title={authUser.companyName}
+                >
+                  {authUser.companyName}
+                </p>
+                <p
+                  className="text-[11px] font-semibold truncate capitalize mt-0.5"
+                  style={{ color: '#E0E7FF' }}
+                >
+                  {orgPlan.planName} Plan
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
           {/* Edit Mode Controls */}
@@ -1013,8 +1062,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             const canSeeAlerts = isVisible('alerts', isAdminOnly);
             // Access Control and Spy were plain role checks in the old sidebar item
             // (no isVisible/custom-permission gating), so they stay that way here.
-            const canSeeAccessControl = isAdminOnly;
-            const canSeeSpy = isAdminOrSoftware;
+            const canSeeAccessControl = isAdminOnly && orgAllows('access_control');
+            const canSeeSpy = isAdminOrSoftware && orgAllows('spy');
             const canSeeOverview = isPreSales || canSeeDashboard || canSeeProjectDashboard || canSeeAlerts || canSeeAccessControl || canSeeSpy;
 
             if (!canSeeOverview) return null;
@@ -1183,7 +1232,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
           {/* Only ever had one item (Site Reports), so this is a plain direct link now
               instead of an accordion — no chevron, no sub-item, clicking it opens
               Site Reports straight away. */}
-          {(user?.role === "admin" || user?.role === "software_team" || user?.role === "site_engineer") && (
+          {(user?.role === "admin" || user?.role === "software_team" || user?.role === "site_engineer") && orgAllows('site_management') && (
             <div className="space-y-0.5">
               <DirectSectionLink
                 href="/site-reports"
@@ -1259,7 +1308,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
           )}
 
           {/* Reports Section (Admin & Software Team Only) */}
-          {isAdminOrSoftware && (
+          {isAdminOrSoftware && orgAllows('reports') && (
             <div className="space-y-0.5">
               <DirectSectionLink
                 href="/reports"
@@ -1304,7 +1353,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
               (see StorageTabBar, rendered on the destination pages). Both were
               admin/software_team only in the old sidebar item, so that stays a plain
               role check (no isVisible/custom-permission gating) here too. */}
-          {(user?.role === "admin" || user?.role === "software_team") && (
+          {(user?.role === "admin" || user?.role === "software_team") && orgAllows('storage') && (
             <div className="space-y-0.5">
               <DirectSectionLink
                 href="/admin/archive"
@@ -1420,6 +1469,17 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             </>
           )}
 
+          {orgPlan && (
+            <div className="space-y-0.5">
+              <DirectSectionLink
+                href="/org/team"
+                icon={Users}
+                label="Company Team"
+                activePaths={["/org/team"]}
+              />
+            </div>
+          )}
+
           {/* Other Resources Section */}
           {/* "Subscription" / "User Manual" used to be two separate links here.
               They're now one "Resources" link that opens on Subscription (falling
@@ -1471,6 +1531,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                 </span>
                 <span className="text-xs truncate capitalize" style={{ color: theme.userEmail }}>
                   {user?.role?.replace("_", " ") || "Visitor"}
+                  {orgPlan ? ` · ${orgPlan.planName} plan` : ""}
                 </span>
               </div>
             )}

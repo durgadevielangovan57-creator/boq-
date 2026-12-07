@@ -35,6 +35,7 @@ import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
 import { registerRichTextRoutes } from "./rich_text_routes";
+import { registerCompanyRoutes } from "./company_routes";
 import {
   guardManualPoStatusChange,
   guardManualPoDecision,
@@ -51,6 +52,11 @@ export async function registerRoutes(
   app: Express,
 ): Promise<Server> {
   const { archiveService } = await import("./archive_service");
+
+  // Company registration and subscription (legacy stage 1; only loaded when explicitly enabled)
+  if (process.env.SUBSCRIPTIONS_ENABLED === "true") {
+    await registerCompanyRoutes(app);
+  }
 
   // Voice translation endpoint
   app.post('/api/translate-voice', async (req: Request, res: Response) => {
@@ -866,115 +872,7 @@ export async function registerRoutes(
     }
   });
 
-  // Ensure accumulated_products table exists
-  try {
-    await query(`
-      CREATE TABLE IF NOT EXISTS accumulated_products (
-        id SERIAL PRIMARY KEY,
-        user_id UUID NOT NULL,
-        estimator_type VARCHAR(50) NOT NULL,
-        data JSONB NOT NULL,
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_accumulated_products_user_estimator ON accumulated_products(user_id, estimator_type)`,
-    );
-  } catch (err: unknown) {
-    console.warn(
-      "[db] Could not create accumulated_products table:",
-      (err as any)?.message || err,
-    );
-  }
-
-  // Ensure estimator tables exist
-  try {
-    // Create estimator_step9_cart table (Add to BOQ) - only if it doesn't exist
-    await query(`
-      CREATE TABLE IF NOT EXISTS estimator_step9_cart (
-        id SERIAL PRIMARY KEY,
-        estimator VARCHAR(50) NOT NULL,
-        bill_no VARCHAR(100) NOT NULL,
-        s_no INTEGER,
-        item VARCHAR(255),
-        description TEXT,
-        unit VARCHAR(50),
-        qty DECIMAL,
-        rate DECIMAL,
-        amount DECIMAL,
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-
-    // Create estimator_step11_finalize_boq table (Finalize BOQ) - only if it doesn't exist
-    await query(`
-      CREATE TABLE IF NOT EXISTS estimator_step11_finalize_boq (
-        id SERIAL PRIMARY KEY,
-        estimator VARCHAR(50) NOT NULL,
-        bill_no VARCHAR(100) NOT NULL,
-        s_no INTEGER,
-        item VARCHAR(255),
-        location VARCHAR(255),
-        description TEXT,
-        unit VARCHAR(50),
-        qty DECIMAL,
-        supply_rate DECIMAL,
-        install_rate DECIMAL,
-        supply_amount DECIMAL,
-        install_amount DECIMAL,
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-
-    // Create estimator_step12_qa_boq table (QA BOQ) - only if it doesn't exist
-    await query(`
-      CREATE TABLE IF NOT EXISTS estimator_step12_qa_boq (
-        id SERIAL PRIMARY KEY,
-        estimator VARCHAR(50) NOT NULL,
-        bill_no VARCHAR(100) NOT NULL,
-        s_no INTEGER,
-        item VARCHAR(255),
-        location VARCHAR(255),
-        description TEXT,
-        unit VARCHAR(50),
-        qty DECIMAL,
-        supply_rate DECIMAL,
-        install_rate DECIMAL,
-        supply_amount DECIMAL,
-        install_amount DECIMAL,
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-
-    // Create indexes
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step9_cart_bill_no ON estimator_step9_cart(bill_no)`,
-    );
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step9_cart_estimator ON estimator_step9_cart(estimator)`,
-    );
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step11_finalize_boq_bill_no ON estimator_step11_finalize_boq(bill_no)`,
-    );
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step11_finalize_boq_estimator ON estimator_step11_finalize_boq(estimator)`,
-    );
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step12_qa_boq_bill_no ON estimator_step12_qa_boq(bill_no)`,
-    );
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_estimator_step12_qa_boq_estimator ON estimator_step12_qa_boq(estimator)`,
-    );
-
-    console.log(
-      "[db] Estimator tables verified/created with correct structure",
-    );
-  } catch (err: unknown) {
-    console.warn(
-      "[db] Could not create estimator tables:",
-      (err as any)?.message || err,
-    );
-  }
+  // Legacy accumulated_products and estimator_step9/11/12 tables removed per request
 
   // Ensure material_submissions table has required columns
   try {
@@ -1859,24 +1757,8 @@ export async function registerRoutes(
     );
   }
 
-  // Ensure budget_exceed_logs table exists
+  // Ensure site_report tables exist (budget_exceed_logs removed per request)
   try {
-    await query(`
-      CREATE TABLE IF NOT EXISTS budget_exceed_logs (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        project_id VARCHAR(100) NOT NULL REFERENCES boq_projects(id) ON DELETE CASCADE,
-        project_budget DECIMAL(15,2),
-        project_value_at_exceed DECIMAL(15,2),
-        exceeded_amount DECIMAL(15,2),
-        reason TEXT NOT NULL,
-        created_by VARCHAR(36),
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      )
-    `);
-    await query(
-      `CREATE INDEX IF NOT EXISTS idx_budget_exceed_logs_project_id ON budget_exceed_logs(project_id)`,
-    );
-    console.log("[db] budget_exceed_logs table verified/created");
 
     // --- SITE REPORT MODULE TABLES ---
     await query(`
@@ -1971,7 +1853,7 @@ export async function registerRoutes(
 
   } catch (err: unknown) {
     console.warn(
-      "[db] Could not create budget_exceed_logs table:",
+      "[db] Could not create site_report tables:",
       (err as any)?.message || err,
     );
   }
@@ -2066,43 +1948,14 @@ export async function registerRoutes(
     console.log(`[db] site-wide performance indexes ensured (${ok} applied, ${skipped} skipped)`);
   }
 
-  // GET /api/budget-exceed-logs/:projectId
-  app.get("/api/budget-exceed-logs/:projectId", authMiddleware, async (req: Request, res: Response) => {
-    try {
-      const { projectId } = req.params;
-      const result = await query(
-        `SELECT b.*, u.username as created_by_username 
-         FROM budget_exceed_logs b
-         LEFT JOIN users u ON b.created_by = u.id
-         WHERE project_id = $1 
-         ORDER BY created_at DESC`,
-        [projectId]
-      );
-      res.json({ logs: result.rows });
-    } catch (err) {
-      console.error("/api/budget-exceed-logs GET error", err);
-      res.status(500).json({ message: "failed to fetch budget exceed logs" });
-    }
+  // GET /api/budget-exceed-logs/:projectId (table removed)
+  app.get("/api/budget-exceed-logs/:projectId", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ logs: [] });
   });
 
-  // POST /api/budget-exceed-logs
-  app.post("/api/budget-exceed-logs", authMiddleware, async (req: Request, res: Response) => {
-    try {
-      const { projectId, projectBudget, projectValueAtExceed, exceededAmount, reason } = req.body;
-      const userId = (req as any).user?.id || null;
-
-      const result = await query(
-        `INSERT INTO budget_exceed_logs 
-         (project_id, project_budget, project_value_at_exceed, exceeded_amount, reason, created_by) 
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING *`,
-        [projectId, projectBudget, projectValueAtExceed, exceededAmount, reason, userId]
-      );
-      res.status(201).json({ log: result.rows[0] });
-    } catch (err) {
-      console.error("/api/budget-exceed-logs POST error", err);
-      res.status(500).json({ message: "failed to create budget exceed log" });
-    }
+  // POST /api/budget-exceed-logs (table removed)
+  app.post("/api/budget-exceed-logs", authMiddleware, async (_req: Request, res: Response) => {
+    res.status(410).json({ message: "budget_exceed_logs table has been removed" });
   });
 
   // In-memory fallback storage for messages when DB is unreachable (development only)
@@ -5923,64 +5776,15 @@ export async function registerRoutes(
     },
   );
 
-  // GET /api/accumulated-products/:estimator_type - Get accumulated products for user and estimator
-  app.get(
-    "/api/accumulated-products/:estimator_type",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { estimator_type } = req.params;
-        const userId = (req as any).user?.id;
-        if (!userId) return res.status(401).json({ message: "Unauthorized" });
+  // GET /api/accumulated-products/:estimator_type (table removed)
+  app.get("/api/accumulated-products/:estimator_type", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ data: [] });
+  });
 
-        const result = await query(
-          "SELECT data FROM accumulated_products WHERE user_id = $1 AND estimator_type = $2 ORDER BY created_at DESC LIMIT 1",
-          [userId, estimator_type],
-        );
-
-        if (result.rows.length === 0) {
-          res.json({ data: [] });
-          return;
-        }
-
-        res.json({ data: result.rows[0].data });
-      } catch (err) {
-        console.error("GET /api/accumulated-products error", err);
-        res.status(500).json({ message: "Failed to get accumulated products" });
-      }
-    },
-  );
-
-  // POST /api/accumulated-products/:estimator_type - Save accumulated products
-  app.post(
-    "/api/accumulated-products/:estimator_type",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { estimator_type } = req.params;
-        const userId = (req as any).user?.id;
-        if (!userId) return res.status(401).json({ message: "Unauthorized" });
-        const data = req.body.data;
-
-        // Upsert: delete existing and insert new
-        await query(
-          "DELETE FROM accumulated_products WHERE user_id = $1 AND estimator_type = $2",
-          [userId, estimator_type],
-        );
-        await query(
-          "INSERT INTO accumulated_products (user_id, estimator_type, data) VALUES ($1, $2, $3)",
-          [userId, estimator_type, JSON.stringify(data)],
-        );
-
-        res.json({ message: "Accumulated products saved" });
-      } catch (err) {
-        console.error("POST /api/accumulated-products error", err);
-        res
-          .status(500)
-          .json({ message: "Failed to save accumulated products" });
-      }
-    },
-  );
+  // POST /api/accumulated-products/:estimator_type (table removed)
+  app.post("/api/accumulated-products/:estimator_type", authMiddleware, async (_req: Request, res: Response) => {
+    res.status(410).json({ message: "accumulated_products table has been removed" });
+  });
 
   // ====== SYSTEM SETTINGS ROUTES ======
   app.get("/api/system-settings/:key", authMiddleware, async (req: Request, res: Response) => {
@@ -6396,18 +6200,6 @@ export async function registerRoutes(
             itemName: p.product_name,
             category: p.category_id || "Product",
             type: "product"
-          });
-        });
-
-        // 3. Get All Materials (from estimator_step9_cart or similar master list if exists)
-        // For now, let's pull names from estimator_step9_cart uniquely to act as a material list
-        const materialsResult = await query("SELECT DISTINCT item FROM estimator_step9_cart WHERE item IS NOT NULL AND item != ''");
-        materialsResult.rows.forEach((m, idx) => {
-          allItems.push({
-            id: `mat-${idx}`,
-            itemName: m.item,
-            category: "Material",
-            type: "material"
           });
         });
 
@@ -12067,528 +11859,37 @@ export async function registerRoutes(
     }
   });
 
-  // Estimator Step Data Storage Routes
-  app.post(
-    "/api/estimator-step9-items",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { estimator, session_id, items, replace } = req.body;
-        const userId = (req as any).user?.id;
-
-        if (!items || !Array.isArray(items)) {
-          return res.status(400).json({ message: "Items array is required" });
-        }
-
-        // Ensure table exists
-        await query(`
-        CREATE TABLE IF NOT EXISTS estimator_step9_cart (
-          id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
-          estimator TEXT NOT NULL,
-          bill_no TEXT NOT NULL,
-          s_no INTEGER,
-          item TEXT,
-          description TEXT,
-          unit TEXT,
-          qty DECIMAL(10,2),
-          rate DECIMAL(10,2),
-          amount DECIMAL(10,2),
-          material_id UUID,
-          batch_id TEXT,
-          row_id TEXT,
-          shop_id UUID,
-          supply_rate DECIMAL(10,2),
-          install_rate DECIMAL(10,2),
-          door_type TEXT,
-          panel_type TEXT,
-          sub_option TEXT,
-          glazing_type TEXT,
-          created_at TIMESTAMPTZ DEFAULT now()
-        )
-      `);
-
-        // If replace is true, delete existing items for this session first
-        if (replace) {
-          await query(
-            `
-          DELETE FROM estimator_step9_cart
-          WHERE estimator = $1 AND bill_no = $2
-        `,
-            [estimator, session_id],
-          );
-        }
-
-        for (const item of items) {
-          await query(
-            `
-          INSERT INTO estimator_step9_cart (
-            estimator, bill_no, s_no, item, description, unit, qty, rate, amount,
-            material_id, batch_id, row_id, shop_id, supply_rate, install_rate,
-            door_type, panel_type, sub_option, glazing_type
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-        `,
-            [
-              estimator,
-              session_id,
-              item.s_no,
-              item.name || item.item,
-              item.description,
-              item.unit,
-              item.quantity || item.qty,
-              (item.supply_rate || 0) + (item.install_rate || 0),
-              (item.quantity || item.qty || 0) *
-              ((item.supply_rate || 0) + (item.install_rate || 0)),
-              item.material_id,
-              item.batch_id,
-              item.row_id,
-              item.shop_id,
-              item.supply_rate,
-              item.install_rate,
-              item.door_type,
-              item.panel_type,
-              item.sub_option,
-              item.glazing_type,
-            ],
-          );
-        }
-
-        res.json({ message: "Step 9 items saved successfully" });
-      } catch (err) {
-        console.error("POST /api/estimator-step9-items error", err);
-        res.status(500).json({ message: "Failed to save step 9 items" });
-      }
-    },
-  );
-
-  app.get(
-    "/api/estimator-step9-items",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator } = req.query;
-
-        // Ensure table exists
-        await query(`
-        CREATE TABLE IF NOT EXISTS estimator_step9_cart (
-          id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
-          estimator TEXT NOT NULL,
-          bill_no TEXT NOT NULL,
-          s_no INTEGER,
-          item TEXT,
-          description TEXT,
-          unit TEXT,
-          qty DECIMAL(10,2),
-          rate DECIMAL(10,2),
-          amount DECIMAL(10,2),
-          material_id UUID,
-          batch_id TEXT,
-          row_id TEXT,
-          shop_id UUID,
-          supply_rate DECIMAL(10,2),
-          install_rate DECIMAL(10,2),
-          door_type TEXT,
-          panel_type TEXT,
-          sub_option TEXT,
-          glazing_type TEXT,
-          created_at TIMESTAMPTZ DEFAULT now()
-        )
-      `);
-
-        let queryStr =
-          "SELECT * FROM estimator_step9_cart WHERE estimator = $1";
-        const params: any[] = [estimator];
-
-        // If session_id is provided, filter by it; otherwise fetch all for that estimator
-        if (session_id) {
-          queryStr += " AND bill_no = $2";
-          params.push(session_id);
-        }
-
-        queryStr += " ORDER BY created_at DESC";
-
-        const result = await query(queryStr, params);
-
-        // Transform the data to match frontend expectations
-        const transformedItems = result.rows.map((row) => ({
-          id: row.material_id,
-          session_id: row.bill_no,
-          rowId: row.row_id,
-          batchId: row.batch_id,
-          name: row.item,
-          unit: row.unit,
-          quantity: parseFloat(row.qty || 0),
-          rate: parseFloat(row.rate || 0),
-          supplyRate: parseFloat(row.supply_rate || 0),
-          installRate: parseFloat(row.install_rate || 0),
-          shopId: row.shop_id,
-          material_name: row.item,
-          shop_name: row.shop_name || "",
-          description: row.description || "",
-          location: row.location || "",
-          doorType: row.door_type,
-          panelType: row.panel_type,
-          subOption: row.sub_option,
-          glazingType: row.glazing_type,
-          isSaved: true, // Mark as saved since it's from DB
-          // Include database ID for deletion
-          dbId: row.id,
-        }));
-
-        res.json({ items: transformedItems });
-      } catch (err) {
-        console.error("GET /api/estimator-step9-items error", err);
-        res.status(500).json({ message: "Failed to load step 9 items" });
-      }
-    },
-  );
-
-  app.post(
-    "/api/estimator-step11-groups",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { groups } = req.body;
-
-        if (!groups || !Array.isArray(groups)) {
-          return res.status(400).json({ message: "Groups array is required" });
-        }
-
-        for (const group of groups) {
-          await query(
-            `
-          INSERT INTO estimator_step11_finalize_boq (
-            estimator, bill_no, s_no, item, location, description, unit, qty,
-            supply_rate, install_rate, supply_amount, install_amount
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        `,
-            [
-              group.estimator,
-              group.session_id,
-              group.s_no || null,
-              group.item_name || group.item,
-              group.location,
-              group.description,
-              group.unit,
-              group.quantity || group.qty,
-              group.supply_rate,
-              group.install_rate,
-              group.supply_amount,
-              group.install_amount,
-            ],
-          );
-        }
-
-        res.json({ message: "Step 11 groups saved successfully" });
-      } catch (err) {
-        console.error("POST /api/estimator-step11-groups error", err);
-        res.status(500).json({ message: "Failed to save step 11 groups" });
-      }
-    },
-  );
-
-  app.post(
-    "/api/estimator-step12-qa-selection",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { estimator, session_id, items } = req.body;
-
-        if (!items || !Array.isArray(items)) {
-          return res.status(400).json({ message: "Items array is required" });
-        }
-
-        for (const item of items) {
-          await query(
-            `
-          INSERT INTO estimator_step12_qa_boq (
-            estimator, bill_no, s_no, item, location, description, unit, qty,
-            supply_rate, install_rate, supply_amount, install_amount
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        `,
-            [
-              estimator,
-              session_id,
-              item.s_no,
-              item.item,
-              item.location,
-              item.description,
-              item.unit,
-              item.qty,
-              item.supply_rate,
-              item.install_rate,
-              item.supply_amount,
-              item.install_amount,
-            ],
-          );
-        }
-
-        res.json({ message: "Step 12 QA items saved successfully" });
-      } catch (err) {
-        console.error("POST /api/estimator-step12-qa-selection error", err);
-        res.status(500).json({ message: "Failed to save step 12 QA items" });
-      }
-    },
-  );
-
-  app.get(
-    "/api/estimator-step11-groups",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator } = req.query;
-
-        const result = await query(
-          `
-        SELECT * FROM estimator_step11_finalize_boq 
-        WHERE bill_no = $1 AND estimator = $2 
-        ORDER BY s_no ASC
-      `,
-          [session_id, estimator],
-        );
-
-        res.json({ items: result.rows });
-      } catch (err) {
-        console.error("GET /api/estimator-step11-groups error", err);
-        res.status(500).json({ message: "Failed to load step 11 groups" });
-      }
-    },
-  );
-
-  // GET /api/step11-by-product - Get Step 11 data for a product
-  app.get(
-    "/api/step11-by-product",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { product_id, estimator } = req.query;
-
-        if (!product_id || !estimator) {
-          return res.status(400).json({
-            message: "product_id and estimator query parameters are required",
-          });
-        }
-
-        // First, get the product details to find matching items
-        const productResult = await query(
-          `SELECT name FROM products WHERE id = $1`,
-          [product_id],
-        );
-
-        if (productResult.rows.length === 0) {
-          return res.json({ items: [] });
-        }
-
-        const product = productResult.rows[0];
-        const productName = product.name.toLowerCase();
-
-        // Query estimator_step11_finalize_boq table
-        // Filter by estimator AND match product keywords
-        const result = await query(
-          `
-        SELECT 
-          id, bill_no, estimator, s_no, item, location, unit,
-          qty, supply_rate, install_rate, supply_amount, install_amount, created_at
-        FROM estimator_step11_finalize_boq 
-        WHERE estimator = $1
-        ORDER BY s_no ASC
-        LIMIT 50
-      `,
-          [estimator],
-        );
-
-        // Filter items that match the product name with strict matching
-        // Get the first significant word of the product name (e.g., "Flush" from "Flush Door")
-        const productWords = productName.split(" ").filter((w: string) => w.length > 2);
-        const primaryWord = productWords[0]; // e.g., "flush" or "glass"
-
-        const filteredRows = result.rows.filter((row: any) => {
-          const itemLower = row.item?.toLowerCase() || "";
-
-          // Match ONLY if item starts with the primary product word
-          // This ensures "Flush Door" items only match "flush*" and "Glass Door" only matches "glass*"
-          return itemLower.startsWith(primaryWord);
-        });
-
-        // If no matches found, return empty (don't return all items)
-        if (filteredRows.length === 0) {
-          return res.json({ items: [] });
-        }
-
-        // Transform data to match Step 11Preview expectations
-        const items = filteredRows.map((row: any) => ({
-          id: row.id || `${row.bill_no}-${row.s_no}`,
-          s_no: row.s_no,
-          bill_no: row.bill_no,
-          estimator: row.estimator,
-          title: row.item,
-          description: row.item, // Use item as description since description column may not exist
-          location: row.location,
-          unit: row.unit,
-          qty: parseFloat(row.qty || 0),
-          supply_rate: parseFloat(row.supply_rate || 0),
-          install_rate: parseFloat(row.install_rate || 0),
-          supply_amount: parseFloat(row.supply_amount || 0),
-          install_amount: parseFloat(row.install_amount || 0),
-          group_id: row.bill_no,
-        }));
-
-        res.json({ items });
-      } catch (err) {
-        console.error("GET /api/step11-by-product error", err);
-        res.status(500).json({ message: "Failed to load step 11 data" });
-      }
-    },
-  );
-
-  app.get(
-    "/api/estimator-step12-qa-selection",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator } = req.query;
-
-        const result = await query(
-          `
-        SELECT * FROM estimator_step12_qa_boq 
-        WHERE bill_no = $1 AND estimator = $2 
-        ORDER BY s_no ASC
-      `,
-          [session_id, estimator],
-        );
-
-        res.json({ items: result.rows });
-      } catch (err) {
-        console.error("GET /api/estimator-step12-qa-selection error", err);
-        res.status(500).json({ message: "Failed to load step 12 QA items" });
-      }
-    },
-  );
-
-  app.delete(
-    "/api/estimator-step9-items",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator, items } = req.body;
-
-        // Ensure table exists
-        await query(`
-        CREATE TABLE IF NOT EXISTS estimator_step9_cart (
-          id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
-          estimator TEXT NOT NULL,
-          bill_no TEXT NOT NULL,
-          s_no INTEGER,
-          item TEXT,
-          description TEXT,
-          unit TEXT,
-          qty DECIMAL(10,2),
-          rate DECIMAL(10,2),
-          amount DECIMAL(10,2),
-          material_id UUID,
-          batch_id TEXT,
-          row_id TEXT,
-          shop_id UUID,
-          supply_rate DECIMAL(10,2),
-          install_rate DECIMAL(10,2),
-          door_type TEXT,
-          panel_type TEXT,
-          sub_option TEXT,
-          glazing_type TEXT,
-          created_at TIMESTAMPTZ DEFAULT now()
-        )
-      `);
-
-        if (items && Array.isArray(items) && items.length > 0) {
-          // Delete specific items by ID
-          for (const item of items) {
-            await query(
-              `
-            DELETE FROM estimator_step9_cart
-            WHERE id = $1 AND bill_no = $2 AND estimator = $3
-          `,
-              [item.dbId || item.id, session_id, estimator],
-            );
-          }
-        } else {
-          // Delete all items for the session (backward compatibility)
-          await query(
-            `
-          DELETE FROM estimator_step9_cart
-          WHERE bill_no = $1 AND estimator = $2
-        `,
-            [session_id, estimator],
-          );
-        }
-
-        res.json({ message: "Step 9 items deleted successfully" });
-      } catch (err) {
-        console.error("DELETE /api/estimator-step9-items error", err);
-        res.status(500).json({ message: "Failed to delete step 9 items" });
-      }
-    },
-  );
-
-  app.delete(
-    "/api/estimator-step11-groups",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator, ids } = req.body;
-
-        if (ids && Array.isArray(ids) && ids.length > 0) {
-          // Delete specific items by IDs
-          await query(
-            `
-          DELETE FROM estimator_step11_finalize_boq
-          WHERE id = ANY($1) AND estimator = $2
-        `,
-            [ids, estimator],
-          );
-        } else if (session_id && estimator) {
-          // Delete all items for a session (legacy behavior)
-          await query(
-            `
-          DELETE FROM estimator_step11_finalize_boq
-          WHERE bill_no = $1 AND estimator = $2
-        `,
-            [session_id, estimator],
-          );
-        } else {
-          return res.status(400).json({
-            message: "Either ids array or session_id/estimator required",
-          });
-        }
-
-        res.json({ message: "Step 11 groups deleted successfully" });
-      } catch (err) {
-        console.error("DELETE /api/estimator-step11-groups error", err);
-        res.status(500).json({ message: "Failed to delete step 11 groups" });
-      }
-    },
-  );
-
-  app.delete(
-    "/api/estimator-step12-qa-selection",
-    authMiddleware,
-    async (req: Request, res: Response) => {
-      try {
-        const { session_id, estimator } = req.body;
-
-        await query(
-          `
-        DELETE FROM estimator_step12_qa_boq 
-        WHERE bill_no = $1 AND estimator = $2
-      `,
-          [session_id, estimator],
-        );
-
-        res.json({ message: "Step 12 QA items deleted successfully" });
-      } catch (err) {
-        console.error("DELETE /api/estimator-step12-qa-selection error", err);
-        res.status(500).json({ message: "Failed to delete step 12 QA items" });
-      }
-    },
-  );
+  // Legacy estimator step 9 / 11 / 12 table endpoints (tables removed)
+  app.post("/api/estimator-step9-items", authMiddleware, async (_req: Request, res: Response) => {
+    res.status(410).json({ message: "estimator_step9_cart table has been removed" });
+  });
+  app.get("/api/estimator-step9-items", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ items: [] });
+  });
+  app.delete("/api/estimator-step9-items", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ message: "Removed" });
+  });
+  app.post("/api/estimator-step11-groups", authMiddleware, async (_req: Request, res: Response) => {
+    res.status(410).json({ message: "estimator_step11_finalize_boq table has been removed" });
+  });
+  app.get("/api/estimator-step11-groups", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ items: [] });
+  });
+  app.delete("/api/estimator-step11-groups", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ message: "Removed" });
+  });
+  app.get("/api/step11-by-product", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ items: [] });
+  });
+  app.post("/api/estimator-step12-qa-selection", authMiddleware, async (_req: Request, res: Response) => {
+    res.status(410).json({ message: "estimator_step12_qa_boq table has been removed" });
+  });
+  app.get("/api/estimator-step12-qa-selection", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ items: [] });
+  });
+  app.delete("/api/estimator-step12-qa-selection", authMiddleware, async (_req: Request, res: Response) => {
+    res.json({ message: "Removed" });
+  });
 
   // ====== STEP 11 PRODUCT CONFIGURATION ROUTES ======
 

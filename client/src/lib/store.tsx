@@ -58,6 +58,8 @@ interface DataContextType {
   deleteMessage?: (id: string) => Promise<void>;
   refreshMaterials: () => Promise<void>;
   refreshProducts: () => Promise<void>;
+  materialsLoading: boolean;
+  productsLoading: boolean;
   refreshPendingApprovals: () => Promise<void>;
   assignedProjects: string[];
   currentProjectId: string | null;
@@ -78,6 +80,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [shops, setShops] = useState<Shop[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [materialsLoading, setMaterialsLoading] = useState(true);
+  const [productsLoading, setProductsLoading] = useState(true);
   const [approvalRequests, setApprovalRequests] = useState<any[]>([]);
   const [supportMessages, setSupportMessages] = useState<any[]>([]);
   const [pendingShops, setPendingShops] = useState<any[]>(() => {
@@ -104,6 +108,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (authContext?.user) {
       setUser(authContext.user as User);
       refreshPermissions();
+    } else {
+      setUser(null);
+      setShops([]);
+      setMaterials([]);
+      setProducts([]);
+      setApprovalRequests([]);
+      setMaterialApprovalRequests([]);
+      setSupportMessages([]);
     }
   }, [authContext?.user]);
 
@@ -220,6 +232,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['/api/materials'] });
     } catch (e) {
       console.warn('refreshMaterials failed', e);
+    } finally {
+      setMaterialsLoading(false);
     }
   };
 
@@ -232,6 +246,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     } catch (e) {
       console.warn('refreshProducts failed', e);
+    } finally {
+      setProductsLoading(false);
     }
   };
 
@@ -284,6 +300,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    setShops([]);
+    setMaterials([]);
+    setProducts([]);
+    setMaterialsLoading(true);
+    setProductsLoading(true);
     (async () => {
       // These six calls are all independent of each other, so fire them all
       // at once instead of awaiting each one in turn. Previously this was a
@@ -295,10 +316,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // Promise.allSettled lets each one populate the screen as soon as its
       // own response comes back, and one endpoint failing doesn't stop the
       // others from being applied.
-      const [shopsRes, materialsRes, productsRes, pendingShopsRes, , supportRes] = await Promise.allSettled([
+      const materialsPromise = getJSON('/api/materials')
+        .then((dd) => {
+          if (!mounted) return;
+          if (dd?.materials) {
+            const normalized = dd.materials.map(normalizeMaterial);
+            setMaterials(normalized.sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
+          }
+        })
+        .catch((err) => {
+          console.warn('load materials failed', err);
+        })
+        .finally(() => {
+          if (mounted) setMaterialsLoading(false);
+        });
+
+      const productsPromise = getJSON('/api/products')
+        .then((dd) => {
+          if (!mounted) return;
+          if (dd?.products) {
+            setProducts(dd.products.sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
+          }
+        })
+        .catch((err) => {
+          console.warn('load products failed', err);
+        })
+        .finally(() => {
+          if (mounted) setProductsLoading(false);
+        });
+
+      const [shopsRes, , , pendingShopsRes, , supportRes] = await Promise.allSettled([
         getJSON('/api/shops'),
-        getJSON('/api/materials'),
-        getJSON('/api/products'),
+        materialsPromise,
+        productsPromise,
         getJSON('/api/shops-pending-approval'),
         refreshPendingApprovals(),
         getJSON('/api/support-messages'),
@@ -309,19 +359,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setShops(shopsRes.value.shops.sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
       } else if (shopsRes.status === 'rejected') {
         console.warn('load shops failed', shopsRes.reason);
-      }
-
-      if (materialsRes.status === 'fulfilled' && materialsRes.value?.materials) {
-        const normalized = materialsRes.value.materials.map(normalizeMaterial);
-        setMaterials(normalized.sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
-      } else if (materialsRes.status === 'rejected') {
-        console.warn('load materials failed', materialsRes.reason);
-      }
-
-      if (productsRes.status === 'fulfilled' && productsRes.value?.products) {
-        setProducts(productsRes.value.products.sort((a: any, b: any) => (a.name || "").localeCompare(b.name || "")));
-      } else if (productsRes.status === 'rejected') {
-        console.warn('load products failed', productsRes.reason);
       }
 
       if (pendingShopsRes.status === 'fulfilled' && pendingShopsRes.value?.shops) {
@@ -337,7 +374,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     })();
     return () => { mounted = false };
-  }, []);
+  }, [authContext?.user?.id, (authContext?.user as any)?.orgPlan?.organizationId]);
 
   // persist pending queues to localStorage whenever they change
   useEffect(() => {
@@ -652,6 +689,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     deleteMessage,
     refreshMaterials,
     refreshProducts,
+    materialsLoading,
+    productsLoading,
     refreshPendingApprovals,
     assignedProjects,
     currentProjectId,

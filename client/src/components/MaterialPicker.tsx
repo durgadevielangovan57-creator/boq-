@@ -63,7 +63,7 @@ export default function MaterialPicker({
   open,
   onOpenChange,
 }: MaterialPickerProps) {
-  const { materials: storeMaterials } = useData();
+  const { materials: storeMaterials, materialsLoading } = useData();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [subcategoryFilter, setSubcategoryFilter] = useState("all");
@@ -113,7 +113,7 @@ export default function MaterialPicker({
   // the direct cause of this dialog feeling slow to open. loading is now
   // effectively "store hasn't loaded materials yet", which in practice is
   // only true for a brief moment right after the app first loads.
-  const loading = !storeMaterials || storeMaterials.length === 0;
+  const loading = materialsLoading;
   const materials: Material[] = useMemo(() => {
     return (storeMaterials || []).map((m: any) => ({
       ...m,

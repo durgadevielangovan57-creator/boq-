@@ -3,6 +3,8 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { FileText, Truck, LayoutTemplate, Gavel, ClipboardCheck } from "lucide-react";
 import { useData } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
+import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
 export type ProcurementTabKey = "purchase-orders" | "delivery-tracker" | "form-builder" | "tenders" | "raise-po-request" | "my-po-requests";
@@ -65,10 +67,12 @@ export function procurementDefaultCondition(moduleKey: string, role?: string | n
  */
 export default function ProcurementTabBar({ active }: { active: ProcurementTabKey }) {
     const { user, customModules, isCustomManaged, permsLoaded } = useData();
+    const { user: authUser } = useAuth();
 
     const isVoltAmpele = user?.username === "VoltAmpele@gmail.com";
 
     const isVisible = (moduleKey: string): boolean => {
+        if (!isOrgModuleAllowed(authUser?.orgPlan, moduleKey)) return false;
         if (user?.role === "client") return false;
         if ((moduleKey === "raise_po_request" || moduleKey === "my_po_requests") && isVoltAmpele) return false;
         if (user?.role === "admin" || user?.role === "software_team") return true;

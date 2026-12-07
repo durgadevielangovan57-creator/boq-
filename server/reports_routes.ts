@@ -257,12 +257,8 @@ export async function registerReportsRoutes(app: Express) {
           LIMIT 5
         `, subParams),
 
-        // Budget exceed events count
-        query(`
-          SELECT COUNT(*) as exceed_count, COALESCE(SUM(exceeded_amount), 0) as total_exceeded
-          FROM budget_exceed_logs
-          ${projectId && projectId !== "all" ? "WHERE project_id = $1" : ""}
-        `, projectId && projectId !== "all" ? [projectId] : [])
+        // Budget exceed logs table removed
+        Promise.resolve({ rows: [{ exceed_count: 0, total_exceeded: 0 }] })
       ]);
 
       res.json({
@@ -310,8 +306,8 @@ export async function registerReportsRoutes(app: Express) {
           COALESCE(po_agg.po_count, 0) as po_count,
           COALESCE(po_agg.delivered_spend, 0) as delivered_spend,
           COALESCE(po_agg.pending_spend, 0) as pending_spend,
-          COALESCE(exceed_agg.exceed_count, 0) as exceed_count,
-          COALESCE(exceed_agg.total_exceeded, 0) as total_exceeded,
+          0 as exceed_count,
+          0 as total_exceeded,
           (COALESCE(NULLIF(regexp_replace(p.budget, '[^0-9.]', '', 'g'), '')::numeric, 0) - COALESCE(po_agg.actual_po_spend, 0)) as variance_amount,
           CASE 
             WHEN COALESCE(NULLIF(regexp_replace(p.budget, '[^0-9.]', '', 'g'), '')::numeric, 0) > 0 
@@ -330,14 +326,6 @@ export async function registerReportsRoutes(app: Express) {
           WHERE 1=1 ${dateFilter.condition}
           GROUP BY po.project_id
         ) po_agg ON po_agg.project_id = p.id
-        LEFT JOIN (
-          SELECT 
-            project_id,
-            COUNT(*) as exceed_count,
-            SUM(exceeded_amount) as total_exceeded
-          FROM budget_exceed_logs
-          GROUP BY project_id
-        ) exceed_agg ON exceed_agg.project_id = p.id
         ${whereClause}
         ORDER BY actual_po_spend DESC
       `;
