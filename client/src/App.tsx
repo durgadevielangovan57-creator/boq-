@@ -93,6 +93,7 @@ import CompanyRegister from "@/pages/CompanyRegister";
 import CompanyHome from "@/pages/CompanyHome";
 import CompanyRequests from "@/pages/admin/CompanyRequests";
 import OrgPlanRequests from "@/pages/admin/OrgPlanRequests";
+import OrgDataAssign from "@/pages/admin/OrgDataAssign";
 
 // Company pages are downloaded only when one of their addresses is opened
 const OrgApp = lazy(() => import("@/pages/org/OrgApp"));
@@ -120,6 +121,7 @@ function Router() {
       <Route path="/company" component={CompanyHome} />
       <Route path="/admin/company-requests" component={CompanyRequests} />
       <Route path="/admin/org-requests" component={OrgPlanRequests} />
+      <Route path="/admin/org-data" component={OrgDataAssign} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
       <Route path="/register/vendor/:token" component={VendorRegistration} />

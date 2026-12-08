@@ -27,6 +27,7 @@ import {
   type PlanId,
 } from "../shared/plans";
 import { getOrgCatalogCounts, registerOrgCatalogRoutes } from "./org_catalog_routes";
+import { registerOrgShareRoutes } from "./org_share_routes";
 
 type OrgSession = { userId: number; organizationId: number };
 type OrgContext = { userId: number; organizationId: number; role: string; email: string; name: string };
@@ -295,14 +296,14 @@ export async function registerOrgRoutes(app: Express): Promise<void> {
       projectValue: row.projectValue,
       latestRequest: requestedPlanId
         ? {
-            requestedPlanId,
-            requestedPlanName: isPlanId(requestedPlanId) ? PLANS[requestedPlanId].name : requestedPlanId,
-            requestedBillingCycle: row.requestedBillingCycle,
-            status: row.requestStatus,
-            requestedAt: row.requestedAt,
-            reviewedBy: row.reviewedBy,
-            reviewedAt: row.reviewedAt,
-          }
+          requestedPlanId,
+          requestedPlanName: isPlanId(requestedPlanId) ? PLANS[requestedPlanId].name : requestedPlanId,
+          requestedBillingCycle: row.requestedBillingCycle,
+          status: row.requestStatus,
+          requestedAt: row.requestedAt,
+          reviewedBy: row.reviewedBy,
+          reviewedAt: row.reviewedAt,
+        }
         : null,
     });
   }));
@@ -744,6 +745,7 @@ export async function registerOrgRoutes(app: Express): Promise<void> {
   }));
 
   registerOrgCatalogRoutes(app, { requireOrg, handle, sendApiError });
+  registerOrgShareRoutes(app, { requireSuperAdmin: [authMiddleware, requireSuperAdmin], handle, sendApiError });
 
   console.log("[org] company subscription routes registered");
 }

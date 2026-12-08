@@ -93,7 +93,10 @@ export default function OrgPlanRequests() {
             <h1 className="text-3xl font-bold">Organization Plan Requests</h1>
             <p className="text-sm text-muted-foreground">Super-admin review for registered company upgrade and downgrade requests.</p>
           </div>
-          <Button variant="outline" onClick={load}>Refresh</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => (window.location.href = "/admin/org-data")}>Assign Data</Button>
+            <Button variant="outline" onClick={load}>Refresh</Button>
+          </div>
         </div>
 
         {error ? (

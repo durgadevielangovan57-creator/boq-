@@ -12,6 +12,8 @@ import jwt from "jsonwebtoken";
 import { extractTokenFromHeader } from "./auth";
 import { pool, query } from "./db/client";
 import { hasOrgCatalogTables, type OrgContext } from "./org_catalog_routes";
+import { mergeCategoryNames, mergeMaterials, mergeProducts, mergeShops, mergeSubcategoryNames, mergeSubcategoryRows, sharedProductRead, materializeSharedCategory, materializeSharedShop, mergeTemplates, sharedTemplateDefaults } from "./org_shared";
+import { createOwnTemplate, deleteOwnTemplate, listOwnTemplates, ownTemplateDefaults, updateOwnTemplate } from "./org_templates";
 import {
   PLANS,
   PLAN_ORDER,
@@ -141,6 +143,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
     organizationId: number,
     name: string,
     parentId: number | null,
+    createdBy?: number,
   ): Promise<number | null> {
     if (!name) return null;
     const found = await client.query(
@@ -154,7 +157,10 @@ export async function registerOrgBridge(app: Express): Promise<void> {
         LIMIT 1`,
       [organizationId, name, parentId],
     );
-    return found.rows[0]?.id ?? null;
+    if (found.rows[0]?.id) return found.rows[0].id;
+    // Not one of the company's own categories: if it is a SHARED one the company just used,
+    // save a small own copy of that name so the link survives if the share is removed later.
+    return createdBy ? await materializeSharedCategory(client, organizationId, name, parentId, createdBy) : null;
   }
 
   app.use("/api", (req: Request, res: Response, next: NextFunction) => {
@@ -252,7 +258,57 @@ export async function registerOrgBridge(app: Express): Promise<void> {
             res.json({ usage: {} });
             return;
           }
-          res.json({ templates: [] });
+          const lite = String(req.query.lite ?? "") === "1";
+          res.json({ templates: await mergeTemplates(organizationId, await listOwnTemplates(organizationId, lite), lite) });
+          return;
+        }
+
+        // ---- The company's OWN material templates (saved under its own company id) ----
+        if (m === "POST" && p === "/material-templates") {
+          const planId = await getPlan(organizationId);
+          if (!planHasFeature(planId, "createOwnMaterials")) {
+            rejectFeature(res, planId, "createOwnMaterials", "Create Materials");
+            return;
+          }
+          const made = await createOwnTemplate(organizationId, userId, req.body ?? {});
+          if (!made.ok) {
+            sendErr(res, 400, "VALIDATION_ERROR", made.message);
+            return;
+          }
+          res.status(201).json({ template: made.template });
+          return;
+        }
+        const ownTplMatch = p.match(/^\/material-templates\/(\d+)$/);
+        if (ownTplMatch && (m === "PUT" || m === "PATCH" || m === "DELETE")) {
+          const planId = await getPlan(organizationId);
+          if (!planHasFeature(planId, "manageMaterials")) {
+            rejectFeature(res, planId, "manageMaterials", "Manage Materials");
+            return;
+          }
+          const tplId = Number(ownTplMatch[1]);
+          if (m === "DELETE") {
+            const gone = await deleteOwnTemplate(organizationId, tplId);
+            if (!gone) {
+              sendErr(res, 404, "NOT_FOUND", "Template not found.");
+              return;
+            }
+            res.json({ ok: true });
+            return;
+          }
+          const updated = await updateOwnTemplate(organizationId, tplId, req.body ?? {});
+          if (!updated) {
+            sendErr(res, 404, "NOT_FOUND", "Template not found.");
+            return;
+          }
+          res.json({ template: updated });
+          return;
+        }
+        // Shared (original) items use long UUID ids and are read-only for companies
+        if (
+          (m === "PUT" || m === "PATCH" || m === "DELETE") &&
+          /^\/(?:materials|shops|products|step11-products|material-templates)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p)
+        ) {
+          sendErr(res, 403, "SHARED_READ_ONLY", "This item is shared with your company and cannot be edited or deleted.");
           return;
         }
 
@@ -410,6 +466,17 @@ export async function registerOrgBridge(app: Express): Promise<void> {
           return false;
         };
 
+        // ---- Shared products: product details (materials/rates) from the original catalog ----
+        // Only answers GET requests for UUID ids that belong to the original catalog AND only when
+        // the super-admin assigned Products to this company. Everything else continues as before.
+        if (m === "GET") {
+          const sharedDetail = await sharedProductRead(organizationId, p);
+          if (sharedDetail) {
+            res.json(sharedDetail);
+            return;
+          }
+        }
+
         // ---- Categories & Subcategories (org_categories) ----
         if (m === "GET" && (p === "/categories" || p === "/material-categories")) {
           if (!catalogReady) {
@@ -420,7 +487,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
             `SELECT name FROM org_categories WHERE organization_id = $1 AND parent_id IS NULL ORDER BY name ASC`,
             [organizationId],
           );
-          res.json({ categories: r.rows.map((row) => row.name) });
+          res.json({ categories: await mergeCategoryNames(organizationId, r.rows.map((row) => row.name)) });
           return;
         }
 
@@ -480,7 +547,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               ORDER BY p.name ASC, s.name ASC`,
             [organizationId],
           );
-          res.json({ subcategories: r.rows });
+          res.json({ subcategories: await mergeSubcategoryRows(organizationId, r.rows) });
           return;
         }
 
@@ -498,7 +565,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               ORDER BY s.name ASC`,
             [organizationId, catName],
           );
-          res.json({ subcategories: r.rows.map((row) => row.name) });
+          res.json({ subcategories: await mergeSubcategoryNames(organizationId, catName, r.rows.map((row) => row.name)) });
           return;
         }
 
@@ -519,7 +586,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               rejectFeature(res, planId, "createCategories", "Create Subcategories");
               return;
             }
-            const parentId = await resolveCategoryIdByName(client, organizationId, categoryName, null);
+            const parentId = await resolveCategoryIdByName(client, organizationId, categoryName, null, userId);
             if (!parentId) {
               await client.query("ROLLBACK");
               sendErr(res, 400, "VALIDATION_ERROR", `Parent category "${categoryName}" not found.`);
@@ -583,7 +650,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               ORDER BY id DESC`,
             [organizationId],
           );
-          res.json({ shops: r.rows });
+          res.json({ shops: await mergeShops(organizationId, r.rows) });
           return;
         }
 
@@ -718,14 +785,17 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               ORDER BY m.id DESC`,
             [organizationId],
           );
-          res.json({ materials: r.rows });
+          res.json({ materials: await mergeMaterials(organizationId, r.rows) });
           return;
         }
 
         if (m === "POST" && (p === "/materials" || p === "/material-submissions")) {
           if (!requireCatalogTables()) return;
           const body = req.body ?? {};
-          const name = text(body.name ?? body.material_name, 160);
+          const tpl =
+            (await ownTemplateDefaults(organizationId, body.template_id)) ??
+            (await sharedTemplateDefaults(organizationId, body.template_id)); // the company's own template, or a shared one
+          const name = text(body.name ?? body.material_name ?? tpl?.name, 160);
           const rate = nonNegNum(body.rate, 0);
           if (!name || rate === null) {
             sendErr(res, 400, "VALIDATION_ERROR", "Material name and valid rate are required.");
@@ -753,18 +823,21 @@ export async function registerOrgBridge(app: Express): Promise<void> {
             }
             const catId =
               posInt(body.categoryId) ??
-              (await resolveCategoryIdByName(client, organizationId, text(body.category, 120), null));
+              (await resolveCategoryIdByName(client, organizationId, text(body.category ?? tpl?.category, 120), null, userId));
             const subId =
               posInt(body.subcategoryId) ??
               (catId
                 ? await resolveCategoryIdByName(
-                    client,
-                    organizationId,
-                    text(body.subcategory ?? body.subCategory, 120),
-                    catId,
-                  )
+                  client,
+                  organizationId,
+                  text(body.subcategory ?? body.subCategory ?? tpl?.subcategory, 120),
+                  catId,
+                  userId,
+                )
                 : null);
-            const shopId = posInt(body.shopId ?? body.shop_id);
+            const shopId =
+              posInt(body.shopId ?? body.shop_id) ??
+              (await materializeSharedShop(client, organizationId, body.shopId ?? body.shop_id, userId));
 
             const ins = await client.query(
               `INSERT INTO org_materials
@@ -774,7 +847,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               [
                 organizationId,
                 name,
-                text(body.code, 60),
+                text(body.code ?? tpl?.code, 60),
                 catId,
                 subId,
                 shopId,
@@ -814,9 +887,9 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               }
               const catName = text(body.category, 120);
               const subName = text(body.subcategory ?? body.subCategory, 120);
-              const catId = catName ? await resolveCategoryIdByName(client, organizationId, catName, null) : undefined;
+              const catId = catName ? await resolveCategoryIdByName(client, organizationId, catName, null, userId) : undefined;
               const subId =
-                subName && catId ? await resolveCategoryIdByName(client, organizationId, subName, catId) : undefined;
+                subName && catId ? await resolveCategoryIdByName(client, organizationId, subName, catId, userId) : undefined;
 
               const upd = await client.query(
                 `UPDATE org_materials
@@ -896,7 +969,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
               ORDER BY p.id DESC`,
             [organizationId],
           );
-          res.json({ products: r.rows });
+          res.json({ products: await mergeProducts(organizationId, r.rows) });
           return;
         }
 
@@ -930,16 +1003,17 @@ export async function registerOrgBridge(app: Express): Promise<void> {
             }
             const catId =
               posInt(body.categoryId) ??
-              (await resolveCategoryIdByName(client, organizationId, text(body.category, 120), null));
+              (await resolveCategoryIdByName(client, organizationId, text(body.category, 120), null, userId));
             const subId =
               posInt(body.subcategoryId) ??
               (catId
                 ? await resolveCategoryIdByName(
-                    client,
-                    organizationId,
-                    text(body.subcategory ?? body.subCategory, 120),
-                    catId,
-                  )
+                  client,
+                  organizationId,
+                  text(body.subcategory ?? body.subCategory, 120),
+                  catId,
+                  userId,
+                )
                 : null);
 
             const ins = await client.query(
