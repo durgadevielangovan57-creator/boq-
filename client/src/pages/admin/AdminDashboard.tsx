@@ -84,6 +84,8 @@ import * as XLSX from "xlsx";
 import { AllMaterialsSplitView } from "@/components/admin/AllMaterialsSplitView";
 import { AllProductsSplitView } from "@/components/admin/AllProductsSplitView";
 import { MaterialPriceValidityPanel } from "@/components/admin/MaterialPriceValidityPanel";
+import { VendorRateUpdatePanel } from "@/components/admin/VendorRateUpdatePanel";
+import { VendorRateProposalsReview } from "@/components/admin/VendorRateProposalsReview";
 import OverviewTabBar from "@/components/OverviewTabBar";
 import { usePageRefresh } from "@/lib/pageRefresh";
 import CreationsTabBar from "@/components/CreationsTabBar";
@@ -2878,6 +2880,10 @@ export default function AdminDashboard() {
                 </div>
 
                 <MaterialPriceValidityPanel canEdit={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
+
+                {/* Vendor-wise rate update via shareable link (independent of the panel above) */}
+                <VendorRateUpdatePanel canEdit={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
+                <VendorRateProposalsReview canReview={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
 
                 {showShopsList && (
                   <Card id="shops-list-section" className="p-4 scroll-mt-24">

@@ -6,11 +6,13 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { orgApi, ORG_TOKEN_KEY } from "@/lib/orgApi";
 import { ACTIVE_ACCOUNT_MODE_KEY } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 
 export default function OrgAuth({ mode }: { mode: "register" | "login" }) {
   const register = mode === "register";
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const { refreshAuthUser } = useAuth();
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ companyName: "", name: "", email: "", password: "" });
 
@@ -33,6 +35,7 @@ export default function OrgAuth({ mode }: { mode: "register" | "login" }) {
       localStorage.setItem(ORG_TOKEN_KEY, data.token);
       localStorage.setItem(ACTIVE_ACCOUNT_MODE_KEY, "org");
       window.dispatchEvent(new Event("org_auth_changed"));
+      await refreshAuthUser(); // load the company user first, so /dashboard does not bounce to the home page
       setLocation("/dashboard");
     } catch (err: any) {
       toast({

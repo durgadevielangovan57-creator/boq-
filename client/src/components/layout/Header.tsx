@@ -7,10 +7,13 @@ import { getPageRefresh } from "@/lib/pageRefresh";
 import { PageRefreshButton } from "@/components/PageRefreshButton";
 import apiFetch from "@/lib/api";
 import { PoNotificationsPanel, usePoNotifications } from "@/components/PoNotificationsPanel";
+import MaterialDecisionNotices, { useMaterialDecisions } from "@/components/MaterialDecisionNotices";
 
 export function Header() {
   const [, setLocation] = useLocation();
   const { user, logout, refreshMaterials, refreshProducts, refreshPendingApprovals } = useData();
+  // Approved / rejected decisions on the user's own submitted materials (additive)
+  const matDecisions = useMaterialDecisions((user as any)?.id ? String((user as any).id) : null);
 
   // Refresh icon: runs the open page's own refresh if it registered one
   // (usePageRefresh); otherwise refreshes the shared materials/products/
@@ -590,10 +593,17 @@ export function Header() {
             )}
           </div>
 
+          {/* Material approval / rejection notice (additive) */}
+          <MaterialDecisionNotices api={matDecisions} />
+
           {/* 2. NOTIFICATION BELL */}
           <div className="relative" ref={poNotifRef}>
             <button
               onClick={() => {
+                if (matDecisions.unread.length > 0) {
+                  matDecisions.setOpen(true);
+                  return;
+                }
                 if (canSeePoNotifications) {
                   setPoNotifOpen((p) => !p);
                   if (!poNotifOpen) poNotif.reload();
@@ -604,7 +614,12 @@ export function Header() {
               className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#F3F4F6] transition-colors relative"
               title="Notifications"
             >
-              <Bell className="h-4 w-4 text-[#6B7280] hover:text-[#111827] transition-colors" />
+              <Bell className={matDecisions.unread.length > 0 ? `h-4 w-4 animate-bounce ${matDecisions.hasRejected ? "text-red-600" : "text-emerald-600"}` : "h-4 w-4 text-[#6B7280] hover:text-[#111827] transition-colors"} />
+              {matDecisions.unread.length > 0 && (
+                <span className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white animate-pulse ${matDecisions.hasRejected ? "bg-red-600" : "bg-emerald-600"}`}>
+                  {matDecisions.unread.length > 9 ? "9+" : matDecisions.unread.length}
+                </span>
+              )}
               {alertsCount > 0 && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#EF4444] ring-1 ring-white" />
               )}
@@ -655,6 +670,14 @@ export function Header() {
                     {user?.role?.toUpperCase().replace("_", " ") || "USER"}
                   </span>
                 </div>
+                <div className="h-[1px] bg-[#F3F4F6] my-1" />
+                <button
+                  onClick={() => { setDropdownOpen(false); matDecisions.openHistory(); }}
+                  className="w-full text-left px-3 py-1.5 text-[12px] text-[#374151] hover:bg-[#F9FAFB] flex items-center gap-2 transition-colors font-medium"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>My material submissions</span>
+                </button>
                 <div className="h-[1px] bg-[#F3F4F6] my-1" />
                 <button
                   onClick={handleLogout}

@@ -12,7 +12,13 @@ import jwt from "jsonwebtoken";
 import { extractTokenFromHeader } from "./auth";
 import { pool, query } from "./db/client";
 import { hasOrgCatalogTables, type OrgContext } from "./org_catalog_routes";
-import { mergeCategoryNames, mergeMaterials, mergeProducts, mergeShops, mergeSubcategoryNames, mergeSubcategoryRows, sharedProductRead, materializeSharedCategory, materializeSharedShop, mergeTemplates, sharedTemplateDefaults } from "./org_shared";
+import { mergeCategoryNames, mergeMaterials, mergeProducts, mergeShops, mergeSubcategoryNames, mergeSubcategoryRows, sharedProductRead, materializeSharedCategory, materializeSharedShop, mergeTemplates, sharedTemplateDefaults, templateUsedIds, sharedSavedTemplates } from "./org_shared";
+import { addBatch, addItem, createVersion, deleteItem, deleteVersion, itemsByVersion, listVersions, reorderItems, setCategoryOrder, updateItem, updateVersion } from "./org_boq";
+import { handleOrgBoqExtras } from "./org_boq_finalize";
+import { handleOrgSavedTemplates } from "./org_saved_templates";
+import { handleOrgPurchaseOrders } from "./org_po";
+import { handleOrgVendorCategories } from "./org_vendor_categories";
+import { removeCompanyProject } from "./org_project_cleanup";
 import { createOwnTemplate, deleteOwnTemplate, listOwnTemplates, ownTemplateDefaults, updateOwnTemplate } from "./org_templates";
 import {
   PLANS,
@@ -184,6 +190,45 @@ export async function registerOrgBridge(app: Express): Promise<void> {
         const p = req.path;
         const m = req.method.toUpperCase();
 
+        // ---- Company BOQ / Finalize BOQ extras (make-final, sync-from-bom, save-edits, history, approvals ...) ----
+        if (
+          await handleOrgBoqExtras({
+            orgId: organizationId,
+            userId,
+            userName: String(org.name || org.email || "User"),
+            method: m,
+            path: p,
+            req,
+            res,
+          })
+        ) {
+          return;
+        }
+
+        // ---- Company saved BOQ / BOM templates (own + shared, no duplicates) ----
+        if (await handleOrgSavedTemplates({ orgId: organizationId, method: m, path: p, req, res })) {
+          return;
+        }
+
+        // ---- Company Purchase Orders (generate from the company's own BOM/BOQ) ----
+        if (
+          await handleOrgPurchaseOrders({
+            orgId: organizationId,
+            userName: String(org.name || org.email || "User"),
+            method: m,
+            path: p,
+            req,
+            res,
+          })
+        ) {
+          return;
+        }
+
+        // ---- Company vendor categories (own + shared) ----
+        if (await handleOrgVendorCategories({ orgId: organizationId, method: m, path: p, req, res })) {
+          return;
+        }
+
         // ---- Shared shell / chrome endpoints ----
         if (m === "GET" && p === "/my-permissions") {
           res.json({ projects: [], currentProjectId: null, isCustomManaged: false, modules: [] });
@@ -255,7 +300,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
         }
         if (m === "GET" && (p === "/material-templates" || p === "/material-templates/usage")) {
           if (p === "/material-templates/usage") {
-            res.json({ usage: {} });
+            res.json({ usage: {}, usedIds: await templateUsedIds(organizationId) });
             return;
           }
           const lite = String(req.query.lite ?? "") === "1";
@@ -310,6 +355,20 @@ export async function registerOrgBridge(app: Express): Promise<void> {
         ) {
           sendErr(res, 403, "SHARED_READ_ONLY", "This item is shared with your company and cannot be edited or deleted.");
           return;
+        }
+
+        // ---- Delete a company project: also clears that project's own BOM / draft POs (no leftovers) ----
+        {
+          const delProj = m === "DELETE" ? p.match(/^\/boq-projects\/(\d+)$/) : null;
+          if (delProj) {
+            const r = await removeCompanyProject(organizationId, Number(delProj[1]));
+            if (!r.projectRemoved) {
+              sendErr(res, 404, "NOT_FOUND", "Project not found.");
+              return;
+            }
+            res.json({ ok: true });
+            return;
+          }
         }
 
         // ---- Projects (org_projects) ----
@@ -444,6 +503,78 @@ export async function registerOrgBridge(app: Express): Promise<void> {
           }
         }
 
+        // ---- Company BOM (Generate BOM): versions + items saved under the company's own id ----
+        {
+          const fail = (r: { status: number; message: string; code?: string }) => res.status(r.status).json({ message: r.message, ...(r.code ? { code: r.code } : {}) });
+          const verOnly = p.match(/^\/boq-versions\/([^/]+)$/);
+          const verCat = p.match(/^\/boq-versions\/([^/]+)\/category-order$/);
+          const itemOnly = p.match(/^\/boq-items\/([^/]+)$/);
+          const itemsOfVer = p.match(/^\/boq-items\/version\/([^/]+)$/);
+
+          if (m === "GET" && verOnly) {
+            const rows = await listVersions(organizationId, decodeURIComponent(verOnly[1]), req.query.type ? String(req.query.type) : undefined, String(req.query.excludeApproved ?? "") === "true");
+            res.json({ versions: rows });
+            return;
+          }
+          if (m === "POST" && p === "/boq-versions") {
+            const out = await createVersion(organizationId, req.body ?? {});
+            if (!out.ok) return void fail(out);
+            res.json(out.body);
+            return;
+          }
+          if ((m === "PUT" || m === "PATCH") && verOnly) {
+            const out = await updateVersion(organizationId, decodeURIComponent(verOnly[1]), req.body ?? {});
+            if (!out.ok) return void fail(out);
+            res.json({ message: "Version updated successfully" });
+            return;
+          }
+          if (m === "DELETE" && verOnly) {
+            const gone = await deleteVersion(organizationId, decodeURIComponent(verOnly[1]));
+            if (!gone) return void fail({ status: 404, message: "Version not found" });
+            res.json({ message: "Version deleted" });
+            return;
+          }
+          if (m === "POST" && verCat) {
+            const done = await setCategoryOrder(organizationId, decodeURIComponent(verCat[1]), req.body?.categoryOrder);
+            if (!done) return void fail({ status: 404, message: "Version not found" });
+            res.json({ message: "Category order saved successfully" });
+            return;
+          }
+          if (m === "GET" && itemsOfVer) {
+            res.json({ items: await itemsByVersion(organizationId, decodeURIComponent(itemsOfVer[1])) });
+            return;
+          }
+          if (m === "POST" && p === "/boq-items") {
+            const out = await addItem(organizationId, req.body ?? {});
+            if (!out.ok) return void fail(out);
+            res.json(out.body);
+            return;
+          }
+          if (m === "POST" && p === "/boq-items/batch") {
+            const out = await addBatch(organizationId, req.body ?? {});
+            if (!out.ok) return void fail(out);
+            res.status(201).json(out.body);
+            return;
+          }
+          if (m === "POST" && p === "/boq-items/reorder") {
+            if (!(await reorderItems(organizationId, req.body?.itemIds))) return void fail({ status: 400, message: "itemIds array is required" });
+            res.json({ message: "Sort order updated successfully" });
+            return;
+          }
+          if ((m === "PUT" || m === "PATCH") && itemOnly) {
+            const out = await updateItem(organizationId, decodeURIComponent(itemOnly[1]), req.body ?? {});
+            if (!out.ok) return void fail(out);
+            res.json(out.body);
+            return;
+          }
+          if (m === "DELETE" && itemOnly) {
+            const out = await deleteItem(organizationId, decodeURIComponent(itemOnly[1]));
+            if (!out.ok) return void fail(out);
+            res.json(out.body);
+            return;
+          }
+        }
+
         if (m === "GET" && p.startsWith("/boq-versions/")) {
           res.json({ versions: [] });
           return;
@@ -470,7 +601,7 @@ export async function registerOrgBridge(app: Express): Promise<void> {
         // Only answers GET requests for UUID ids that belong to the original catalog AND only when
         // the super-admin assigned Products to this company. Everything else continues as before.
         if (m === "GET") {
-          const sharedDetail = await sharedProductRead(organizationId, p);
+          const sharedDetail = (await sharedProductRead(organizationId, p)) ?? (await sharedSavedTemplates(organizationId, p));
           if (sharedDetail) {
             res.json(sharedDetail);
             return;

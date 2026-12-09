@@ -30,11 +30,13 @@ import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_noti
 import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget_tracker";
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
+import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
 import { registerRichTextRoutes } from "./rich_text_routes";
+import { registerAccessRolesRoutes } from "./access_roles_routes";
 import { registerCompanyRoutes } from "./company_routes";
 import {
   guardManualPoStatusChange,
@@ -106,6 +108,8 @@ export async function registerRoutes(
   await registerPoChangeHistoryRoutes(app);
   await registerPoBudgetTrackerRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
+  // Vendor-wise rate update via shareable link (isolated, additive; proposals only, rates change only on internal approval)
+  await registerVendorRateRequestRoutes(app);
   await registerZohoBooksRoutes(app);
   // Zoho Books Invoices (isolated, additive; no new tables)
   await registerZohoInvoiceRoutes(app);
@@ -116,6 +120,7 @@ export async function registerRoutes(
   // Bulk material → shop mapping (isolated, additive; reuses material_submissions, no new tables)
   await registerBomMaterialMappingRoutes(app);
   await registerRichTextRoutes(app);
+  await registerAccessRolesRoutes(app);
 
   // Upload Route for Supabase Storage
   app.post("/api/upload", authMiddleware, upload.single("file"), async (req: Request, res: Response): Promise<any> => {
@@ -5366,6 +5371,49 @@ export async function registerRoutes(
     }
   );
 
+  // GET /api/my-material-submissions - Decisions (approved / rejected) on the CURRENT user's own
+  // material submissions, so they can be shown in-app. Read-only, additive: nothing else uses it.
+  app.get(
+    "/api/my-material-submissions",
+    authMiddleware,
+    async (req: Request, res: Response) => {
+      try {
+        const uid = (req as any).user?.id;
+        if (!uid) { res.json({ submissions: [] }); return; }
+        const result = await query(
+          `SELECT ms.id, ms.approved, ms.approval_reason, ms.rate, ms.unit, ms.submitted_at, ms.source,
+                  COALESCE(mt.name, ms.material_name) AS material_name,
+                  COALESCE(s.name, ms.requested_shop_name) AS shop_name
+           FROM material_submissions ms
+           LEFT JOIN material_templates mt ON ms.template_id = mt.id
+           LEFT JOIN shops s ON ms.shop_id = s.id
+           WHERE ms.submitted_by = $1
+             AND ms.approved IS NOT NULL
+             AND ms.submitted_at > NOW() - INTERVAL '45 days'
+           ORDER BY ms.submitted_at DESC
+           LIMIT 50`,
+          [uid],
+        );
+        res.json({
+          submissions: result.rows.map((r: any) => ({
+            id: String(r.id),
+            status: r.approved === true ? "approved" : "rejected",
+            materialName: r.material_name || "Material",
+            shopName: r.shop_name || "",
+            rate: r.rate,
+            unit: r.unit || "",
+            reason: r.approval_reason || "",
+            source: r.source || "",
+            submittedAt: r.submitted_at,
+          })),
+        });
+      } catch (err) {
+        console.error("/api/my-material-submissions error", err);
+        res.status(500).json({ message: "failed to load your material submissions" });
+      }
+    },
+  );
+
   // GET /api/material-submissions-pending-approval - List pending material submissions (Admin/Software/Purchase)
   app.get(
     "/api/material-submissions-pending-approval",
@@ -6265,11 +6313,41 @@ export async function registerRoutes(
     authMiddleware,
     async (req: Request, res: Response) => {
       try {
-        const { project_id, copy_from_version, type = 'bom' } = req.body;
+        const { project_id, copy_from_version, type = 'bom', link_bom_version_id } = req.body;
 
         if (!project_id) {
           res.status(400).json({ message: "project_id is required" });
           return;
+        }
+
+        // OPTIONAL (Finalize BOQ only): link the new BOQ version to a specific BOM version.
+        // Without link_bom_version_id nothing below changes, so BOM-side creation and every
+        // existing caller behave exactly as before.
+        let linkedBomId: string | null = null;
+        let linkedBomItemIds: Set<string> | null = null;
+        // AUTOMATIC: when a BOQ is created from an existing BOQ that is linked to a BOM version
+        // (e.g. BOM V2), the new BOQ keeps that same BOM link.
+        let effectiveLinkId: any = link_bom_version_id || null;
+        if (!effectiveLinkId && type === "boq" && copy_from_version) {
+          const src = (await query(`SELECT type, source_version_id FROM boq_versions WHERE id = $1 AND project_id = $2`, [copy_from_version, project_id])).rows[0];
+          if (src && src.type === "boq" && src.source_version_id) {
+            const sb = (await query(`SELECT id FROM boq_versions WHERE id = $1 AND project_id = $2 AND type = 'bom'`, [src.source_version_id, project_id])).rows[0];
+            if (sb) effectiveLinkId = sb.id;
+          }
+        }
+        if (effectiveLinkId) {
+          if (type !== "boq") {
+            res.status(400).json({ message: "link_bom_version_id is only allowed when creating a BOQ version" });
+            return;
+          }
+          const lb = await query(`SELECT id, project_id, type FROM boq_versions WHERE id = $1`, [effectiveLinkId]);
+          const lbv = lb.rows[0];
+          if (!lbv || lbv.type !== "bom" || String(lbv.project_id) !== String(project_id)) {
+            res.status(400).json({ message: "The selected BOM version does not belong to this project." });
+            return;
+          }
+          linkedBomId = lbv.id;
+          linkedBomItemIds = new Set((await query(`SELECT id FROM boq_items WHERE version_id = $1`, [lbv.id])).rows.map((r: any) => r.id));
         }
 
         // Get next version number for this type
@@ -6319,7 +6397,7 @@ export async function registerRoutes(
         await query(
           `INSERT INTO boq_versions (id, project_id, project_name, project_client, project_location, project_client_address, project_gst_no, project_value, version_number, status, type, column_config, category_order, last_template_snapshot, is_locked, source_version_id, created_at, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, FALSE, $15, NOW(), NOW())`,
-          [versionId, project_id, projectName, projectClient, projectLocation, projectClientAddress, projectGstNo, projectVal, nextVersion, "draft", type, initialColumnConfig, initialCategoryOrder ? JSON.stringify(initialCategoryOrder) : null, initialTemplateSnapshot ? (typeof initialTemplateSnapshot === 'string' ? initialTemplateSnapshot : JSON.stringify(initialTemplateSnapshot)) : null, copy_from_version || null],
+          [versionId, project_id, projectName, projectClient, projectLocation, projectClientAddress, projectGstNo, projectVal, nextVersion, "draft", type, initialColumnConfig, initialCategoryOrder ? JSON.stringify(initialCategoryOrder) : null, initialTemplateSnapshot ? (typeof initialTemplateSnapshot === 'string' ? initialTemplateSnapshot : JSON.stringify(initialTemplateSnapshot)) : null, linkedBomId || copy_from_version || null],
         );
 
 
@@ -6367,7 +6445,9 @@ export async function registerRoutes(
                 item.sort_order,
                 item.user_added ?? true,
                 item.computed_value ?? 0,
-                item.id,
+                // When linked to a BOM version, keep the item's BOM lineage so "Sync from BOM"
+                // later recognises it and does not add it a second time.
+                linkedBomItemIds && item.copied_from_item_id && linkedBomItemIds.has(item.copied_from_item_id) ? item.copied_from_item_id : item.id,
               ],
             );
           }

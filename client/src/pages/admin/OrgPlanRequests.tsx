@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
 import { Layout } from "@/components/layout/Layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ const getRequestTypeLabel = (fromId: string, toId: string) => {
 
 export default function OrgPlanRequests() {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const [requests, setRequests] = useState<OrgPlanRequestRow[] | null>(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -94,7 +96,7 @@ export default function OrgPlanRequests() {
             <p className="text-sm text-muted-foreground">Super-admin review for registered company upgrade and downgrade requests.</p>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => (window.location.href = "/admin/org-data")}>Assign Data</Button>
+            <Button variant="outline" onClick={() => setLocation("/admin/org-data")}>Assign Data</Button>
             <Button variant="outline" onClick={load}>Refresh</Button>
           </div>
         </div>

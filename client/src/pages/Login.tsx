@@ -24,7 +24,7 @@ import { ACTIVE_ACCOUNT_MODE_KEY } from "@/lib/api";
 export default function Login() {
   const [, setLocation] = useLocation();
   const { login: setLocalUser } = useData();
-  const { login } = useAuth();
+  const { login, refreshAuthUser } = useAuth();
   const { toast } = useToast();
 
   const [isLoading, setIsLoading] = useState(false);
@@ -122,6 +122,9 @@ export default function Login() {
           localStorage.setItem(ORG_TOKEN_KEY, data.token);
           localStorage.setItem(ACTIVE_ACCOUNT_MODE_KEY, "org");
           window.dispatchEvent(new Event("org_auth_changed"));
+          // Wait until the company user is loaded, otherwise /dashboard sees "not logged in"
+          // and sends the person back to the home page (they would have to sign in twice).
+          await refreshAuthUser();
           setLocation("/dashboard");
           return;
         } catch {

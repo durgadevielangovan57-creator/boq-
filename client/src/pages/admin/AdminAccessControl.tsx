@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { Link } from "wouter";
 import apiFetch from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -157,7 +158,7 @@ export default function AdminAccessControl() {
                 <p className="text-sm text-muted-foreground">
                   Manage permissions and modules
                 </p>
-                <a href="/admin/roles-permissions" className="text-xs text-primary underline">Roles &amp; Permissions (role-wise access) →</a>
+                <Link href="/admin/roles-permissions" className="text-xs text-primary underline">Roles &amp; Permissions (role-wise access) →</Link>
               </div>
             </div>
 

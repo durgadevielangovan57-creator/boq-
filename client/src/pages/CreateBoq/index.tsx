@@ -61,6 +61,7 @@ import { VersionHistoryModal } from '@/components/ui/VersionHistoryModal';
 import { ExcelImportDialog } from './components/ExcelImportDialog';
 import { BomExcelMaterialMapping } from './components/BomExcelMaterialMapping';
 import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
+import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
 import BoqTabBar from "@/components/BoqTabBar";
 import ProjectDocumentsDialog from "@/components/ProjectDocumentsDialog";
 
@@ -3757,8 +3758,24 @@ export default function CreateBom() {
                 </h1>
               </div>
 
-              {/* Project Documents (quotes etc.) — additive */}
+              {/* BOM Import / Export (new, isolated feature) */}
               <div className="flex items-center gap-2 relative z-10 md:ml-auto">
+                <BomBoqTransferButtons
+                  kind="BOM"
+                  projectId={selectedProjectId}
+                  projectName={selectedProject?.name}
+                  versionId={selectedVersionId}
+                  versionLabel={selectedVersion ? `V${selectedVersion.version_number}` : undefined}
+                  importDisabled={isVersionSubmitted}
+                  importDisabledReason="This version is locked or submitted"
+                  hasUnsavedChanges={Object.keys(editedFields).length > 0}
+                  onImported={loadBoqItemsAndEdits}
+                  onVersionCreated={(v) => { setVersions(prev => [v, ...prev]); setSelectedVersionId(v.id); }}
+                />
+              </div>
+
+              {/* Project Documents (quotes etc.) — additive */}
+              <div className="flex items-center gap-2 relative z-10">
                 <button
                   type="button"
                   disabled={!selectedProjectId}

@@ -20,6 +20,7 @@ import PublicQuoteFill from "@/pages/PublicQuoteFill";
 import PublicQuoteFillOpen from "@/pages/PublicQuoteFillOpen";
 import PublicBomQuote from "@/pages/PublicBomQuote";
 import PublicTenderFill from "@/pages/PublicTenderFill";
+import PublicVendorRateUpdate from "@/pages/PublicVendorRateUpdate";
 import PrintSummarySheet from "@/pages/PrintSummarySheet";
 
 import Dashboard from "@/pages/Dashboard";
@@ -40,6 +41,7 @@ import BomApprovals from "@/pages/admin/BomApprovals";
 import PurchaseTeamBomApprovals from "@/pages/admin/PurchaseTeamBomApprovals";
 import ProposalApprovals from "@/pages/admin/ProposalApprovals";
 import AdminAccessControl from "@/pages/admin/AdminAccessControl";
+import RolesPermissions from "@/pages/admin/RolesPermissions";
 import Archive from "@/pages/admin/Archive";
 import Trash from "@/pages/admin/Trash";
 import SpyDashboard from "@/pages/admin/SpyDashboard";
@@ -130,6 +132,7 @@ function Router() {
       <Route path="/quote/bom/:token" component={PublicBomQuote} />
       <Route path="/q/:token" component={PublicQuoteFill} />
       <Route path="/t/open/:token" component={PublicTenderFill} />
+      <Route path="/vendor-rates/:token" component={PublicVendorRateUpdate} />
       <Route path="/admin/summary-print/:linkId" component={PrintSummarySheet} />
       <Route path="/supplier/summary-print/:linkId" component={PrintSummarySheet} />
 
@@ -190,6 +193,7 @@ function Router() {
       <Route path="/admin/purchase-team-bom-approvals" component={PurchaseTeamBomApprovals} />
       <Route path="/admin/proposal-approvals" component={ProposalApprovals} />
       <Route path="/admin/access-control" component={AdminAccessControl} />
+      <Route path="/admin/roles-permissions" component={RolesPermissions} />
       <Route path="/admin/archive" component={Archive} />
       <Route path="/admin/trash" component={Trash} />
       <Route path="/admin/spy" component={SpyDashboard} />

@@ -16,8 +16,9 @@
  *    existing company screens keep working exactly as they did before.
  */
 import { pool } from "./db/client";
+import { ensureOwnTemplatesTable } from "./org_templates";
 
-export const SHARE_KINDS = ["categories", "shops", "materials", "products", "templates"] as const;
+export const SHARE_KINDS = ["categories", "shops", "materials", "products", "templates", "boq_templates", "bom_templates", "vendor_categories"] as const;
 export type ShareKind = (typeof SHARE_KINDS)[number];
 
 let tableReady: Promise<boolean> | null = null;
@@ -88,7 +89,7 @@ async function readOriginal(table: string): Promise<Record<string, any>[]> {
 }
 
 /** Single read-only SQL (SELECT) run in a READ ONLY transaction. */
-async function readSql(sql: string, params: any[] = []): Promise<any[]> {
+export async function readSql(sql: string, params: any[] = []): Promise<any[]> {
     const client = await pool.connect();
     try {
         await client.query("BEGIN READ ONLY");
@@ -186,6 +187,8 @@ export async function mergeShops(orgId: number, own: any[]): Promise<any[]> {
                 city: str(pick(row, "city")),
                 email: "",
                 gstNo: str(pick(row, "gstNo")),
+                vendor_category: str(pick(row, "vendor_category")),
+                vendorCategory: str(pick(row, "vendor_category")),
                 contactPerson: "",
                 disabled: false,
                 created_at: pick(row, "created_at"),
@@ -193,6 +196,22 @@ export async function mergeShops(orgId: number, own: any[]): Promise<any[]> {
             });
         }
         return out;
+    }, own);
+}
+
+/** Company's own vendor categories + shared original ones (same name -> the company's own wins). */
+export async function mergeVendorCategories(orgId: number, own: any[]): Promise<any[]> {
+    if (!(await assignedKinds(orgId)).has("vendor_categories")) return own;
+    return safe(async () => {
+        const seen = new Set(own.map((r) => lc(r.name)));
+        const out = [...own];
+        for (const row of await readOriginal("vendor_categories")) {
+            const name = str(pick(row, "name"));
+            if (!name || seen.has(lc(name))) continue;
+            seen.add(lc(name));
+            out.push({ id: str(pick(row, "id")), name, description: str(pick(row, "description")), created_at: pick(row, "created_at"), shared: true });
+        }
+        return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     }, own);
 }
 
@@ -234,6 +253,13 @@ export async function mergeMaterials(orgId: number, own: any[]): Promise<any[]> 
                 technicalspecification: spec,
                 technicalSpecification: spec,
                 gstPercent: 18,
+                // flags / limits of the original material, read-only (used by "Project Pricing Only" and vendor filters)
+                is_project_pricing: pick(row, "is_project_pricing") === true,
+                isProjectPricing: pick(row, "is_project_pricing") === true,
+                vendor_category: str(pick(row, "vendor_category")),
+                vendorCategory: str(pick(row, "vendor_category")),
+                min_quantity: pick(row, "min_quantity"),
+                max_quantity: pick(row, "max_quantity"),
                 disabled: false,
                 created_at: pick(row, "created_at"),
                 shared: true,
@@ -432,9 +458,12 @@ export async function originalCounts() {
                 materials: m.filter((x) => pick(x, "disabled") !== true && isApproved(x)).length,
                 products: p.length,
                 templates: tpl.length,
+                boq_templates: (await readSql(`SELECT COUNT(*)::int AS n FROM boq_templates`).catch(() => [{ n: 0 }]))[0]?.n ?? 0,
+                bom_templates: (await readSql(`SELECT COUNT(*)::int AS n FROM bom_templates`).catch(() => [{ n: 0 }]))[0]?.n ?? 0,
+                vendor_categories: (await readSql(`SELECT COUNT(*)::int AS n FROM vendor_categories`).catch(() => [{ n: 0 }]))[0]?.n ?? 0,
             };
         },
-        { categories: 0, shops: 0, materials: 0, products: 0, templates: 0 },
+        { categories: 0, shops: 0, materials: 0, products: 0, templates: 0, boq_templates: 0, bom_templates: 0, vendor_categories: 0 },
     );
 }
 
@@ -541,4 +570,67 @@ export async function sharedTemplateDefaults(
     } catch {
         return null;
     }
+}
+
+/**
+ * Which templates count as "linked" (in use) for this company. The dashboard reads `usedIds`
+ * to decide what to show under "Not Linked".
+ *  - a template (own or shared) is linked when the company has a material with the same
+ *    name + code (that is exactly what a material created from a template gets);
+ *  - when Materials are also shared, a shared template used by an original material is linked too.
+ */
+export async function templateUsedIds(orgId: number): Promise<string[]> {
+    try {
+        const used = new Set<string>();
+        const mats = await pool.query(`SELECT LOWER(TRIM(name)) AS n, LOWER(TRIM(COALESCE(code,''))) AS c FROM org_materials WHERE organization_id = $1`, [orgId]);
+        const have = new Set(mats.rows.map((r: any) => `${r.n}|${r.c}`));
+
+        if (await ensureOwnTemplatesTable()) {
+            const own = await pool.query(
+                `SELECT id::text AS id, LOWER(TRIM(name)) AS n, LOWER(TRIM(COALESCE(code,''))) AS c FROM org_material_templates WHERE organization_id = $1`,
+                [orgId],
+            );
+            for (const t of own.rows) if (have.has(`${t.n}|${t.c}`)) used.add(t.id);
+        }
+
+        const kinds = await assignedKinds(orgId);
+        if (kinds.has("templates")) {
+            for (const t of await readSql(`SELECT id::text AS id, LOWER(TRIM(name)) AS n, LOWER(TRIM(COALESCE(code,''))) AS c FROM material_templates`)) {
+                if (have.has(`${t.n}|${t.c}`)) used.add(t.id);
+            }
+            if (kinds.has("materials")) {
+                for (const row of await readOriginal("materials")) {
+                    const tid = str(pick(row, "template_id"));
+                    if (tid && pick(row, "disabled") !== true && isApproved(row)) used.add(tid);
+                }
+            }
+        }
+        return [...used];
+    } catch (err: any) {
+        console.error("[org-shared] template usage failed:", err?.message ?? err);
+        return [];
+    }
+}
+
+/**
+ * Saved BOQ templates (Finalize BOQ) and saved BOM templates (Generate BOM), shared read-only.
+ *   GET /boq-templates , GET /bom-templates  ->  { templates: [...] }   (same shape as the original)
+ * Answers only when the super-admin assigned that kind to the company; otherwise returns null
+ * and the request behaves exactly as it did before.
+ */
+export async function sharedSavedTemplates(orgId: number, path: string): Promise<object | null> {
+    const table = path === "/boq-templates" ? "boq_templates" : path === "/bom-templates" ? "bom_templates" : null;
+    if (!table || !(await assignedKinds(orgId)).has(table)) return null;
+    return safe(async () => {
+        let hidden = new Set<string>();
+        try {
+            const { archiveService } = await import("./archive_service");
+            const [a, t] = await Promise.all([archiveService.getArchivedItemIds(table), archiveService.getTrashedItemIds(table)]);
+            hidden = new Set([...a, ...t].map(String));
+        } catch {
+            /* no archive info: show everything */
+        }
+        const rows = await readSql(`SELECT * FROM ${table} ORDER BY name ASC`);
+        return { templates: rows.filter((r: any) => !hidden.has(String(r.id))).map((r: any) => ({ ...r, shared: true })) };
+    }, null);
 }

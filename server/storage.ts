@@ -202,6 +202,16 @@ export class PostgresStorage implements IStorage {
   }
 
   private async seedDemoUsers(): Promise<void> {
+    // Only seed demo accounts on a brand-new (empty) database, or when explicitly
+    // forced with SEED_DEMO_USERS=true. Otherwise demo users that an admin deleted
+    // would be re-created on every server restart.
+    if (process.env.SEED_DEMO_USERS !== "true") {
+      const countRes = await this.pool.query("SELECT COUNT(*)::int AS n FROM users");
+      if ((countRes.rows[0]?.n ?? 0) > 0) {
+        console.log("[storage] Users already exist - skipping demo user seed");
+        return;
+      }
+    }
     console.log("[storage] Initializing demo users...");
 
     const demoUsers: InsertUser[] = [

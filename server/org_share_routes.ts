@@ -27,7 +27,7 @@ export function registerOrgShareRoutes(app: Express, { requireSuperAdmin, handle
               (SELECT COUNT(*)::int FROM org_shops x WHERE x.organization_id = o.id) AS shops,
               (SELECT COUNT(*)::int FROM org_materials x WHERE x.organization_id = o.id) AS materials,
               (SELECT COUNT(*)::int FROM org_products x WHERE x.organization_id = o.id) AS products,
-              0 AS templates,
+              0 AS templates, 0 AS boq_templates, 0 AS bom_templates, 0 AS vendor_categories,
               COALESCE((SELECT array_agg(s.kind) FROM org_shared_catalog s WHERE s.organization_id = o.id), '{}') AS shared
          FROM org_organizations o ORDER BY o.id DESC`,
         );
@@ -45,7 +45,7 @@ export function registerOrgShareRoutes(app: Express, { requireSuperAdmin, handle
                 (SHARE_KINDS as readonly string[]).includes(k),
             );
             if (kinds.length === 0) {
-                sendApiError(res, 400, "NOTHING_SELECTED", "Choose at least one: categories, shops, materials or products.");
+                sendApiError(res, 400, "NOTHING_SELECTED", "Choose at least one kind of data to share.");
                 return;
             }
             const org = (await pool.query(`SELECT id, name FROM org_organizations WHERE id = $1`, [orgId])).rows[0];

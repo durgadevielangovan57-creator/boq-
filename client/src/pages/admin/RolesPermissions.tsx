@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
 import apiFetch from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ const AVATAR_COLORS = [
   "from-blue-500 to-indigo-600", "from-emerald-500 to-teal-600", "from-amber-500 to-orange-600",
   "from-rose-500 to-pink-600", "from-violet-500 to-purple-600", "from-cyan-500 to-sky-600",
 ];
-const colorFor = (s: string) => AVATAR_COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
+const colorFor = (s: string) => AVATAR_COLORS[s.split("").reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
 const initials = (s: string) => s.trim().split(/\s+/).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("") || "?";
 
 /** Small coloured tick box that supports an "indeterminate" state. */
@@ -57,9 +58,8 @@ function Tick({ state, onChange, on, title, small }: { state: Tri; onChange: (v:
       aria-checked={state === "all" ? true : state === "some" ? "mixed" : false}
       title={title}
       onClick={() => onChange(state !== "all")}
-      className={`inline-flex ${size} items-center justify-center rounded-[5px] border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-        state === "none" ? "border-slate-300 bg-white hover:border-slate-400" : `${on} text-white shadow-sm`
-      }`}
+      className={`inline-flex ${size} items-center justify-center rounded-[5px] border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${state === "none" ? "border-slate-300 bg-white hover:border-slate-400" : `${on} text-white shadow-sm`
+        }`}
     >
       {state === "all" && <Check className="h-3 w-3" strokeWidth={3} />}
       {state === "some" && <Minus className="h-3 w-3" strokeWidth={3} />}
@@ -275,7 +275,7 @@ export default function RolesPermissions() {
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <a href="/admin/access-control" className="text-xs text-slate-500 hover:text-primary underline-offset-2 hover:underline">Per-user access →</a>
+              <Link href="/admin/access-control" className="text-xs text-slate-500 hover:text-primary underline-offset-2 hover:underline">Per-user access →</Link>
               <Button onClick={() => setNewOpen(true)} className="shadow-sm"><Plus className="h-4 w-4 mr-2" /> New Role</Button>
             </div>
           </div>
@@ -312,9 +312,8 @@ export default function RolesPermissions() {
                         key={r.id}
                         type="button"
                         onClick={() => setSelectedId(r.id)}
-                        className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left border transition ${
-                          active ? "bg-primary/5 border-primary/30 shadow-sm" : "border-transparent hover:bg-slate-50"
-                        }`}
+                        className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left border transition ${active ? "bg-primary/5 border-primary/30 shadow-sm" : "border-transparent hover:bg-slate-50"
+                          }`}
                       >
                         <div className={`h-10 w-10 shrink-0 rounded-xl bg-gradient-to-br ${colorFor(r.name)} flex items-center justify-center text-white text-sm font-bold shadow-sm`}>
                           {initials(r.name)}
@@ -586,7 +585,7 @@ export default function RolesPermissions() {
                   onClick={() => setPicked((p) => (checked ? p.filter((x) => x !== u.id) : [...p, u.id]))}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition ${already ? "opacity-50 cursor-not-allowed" : "hover:bg-slate-50"} ${checked ? "bg-primary/5" : ""}`}
                 >
-                  <Tick state={checked || already ? "all" : "none"} on="bg-primary border-primary" onChange={() => {}} />
+                  <Tick state={checked || already ? "all" : "none"} on="bg-primary border-primary" onChange={() => { }} />
                   <div className={`h-8 w-8 rounded-full bg-gradient-to-br ${colorFor(u.username)} flex items-center justify-center text-[11px] font-bold text-white`}>{initials(u.full_name || u.username)}</div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium truncate">{u.full_name || u.username}</div>

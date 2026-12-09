@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import apiFetch from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+import { VendorRateProposalsReview } from "@/components/admin/VendorRateProposalsReview";
 
 interface StatCardProps {
   title: string;
@@ -134,6 +135,8 @@ export default function PurchaseDashboard() {
           <StatCard title="In Transit" value={stats.ordered} icon={Truck} color="bg-indigo-600" />
           <StatCard title="Delivered" value={stats.delivered} icon={CheckCircle2} color="bg-emerald-600" />
         </div>
+
+        <VendorRateProposalsReview />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <Card className="lg:col-span-2 border-slate-200 shadow-sm overflow-hidden">

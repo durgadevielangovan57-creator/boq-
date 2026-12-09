@@ -103,6 +103,7 @@ import { RateSuggestionPopover } from "@/components/RateSuggestionPopover";
 import { VersionCompareModal } from "@/components/VersionCompareModal";
 import { VersionHistoryModal } from "@/components/ui/VersionHistoryModal";
 import BoqTabBar from "@/components/BoqTabBar";
+import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
 import BoqApprovalsPanel from "@/components/BoqApprovalsPanel";
 
 /** Helper to generate Excel-style column names (A, B, C... Z, AA, AB...) */
@@ -6304,6 +6305,32 @@ export default function FinalizeBoq() {
                 </div>
 
                 <div className="ml-auto flex items-center gap-3">
+                  {/* BOQ Import / Export (new, isolated feature) */}
+                  {(() => {
+                    const boqVer: any = boqVersions.find(v => v.id === selectedBoqVersionId);
+                    return (
+                      <BomBoqTransferButtons
+                        kind="BOQ"
+                        projectId={selectedProjectId}
+                        projectName={selectedProject?.name}
+                        versionId={boqVer ? selectedBoqVersionId : null}
+                        versionLabel={boqVer ? `C${boqVer.version_number}` : undefined}
+                        importDisabled={isVersionSubmitted}
+                        importDisabledReason="This BOQ version is locked or submitted"
+                        categoryOrder={categoryOrder}
+                        onImported={() => loadBoqItemsAndEdits(selectedBoqVersionId)}
+                        onVersionCreated={async (v) => {
+                          const r = await apiFetch(`/api/boq-versions/${encodeURIComponent(selectedProjectId!)}?type=boq`);
+                          if (r.ok) { const d = await r.json(); setBoqVersions(d.versions || []); }
+                          setSelectedBomVersionId(null);
+                          setSelectedBoqVersionId(v.id);
+                        }}
+                        onCategoryOrderApplied={(vid, order) =>
+                          setBoqVersions(prev => prev.map(v => v.id === vid ? ({ ...v, category_order: order } as any) : v))
+                        }
+                      />
+                    );
+                  })()}
                   {activeVersion?.status === "approved" ? (
                     <Badge variant="outline" className="bg-emerald-100 text-emerald-700 border-emerald-200 text-[10px] font-bold px-2 py-0 h-6">
                       <CheckCircle2 className="h-2.5 w-2.5 mr-1" /> APPROVED
@@ -6338,6 +6365,26 @@ export default function FinalizeBoq() {
             <DialogHeader>
               <DialogTitle>Select Columns for Excel Export</DialogTitle>
             </DialogHeader>
+            {/* Select All (new, additive) — uses the same list/order and saves the same way as the checkboxes below */}
+            {(() => {
+              const allNames: string[] = ["S.No", "Product / Material", "Description / Location", "HSN", "SAC", "Unit", "Qty", "Rate / Unit", "Total Value (₹)", "Override Rate", "Override Total", ...allCols.map(c => c.name)];
+              const allOn = allNames.every(n => selectedExportCols.includes(n));
+              return (
+                <div className="flex justify-end -mb-2">
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-blue-600 hover:underline"
+                    onClick={() => {
+                      const result = allOn ? [] : allNames;
+                      setSelectedExportCols(result);
+                      try { localStorage.setItem('finalize_excel_export_cols', JSON.stringify(result)); } catch { }
+                    }}
+                  >
+                    {allOn ? "Deselect All" : "Select All"}
+                  </button>
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 gap-4 py-4">
               {[
                 { label: "B: #", name: "S.No" },
@@ -6433,6 +6480,26 @@ export default function FinalizeBoq() {
             <DialogHeader>
               <DialogTitle>Select Columns for PDF Export</DialogTitle>
             </DialogHeader>
+            {/* Select All (new, additive) — uses the same list/order and saves the same way as the checkboxes below */}
+            {(() => {
+              const allNames: string[] = ["S.No", "Product / Material", "Description", "HSN", "SAC", "Unit", "Qty", "Rate", "Total", "Override Rate", "Override Total", ...allCols.map(c => c.name)];
+              const allOn = allNames.every(n => selectedPdfExportCols.includes(n));
+              return (
+                <div className="flex justify-end -mb-2">
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-blue-600 hover:underline"
+                    onClick={() => {
+                      const result = allOn ? [] : allNames;
+                      setSelectedPdfExportCols(result);
+                      try { localStorage.setItem('finalize_pdf_export_cols', JSON.stringify(result)); } catch { }
+                    }}
+                  >
+                    {allOn ? "Deselect All" : "Select All"}
+                  </button>
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 gap-4 py-4">
               {[
                 { label: "#", name: "S.No" },
