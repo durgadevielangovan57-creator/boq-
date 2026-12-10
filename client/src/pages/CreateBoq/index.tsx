@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
+import { publishMaterialSubcategories } from "./materialSubcategoryStore";
 import { computeBoq, UnitType } from "@/lib/boqCalc";
 import { getEstimatorTypeFromProduct } from "@/lib/estimatorUtils";
 import ProductPicker from "@/components/ProductPicker";
@@ -1373,6 +1374,7 @@ export default function CreateBom() {
         const materialsData = await materialsRes.json();
         currentMaterialsById = Object.fromEntries((materialsData.materials || []).map((m: any) => [m.id, m]));
         setMaterialsById(currentMaterialsById);
+        publishMaterialSubcategories(currentMaterialsById);
       } else {
         console.warn("Failed to load materials for rate comparison.");
       }

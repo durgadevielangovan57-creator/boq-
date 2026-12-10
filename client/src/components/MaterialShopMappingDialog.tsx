@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Store, X, CheckCircle2, AlertTriangle, ChevronDown, Check } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -165,6 +166,11 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
     const [submitting, setSubmitting] = useState(false);
     const [result, setResult] = useState<{ created: number; skipped: { name: string; reason: string }[] } | null>(null);
     const requestedSubs = useRef<Set<string>>(new Set());
+    // Bulk edit: tick several rows, then set ONE category / subcategory / unit for all of them.
+    const [ticked, setTicked] = useState<Set<string>>(new Set());
+    const [bulkCategory, setBulkCategory] = useState("");
+    const [bulkSub, setBulkSub] = useState("");
+    const [bulkUnit, setBulkUnit] = useState("");
 
     const loadSubs = async (cat: string) => {
         const k = cat.trim();
@@ -183,6 +189,8 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
     useEffect(() => {
         if (!open) return;
         setShopId("");
+        setTicked(new Set());
+        setBulkCategory(""); setBulkSub(""); setBulkUnit("");
         setResult(null);
         setSubmitting(false);
         const initial: EditRow[] = inRows.map((r) => ({
@@ -250,6 +258,25 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
         Array.from(new Set(rows.map((r) => r.category).filter(Boolean))).forEach((c) => loadSubs(c));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, rows.map((r) => r.category).join("|")]);
+
+    useEffect(() => { if (open && bulkCategory) loadSubs(bulkCategory); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open, bulkCategory]);
+
+    const tickedRows = rows.filter((r) => ticked.has(r.key));
+    const allTicked = rows.length > 0 && rows.every((r) => ticked.has(r.key));
+    const toggleTick = (key: string) => setTicked((p) => { const n = new Set(p); n.has(key) ? n.delete(key) : n.add(key); return n; });
+    const toggleAllTicks = () => setTicked(allTicked ? new Set() : new Set(rows.map((r) => r.key)));
+    const canBulkApply = tickedRows.length > 0 && (!!bulkCategory || !!bulkUnit.trim());
+    const applyBulk = () => {
+        if (!canBulkApply) return;
+        setRows((prev) => prev.map((r) => {
+            if (!ticked.has(r.key)) return r;
+            const next: EditRow = { ...r };
+            if (bulkCategory) { next.category = bulkCategory; next.subcategory = bulkSub; }
+            if (bulkUnit.trim()) next.unit = bulkUnit.trim();
+            return next;
+        }));
+        toast({ title: "Applied", description: `Updated ${tickedRows.length} material${tickedRows.length === 1 ? "" : "s"}.` });
+    };
 
     const patch = (key: string, p: Partial<EditRow>) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...p } : r)));
     const remove = (key: string) => setRows((prev) => prev.filter((r) => r.key !== key));
@@ -346,10 +373,33 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
                             {loadingInfo && <span className="text-xs text-slate-500 flex items-center gap-1 pb-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading existing material details…</span>}
                         </div>
 
+                        {/* Bulk edit: tick rows below, choose Category / Subcategory / Unit once, apply to all ticked rows */}
+                        {tickedRows.length > 0 && (
+                            <div className="flex flex-wrap items-end gap-3 rounded-md border bg-slate-50 p-3">
+                                <div className="w-full sm:w-52">
+                                    <label className="text-[10px] font-semibold uppercase text-slate-500">Category (for ticked)</label>
+                                    <OptionPicker options={categories} value={bulkCategory} onChange={(v) => { setBulkCategory(v); setBulkSub(""); }} searchPlaceholder="Search category…" />
+                                </div>
+                                <div className="w-full sm:w-52">
+                                    <label className="text-[10px] font-semibold uppercase text-slate-500">Subcategory (for ticked)</label>
+                                    <OptionPicker options={subs[bulkCategory] || []} value={bulkSub} onChange={setBulkSub} disabled={!bulkCategory} searchPlaceholder="Search subcategory…" />
+                                </div>
+                                <div className="w-full sm:w-32">
+                                    <label className="text-[10px] font-semibold uppercase text-slate-500">Unit (for ticked)</label>
+                                    <Input value={bulkUnit} onChange={(e) => setBulkUnit(e.target.value)} placeholder="e.g. sqft" className="h-8 text-xs" />
+                                </div>
+                                <Button type="button" size="sm" variant="secondary" onClick={applyBulk} disabled={!canBulkApply}>
+                                    Apply to {tickedRows.length} ticked
+                                </Button>
+                                <span className="text-[11px] text-slate-500 pb-1.5">Only the fields you fill here are changed.</span>
+                            </div>
+                        )}
+
                         <div className="flex-1 overflow-auto border rounded-md">
                             <table className="w-full text-xs min-w-[900px]">
                                 <thead className="bg-slate-100 sticky top-0 z-10">
                                     <tr className="text-left text-[10px] uppercase text-slate-500">
+                                        <th className="p-2 w-8"><Checkbox checked={allTicked} onCheckedChange={toggleAllTicks} aria-label="Tick all" /></th>
                                         <th className="p-2 w-[24%]">Material name</th>
                                         <th className="p-2 w-[15%]">Category</th>
                                         <th className="p-2 w-[15%]">Subcategory</th>
@@ -365,6 +415,7 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
                                         const badRate = r.rate === "" || !Number.isFinite(Number(r.rate)) || Number(r.rate) < 0;
                                         return (
                                             <tr key={r.key} className="align-top">
+                                                <td className="p-1.5 pt-2.5"><Checkbox checked={ticked.has(r.key)} onCheckedChange={() => toggleTick(r.key)} aria-label="Tick row" /></td>
                                                 <td className="p-1.5">
                                                     <Input
                                                         value={r.name}
@@ -390,7 +441,7 @@ export function MaterialShopMappingDialog({ open, onOpenChange, source, rows: in
                                             </tr>
                                         );
                                     })}
-                                    {rows.length === 0 && (<tr><td colSpan={8} className="p-6 text-center text-slate-500">No materials selected.</td></tr>)}
+                                    {rows.length === 0 && (<tr><td colSpan={9} className="p-6 text-center text-slate-500">No materials selected.</td></tr>)}
                                 </tbody>
                             </table>
                         </div>

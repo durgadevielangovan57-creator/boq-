@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, CheckCheck, ChevronsUpDown, Loader2, Search, Send } from "lucide-react";
+import { Check, CheckCheck, ChevronsUpDown, Loader2, Maximize2, Minimize2, Search, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -185,13 +185,21 @@ function AssignmentFields({
         [people],
     );
     const departmentOptions: Option[] = useMemo(() => departments.map((d) => ({ value: d, label: d })), [departments]);
+    // The default assigner (Sam) can belong to another department; keep him selectable/visible
+    // even when the department filter narrows the list.
+    const isDefaultAssigner = (id: string) => /^sam\b/i.test((employees.find((e) => e.id === id)?.name || "").trim());
+    const assignerOptions: Option[] = useMemo(() => {
+        if (!value.assignerId || personOptions.some((o) => o.value === value.assignerId)) return personOptions;
+        const e = employees.find((x) => x.id === value.assignerId);
+        return e ? [{ value: e.id, label: `${e.name}${e.empCode ? ` (${e.empCode})` : ""}`, hint: e.department }, ...personOptions] : personOptions;
+    }, [personOptions, value.assignerId, employees]);
 
     const onDepartmentsChange = (ds: string[]) => {
         // Drop selections that no longer belong to the chosen department(s).
         const ok = (id: string) => ds.length === 0 || ds.includes(employees.find((e) => e.id === id)?.department ?? "");
         onChange({
             departments: ds,
-            assignerId: value.assignerId && ok(value.assignerId) ? value.assignerId : "",
+            assignerId: value.assignerId && (ok(value.assignerId) || isDefaultAssigner(value.assignerId)) ? value.assignerId : "",
             taskOwnerId: value.taskOwnerId && ok(value.taskOwnerId) ? value.taskOwnerId : "",
             assigneeIds: value.assigneeIds.filter(ok),
         });
@@ -219,7 +227,7 @@ function AssignmentFields({
 
             <div className="space-y-1.5">
                 <Label className="text-xs font-bold uppercase">Assigner</Label>
-                <SearchableSelect value={value.assignerId} onChange={(v) => onChange({ ...value, assignerId: v })} options={personOptions} placeholder="Select assigner" />
+                <SearchableSelect value={value.assignerId} onChange={(v) => onChange({ ...value, assignerId: v })} options={assignerOptions} placeholder="Select assigner" />
             </div>
 
             <div className="space-y-1.5">
@@ -246,6 +254,7 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [syncing, setSyncing] = useState(false);
+    const [fullScreen, setFullScreen] = useState(false);
 
     const [departments, setDepartments] = useState<string[]>([]);
     const [employees, setEmployees] = useState<Employee[]>([]);
@@ -258,11 +267,14 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
     // true = one set of people for every task (original behaviour).
     const [sameForBoth, setSameForBoth] = useState(true);
 
-    type PreviewPart = { type: "bom" | "boq"; keyStep: string; versionNumber: number; total: number; newCount: number; skipCount: number };
+    type PreviewItem = { key?: string; name: string; category?: string; alreadySynced?: boolean };
+    type PreviewPart = { type: "bom" | "boq"; keyStep: string; versionNumber: number; total: number; newCount: number; skipCount: number; items?: PreviewItem[] };
     const [preview, setPreview] = useState<{ total: number; newCount: number; skipCount: number; keyStep: string; parts?: PreviewPart[] } | null>(null);
     // null = unknown yet; true = everything from this version is already in PMS
     const [synced, setSynced] = useState<boolean | null>(null);
     const [error, setError] = useState<string>("");
+    // Tasks the user UNticked in the dialog ("<partIndex>:<key>"). Empty = everything is sent (default).
+    const [excluded, setExcluded] = useState<Set<string>>(new Set());
     const [progress, setProgress] = useState<{ done: number; failed: number; total: number } | null>(null);
 
     const keyStepName = type === "bom" ? "Procurement" : "Execution";
@@ -316,6 +328,15 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
             if (!optResp.ok) throw new Error(opt.message || "Could not load PMS data");
             setDepartments(opt.departments || []);
             setEmployees(opt.employees || []);
+            // Default assigner = Sam (only fills an EMPTY assigner; can be changed freely).
+            const emps: Employee[] = opt.employees || [];
+            const sam = emps.find((e) => /^sam\b/i.test((e.name || "").trim())) || emps.find((e) => /\bsam\b/i.test(e.name || ""));
+            if (sam) {
+                setAssignments((prev) => ({
+                    self: prev.self.assignerId ? prev.self : { ...prev.self, assignerId: sam.id },
+                    linked_bom: prev.linked_bom.assignerId ? prev.linked_bom : { ...prev.linked_bom, assignerId: sam.id },
+                }));
+            }
             setProjects(opt.projects || []);
             setMatchedBy(opt.matchedBy || null);
             setPmsProjectId(opt.selectedProjectId || "");
@@ -334,6 +355,7 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
         setOpen(true);
         setAssignments({ self: EMPTY_ASSIGNMENT, linked_bom: EMPTY_ASSIGNMENT });
         setSameForBoth(true);
+        setExcluded(new Set());
         loadDialogData();
     };
 
@@ -363,14 +385,29 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
         ? activeKeys.every((k) => isValidAssignment(assignments[k]))
         : isValidAssignment(assignments.self);
 
-    const canSync = !!pmsProjectId && assignmentFilled && !!preview && preview.newCount > 0 && !syncing;
+    // New (not yet in PMS) tasks of a part, and how many of them are still ticked.
+    const newItemsOf = (pi: number): PreviewItem[] => (preview?.parts?.[pi]?.items || []).filter((i) => !i.alreadySynced && i.key);
+    const isTicked = (pi: number, key?: string) => !!key && !excluded.has(`${pi}:${key}`);
+    const hasItemList = (preview?.parts || []).some((p) => (p.items || []).length > 0);
+    const selectedCountOf = (pi: number) => (hasItemList ? newItemsOf(pi).filter((i) => isTicked(pi, i.key)).length : (preview?.parts?.[pi]?.newCount || 0));
+    const selectedTotal = hasItemList ? (preview?.parts || []).reduce((n, _p, pi) => n + selectedCountOf(pi), 0) : (preview?.newCount || 0);
+    const toggleTask = (pi: number, key: string) =>
+        setExcluded((prev) => { const n = new Set(prev); const k = `${pi}:${key}`; if (n.has(k)) n.delete(k); else n.add(k); return n; });
+    const setAllTasks = (pi: number, on: boolean) =>
+        setExcluded((prev) => {
+            const n = new Set(prev);
+            newItemsOf(pi).forEach((i) => { const k = `${pi}:${i.key}`; if (on) n.delete(k); else n.add(k); });
+            return n;
+        });
+
+    const canSync = !!pmsProjectId && assignmentFilled && !!preview && selectedTotal > 0 && !syncing;
 
     const BATCH_SIZE = 5;
 
     const doSync = async () => {
         setSyncing(true);
         setError("");
-        const total = preview?.newCount || 0;
+        const total = selectedTotal;
         let created = 0;
         let failed = 0;
         let skipped = 0;
@@ -386,6 +423,10 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
 
             for (let pi = 0; pi < parts.length; pi++) {
                 if (parts[pi].newCount <= 0) continue;
+                if (hasItemList && selectedCountOf(pi) === 0) continue; // everything in this part was unticked
+                const partItems = newItemsOf(pi);
+                const hasUnticked = hasItemList && partItems.some((i) => !isTicked(pi, i.key));
+                const selectedKeys = hasUnticked ? partItems.filter((i) => isTicked(pi, i.key)).map((i) => i.key as string) : null;
                 let failedInPart = 0;
                 // Send the tasks in small batches so the progress bar can move.
                 // Each batch only touches lines not yet in PMS, so retries never duplicate.
@@ -403,6 +444,7 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                             department: a.departments.length > 0 ? a.departments.join(", ") : null,
                             limit: BATCH_SIZE,
                             skip: failedInPart,
+                            ...(selectedKeys ? { selectedKeys } : {}),
                         }),
                     });
                     const d = await resp.json().catch(() => ({}));
@@ -467,7 +509,15 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
             </Button>
 
             <Dialog open={open} onOpenChange={(v) => !syncing && setOpen(v)}>
-                <DialogContent className="w-[95vw] sm:max-w-xl max-h-[90vh] overflow-y-auto overflow-x-hidden [&>*]:min-w-0">
+                <DialogContent className={`${fullScreen ? "w-[98vw] sm:max-w-[98vw] h-[96vh] max-h-[96vh]" : "w-[95vw] sm:max-w-xl max-h-[90vh]"} overflow-y-auto overflow-x-hidden [&>*]:min-w-0`}>
+                    <button
+                        type="button"
+                        onClick={() => setFullScreen((v) => !v)}
+                        title={fullScreen ? "Exit full screen" : "Full screen"}
+                        className="absolute right-12 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100"
+                    >
+                        {fullScreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                    </button>
                     <DialogHeader>
                         <DialogTitle>Sync to PMS</DialogTitle>
                         <DialogDescription>
@@ -538,6 +588,45 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                                 />
                             )}
 
+                            {/* Choose what goes to PMS: everything ticked by default; untick to leave it out (sync it later). */}
+                            {!syncing && hasItemList && (preview?.parts || []).map((part, pi) => {
+                                const items = newItemsOf(pi);
+                                if (items.length === 0) return null;
+                                const ticked = items.filter((i) => isTicked(pi, i.key)).length;
+                                return (
+                                    <div key={`${part.type}-${pi}`} className="space-y-1.5 min-w-0 rounded-md border p-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <Label className="text-xs font-bold uppercase">
+                                                {part.keyStep} tasks to send ({ticked}/{items.length})
+                                            </Label>
+                                            <div className="flex items-center gap-3 text-[11px]">
+                                                <button type="button" className="text-indigo-600 hover:underline" onClick={() => setAllTasks(pi, true)}>Select all</button>
+                                                <button type="button" className="text-slate-500 hover:underline" onClick={() => setAllTasks(pi, false)}>Clear</button>
+                                            </div>
+                                        </div>
+                                        <div className={`${fullScreen ? "max-h-[45vh]" : "max-h-48"} overflow-y-auto overflow-x-hidden rounded border bg-white`} onWheel={(e) => e.stopPropagation()}>
+                                            {items.map((i) => (
+                                                <label key={i.key} className="flex min-w-0 items-center gap-2 border-b last:border-b-0 px-3 py-1.5 text-sm cursor-pointer hover:bg-slate-50">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="h-4 w-4 accent-indigo-600 shrink-0"
+                                                        checked={isTicked(pi, i.key)}
+                                                        onChange={() => toggleTask(pi, i.key as string)}
+                                                    />
+                                                    <span className="min-w-0 truncate">{i.name}</span>
+                                                    {i.category && <span className="ml-auto pl-2 text-[11px] text-slate-400 shrink-0">{i.category}</span>}
+                                                </label>
+                                            ))}
+                                        </div>
+                                        {ticked < items.length && (
+                                            <p className="text-[11px] text-amber-700">
+                                                {items.length - ticked} left out – they stay un-synced; open Sync again later to send them.
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })}
+
                             {syncing && progress && progress.total > 0 && (() => {
                                 const handled = progress.done + progress.failed;
                                 const pct = Math.min(100, Math.round((handled / progress.total) * 100));
@@ -569,16 +658,16 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                                 ) : (
                                     <div className="rounded-md border bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
                                         {preview.parts && preview.parts.length > 1 ? (
-                                            preview.parts.map((p) => (
+                                            preview.parts.map((p, pi) => (
                                                 <div key={p.type}>
                                                     <b>{p.keyStep}</b> ({p.type.toUpperCase()} V{p.versionNumber}):{" "}
-                                                    {p.total === 0 ? "no lines found" : p.newCount === 0 ? "already synced" : `${p.newCount} new task(s)`}
+                                                    {p.total === 0 ? "no lines found" : p.newCount === 0 ? "already synced" : `${selectedCountOf(pi)} new task(s)${selectedCountOf(pi) < p.newCount ? ` (of ${p.newCount} new)` : ""}`}
                                                     {p.newCount > 0 && p.skipCount > 0 && <> · {p.skipCount} already in PMS (skipped)</>}
                                                 </div>
                                             ))
                                         ) : (
                                             <div>
-                                                {preview.newCount} new task(s) will be created
+                                                {selectedTotal} new task(s) will be created{selectedTotal < preview.newCount && <> (of {preview.newCount} new)</>}
                                                 {preview.skipCount > 0 && <> · {preview.skipCount} already in PMS (skipped)</>}
                                                 {preview.newCount === 0 && preview.total === 0 && (
                                                     <> — no {type === "bom" ? "material lines" : "products"} found in this final version.</>
@@ -586,7 +675,7 @@ export default function SyncToPmsButton({ versionId, boqProjectId, isFinal, type
                                             </div>
                                         )}
                                         {preview.parts && preview.parts.length > 1 && (
-                                            <div className="font-medium">Total: {preview.newCount} new task(s) will be created</div>
+                                            <div className="font-medium">Total: {selectedTotal} new task(s) will be created</div>
                                         )}
                                     </div>
                                 )

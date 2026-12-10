@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
+import { useMaterialClassification } from "../materialSubcategoryStore";
 import { computeBoq, UnitType } from "@/lib/boqCalc";
 import { getEstimatorTypeFromProduct } from "@/lib/estimatorUtils";
 import ProductPicker from "@/components/ProductPicker";
@@ -73,6 +74,9 @@ export const BoqItemRow = React.memo(function BoqItemRow({ item, itemIdx, boqIte
   refreshComments?: () => void | Promise<void>;
 }) {
   const { toast } = useToast();
+  const { category: masterCategory, subcategory: subcategoryLabel } = useMaterialClassification(item);
+  // Show the material's real Category only when it isn't already what the existing badge shows.
+  const showMasterCategory = !!masterCategory && masterCategory.toLowerCase() !== String(item.category || "").trim().toLowerCase();
   const itemKey = item.itemKey || `${boqItem.id}-manual-${itemIdx}`;
   const [changeShopRateOpen, setChangeShopRateOpen] = useState(false);
   // ── Indicate reason flow ────────────────────────────────────────────────
@@ -193,6 +197,16 @@ export const BoqItemRow = React.memo(function BoqItemRow({ item, itemIdx, boqIte
               {item.category && item.category !== "General" && (
                 <Badge variant="secondary" className="bg-indigo-50 text-indigo-600 border-indigo-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
                   {item.category}
+                </Badge>
+              )}
+              {showMasterCategory && (
+                <Badge variant="secondary" title="Category" className="bg-sky-50 text-sky-700 border-sky-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
+                  {masterCategory}
+                </Badge>
+              )}
+              {subcategoryLabel && (
+                <Badge variant="secondary" title="Subcategory" className="bg-teal-50 text-teal-700 border-teal-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
+                  {subcategoryLabel}
                 </Badge>
               )}
               {item.is_project_pricing && (
@@ -450,6 +464,16 @@ export const BoqItemRow = React.memo(function BoqItemRow({ item, itemIdx, boqIte
                 {item.category && item.category !== "General" && (
                   <Badge variant="secondary" className="bg-indigo-50 text-indigo-600 border-indigo-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
                     {item.category}
+                  </Badge>
+                )}
+                {showMasterCategory && (
+                  <Badge variant="secondary" title="Category" className="bg-sky-50 text-sky-700 border-sky-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
+                    {masterCategory}
+                  </Badge>
+                )}
+                {subcategoryLabel && (
+                  <Badge variant="secondary" title="Subcategory" className="bg-teal-50 text-teal-700 border-teal-100 text-[9px] px-1.5 py-0 h-4 font-bold uppercase tracking-tight">
+                    {subcategoryLabel}
                   </Badge>
                 )}
               </div>

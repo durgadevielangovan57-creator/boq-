@@ -46,6 +46,7 @@ import { BoqItemRow } from './BoqItemRow';
 import { IndicateReasonDialog } from './IndicateReasonDialog';
 import { SaveConfirmDialog, SaveAsWizardDialog, SaveUpdateQuantitiesPrompt, PendingManualItem } from './ManualItemSaveDialogs';
 import { RichDescriptionEditor } from '@/components/RichDescription';
+import { useProductClassification } from "../materialSubcategoryStore";
 
 /**
  * Icon-only action button (medium size) with a small hover tooltip showing
@@ -395,6 +396,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
 
   const step11Items = Array.isArray(tableData.step11_items) ? tableData.step11_items : [];
   const productName = tableData.product_name || boqItem.estimator;
+  const productClass = useProductClassification(tableData);
 
   // ── Save / Save As eligibility ──────────────────────────────────────────
   // Newly added manual items (via the existing "+ Add Item" button) that
@@ -967,6 +969,16 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
                   }}
                 />
               </div>
+
+              {productClass.subcategory && (
+                <span
+                  className="inline-flex items-center rounded border border-teal-100 bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-tight text-teal-700"
+                  title="Subcategory"
+                  data-testid={`text-subcategory-${boqItem.id}`}
+                >
+                  {productClass.subcategory}
+                </span>
+              )}
 
               <div className="flex items-center gap-2">
                 {bomShopRateRequests?.some(r => r.boq_item_id === boqItem.id && (r.approved === null || r.approved === undefined)) && (

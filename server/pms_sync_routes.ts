@@ -431,6 +431,7 @@ async function countFor(ver: VersionRow, grouped = false) {
         const all = await groupLinesBySubcategory(lines);
         const pendingKeys = new Set((await groupLinesBySubcategory(lines.filter((l) => !have.has(l.key)))).map((g) => g.key));
         const gItems = all.map((g) => ({
+            key: g.key,
             name: groupTaskName(g),
             category: g.subcategory,
             alreadySynced: !pendingKeys.has(g.key),
@@ -447,6 +448,7 @@ async function countFor(ver: VersionRow, grouped = false) {
         };
     }
     const items = lines.map((l) => ({
+        key: l.key,
         name: taskNameFor(ver.type, l),
         category: l.category,
         alreadySynced: have.has(l.key),
@@ -624,14 +626,22 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
                 [ver.project_id, ver.type],
             );
             const have = new Set(existing.rows.map((r: any) => r.source_key));
-            const pending = lines.filter((l) => !have.has(l.key));
+            // OPTIONAL: the dialog can send `selectedKeys` = only the tasks the user left ticked.
+            // Not sent => everything pending is synced, exactly as before. Unticked tasks stay
+            // un-synced and can be synced later.
+            const selectedKeys: Set<string> | null = Array.isArray(req.body?.selectedKeys)
+                ? new Set<string>(req.body.selectedKeys.filter((x: any) => typeof x === "string"))
+                : null;
+            const pendingAll = lines.filter((l) => !have.has(l.key));
+            const pending = selectedKeys && !grouped ? pendingAll.filter((l) => selectedKeys.has(l.key)) : pendingAll;
             // Optional batching (used by the dialog's progress bar). Without `limit`
             // everything pending is created in one go, exactly as before.
             // `skip` = pending lines already tried and failed in earlier batches.
             const limit = Math.max(0, Math.floor(Number(req.body?.limit) || 0));
             const skip = Math.max(0, Math.floor(Number(req.body?.skip) || 0));
             const toCreate = limit > 0 ? pending.slice(skip, skip + limit) : pending.slice(skip);
-            const pendingGroups = grouped ? await groupLinesBySubcategory(pending) : [];
+            const pendingGroupsAll = grouped ? await groupLinesBySubcategory(pending) : [];
+            const pendingGroups = selectedKeys && grouped ? pendingGroupsAll.filter((g) => selectedKeys.has(g.key)) : pendingGroupsAll;
             const toCreateGroups = limit > 0 ? pendingGroups.slice(skip, skip + limit) : pendingGroups.slice(skip);
             const createCount = grouped ? toCreateGroups.length : toCreate.length;
 
@@ -747,15 +757,15 @@ export async function registerPmsSyncRoutes(app: Express): Promise<void> {
             );
 
             console.log(
-                `[pms-sync] ${ver.type} V${ver.version_number} project=${ver.project_id}: created=${created} skipped=${grouped ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroups.length) : lines.length - pending.length} failed=${failures.length} assignees=${members.length} dept=${department || "-"}`,
+                `[pms-sync] ${ver.type} V${ver.version_number} project=${ver.project_id}: created=${created} skipped=${grouped ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroupsAll.length) : lines.length - pendingAll.length} failed=${failures.length} assignees=${members.length} dept=${department || "-"}`,
             );
             res.json({
                 keyStep: keyStepTitle,
                 keyStepCreated,
                 created,
                 skipped: grouped
-                    ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroups.length)
-                    : lines.length - pending.length,
+                    ? Math.max(0, (await groupLinesBySubcategory(lines)).length - pendingGroupsAll.length)
+                    : lines.length - pendingAll.length,
                 remaining: grouped
                     ? Math.max(0, pendingGroups.length - skip - toCreateGroups.length)
                     : Math.max(0, pending.length - skip - toCreate.length),
