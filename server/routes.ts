@@ -6631,6 +6631,13 @@ export async function registerRoutes(
           }
         }
 
+        // A BOM version copied from a BOM version that is linked to a sketch plan takes over
+        // that link (one active link per plan stays true) and the copied items are re-mapped.
+        // Versions copied from unlinked versions, and BOQ versions, are not touched.
+        if (type === "bom" && copy_from_version) {
+          await bomSketchSync.carryLinkToClonedVersion(versionId, copy_from_version, (req as any).user?.id);
+        }
+
         // Recalculate project value for the project (it now has a new latest version)
         await recalculateProjectValue(project_id, versionId);
 
@@ -7525,6 +7532,12 @@ export async function registerRoutes(
         }
 
         res.json({ message: "Edits saved successfully", updatedItems: updatedRows });
+
+        // Sync to Sketch if linked (non-blocking). Material qty edits in a BOM version are saved
+        // through this route, which previously never told the sketch plan about them.
+        for (const row of updatedRows) {
+          bomSketchSync.syncBoqItemToSketch(row.id, row.table_data).catch(err => console.error("Sync to sketch failed:", err));
+        }
       } catch (err) {
         console.error("POST /api/boq-versions/:versionId/save-edits error", err);
         res.status(500).json({ message: "Failed to save edits" });
@@ -9456,6 +9469,10 @@ export async function registerRoutes(
     }
   }
 
+  // The Sketch <-> BOM sync recalculates an item's stored value when it changes a quantity;
+  // it uses this same calculator instead of keeping its own copy.
+  bomSketchSync.registerValueComputer(computeItemValue);
+
   // POST /api/sketch-plans/:id/load-to-boq - Convert Sketch Plan items directly to BOQ
   app.post(
     "/api/sketch-plans/:id/load-to-boq",
@@ -9494,26 +9511,36 @@ export async function registerRoutes(
         const maxSortOrderResult = await query(`SELECT MAX(sort_order) as max_sort_order FROM boq_items WHERE version_id = $1`, [targetVersionId]);
         let currentSortOrder = (maxSortOrderResult.rows[0]?.max_sort_order || 0) + 1;
 
-        for (const tData of boqItems) {
-          const sketchItemId = tData.sketch_item_id;
-          let existingBoqItemId = null;
+        // Which BOM item in the target version already belongs to which sketch item: the mapping
+        // table plus the sketch_item_id carried in table_data (a copied version has the latter
+        // but no mapping rows). Without the second source a copied version got duplicates here.
+        const { index: sketchIndex } = await bomSketchSync.buildSketchIndexForVersion(targetVersionId);
 
-          if (sketchItemId) {
-            const mapRes = await query(
-              `SELECT m.boq_item_id
-               FROM bom_item_sketch_item_map m
-               JOIN boq_items b ON m.boq_item_id = b.id
-               WHERE m.sketch_item_id = $1 AND b.version_id = $2 LIMIT 1`,
-              [sketchItemId, targetVersionId]
-            );
-            if (mapRes.rows.length > 0) existingBoqItemId = mapRes.rows[0].boq_item_id;
-          }
+        for (const tDataRaw of boqItems) {
+          const sketchItemId = tDataRaw.sketch_item_id;
+          // Record what the sketch looked like at this moment, the baseline the live sync compares against.
+          const tData = { ...tDataRaw, sketch_sync_snapshot: bomSketchSync.buildSketchSnapshot(tDataRaw) };
+          let existingBoqItemId: string | null = null;
+
+          if (sketchItemId) existingBoqItemId = sketchIndex.get(sketchItemId) || null;
 
           if (existingBoqItemId) {
             await query(
               `UPDATE boq_items SET table_data = $1, computed_value = $2 WHERE id = $3`,
               [JSON.stringify(tData), computeItemValue(tData), existingBoqItemId]
             );
+            if (sketchItemId) {
+              try {
+                await query(
+                  `INSERT INTO bom_item_sketch_item_map (id, boq_item_id, sketch_item_id, created_at)
+                   VALUES ($1, $2, $3, NOW())
+                   ON CONFLICT (sketch_item_id) DO UPDATE SET boq_item_id = EXCLUDED.boq_item_id, created_at = NOW()`,
+                  [`bm-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`, existingBoqItemId, sketchItemId]
+                );
+              } catch (e) {
+                console.error("[load-to-boq] mapping repair error:", e);
+              }
+            }
           } else {
             const itemId = `item-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
             await query(
@@ -10317,6 +10344,11 @@ export async function registerRoutes(
             table_data = { ...(cur || {}), ...changed_fields };
           }
         }
+        // Full-replace saves: the browser's copy can predate a sync, so keep the stored sync
+        // bookkeeping (sketch link id + last agreed values) instead of the copy's.
+        if (table_data === incomingTableData) {
+          table_data = await bomSketchSync.preserveSyncMetadata(id, table_data);
+        }
 
         const updateResult = await query(
           "UPDATE boq_items SET table_data = $1, computed_value = $2, created_at = NOW() WHERE id = $3 RETURNING project_id, version_id",
@@ -10938,6 +10970,8 @@ export async function registerRoutes(
             } : {}),
           };
           await query(`UPDATE boq_items SET table_data = $1, computed_value = $2 WHERE id = $3`, [JSON.stringify(updatedTableData), computeItemValue(updatedTableData), request.boq_item_id]);
+          // Sync to Sketch if linked (non-blocking): approved qty/description changes land here.
+          bomSketchSync.syncBoqItemToSketch(request.boq_item_id, updatedTableData).catch(err => console.error("Sync to sketch failed:", err));
 
           // Sync additions, edits, and deletions into the global product
           // library so Manage Product (and the next "+ Add Product" for this
@@ -11936,20 +11970,9 @@ export async function registerRoutes(
         // only cascade when THIS item's version is the one actively linked to a
         // sketch plan — otherwise deleting in v2 would delete v1's sketch item.
         try {
-          let td = itemData.table_data;
-          if (typeof td === "string") {
-            try { td = JSON.parse(td); } catch { td = {}; }
-          }
-          const sketchItemId = td?.sketch_item_id;
-          if (sketchItemId && itemData.version_id) {
-            const linkRes = await query(
-              `SELECT 1 FROM bom_sketch_links WHERE bom_version_id = $1 AND is_active = TRUE LIMIT 1`,
-              [itemData.version_id]
-            );
-            if (linkRes.rows.length > 0) {
-              await query("DELETE FROM sketch_plan_items WHERE id = $1", [sketchItemId]);
-            }
-          }
+          // Resolves the sketch row from table_data or the mapping table, and only deletes it
+          // if it belongs to the plan this version is linked to.
+          await bomSketchSync.deleteLinkedSketchItem(itemId, itemData.version_id || null, itemData.table_data);
         } catch (cascadeErr) {
           console.error("[DELETE /api/boq-items/:itemId] Failed to cascade-delete linked sketch item", cascadeErr);
         }
