@@ -41,6 +41,7 @@ export default function Dashboard() {
   const { user } = useData();
   const [, setLocation] = useLocation();
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
+  const [dashboardGranted, setDashboardGranted] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -87,6 +88,7 @@ export default function Dashboard() {
             // Redirect or block if no access
             setHasAccess(false);
           } else {
+            setDashboardGranted(true);
             setHasAccess(true);
           }
         } else {
@@ -120,6 +122,9 @@ export default function Dashboard() {
 
   // Still loading access check
   if (hasAccess === null) return <Layout><OverviewTabBar active="dashboard" /><div className="flex justify-center p-8">Loading...</div></Layout>;
+
+  // Dashboard permission granted through a role / per-user access: show the real dashboard
+  if (dashboardGranted) return <AdminDashboard />;
 
   // Client / User role 
   return <ClientDashboard />;

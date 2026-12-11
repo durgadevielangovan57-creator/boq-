@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "crypto";
 import { pool, query } from "./db/client";
-import { authMiddleware, requireRole } from "./middleware";
+import { authMiddleware, requireRoleOrPermission } from "./middleware";
 import { ensureMaterialPriceHistory } from "./material_price_history";
 import { sendMaterialRateChangeEmail } from "./email";
 
@@ -30,6 +30,10 @@ import { sendMaterialRateChangeEmail } from "./email";
  */
 
 const REVIEW_ROLES = ["admin", "software_team", "purchase_team"];
+
+// Other roles get in through Roles & Permissions ticks
+const canManageRates = requireRoleOrPermission(REVIEW_ROLES, "manage_materials");
+const canApproveRates = requireRoleOrPermission(REVIEW_ROLES, "material_approvals");
 const MAX_MATERIALS_PER_LINK = 2000;
 const DEFAULT_LINK_DAYS = 14;
 const MAX_LINK_DAYS = 90;
@@ -133,7 +137,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
     // ---------------------------------------------------------------
     // ADMIN / PURCHASE: vendor + material pickers
     // ---------------------------------------------------------------
-    app.get(`${base}/vendors`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.get(`${base}/vendors`, authMiddleware, canManageRates, async (req: Request, res: Response) => {
         try {
             const search = String(req.query.search || "").trim();
             const params: any[] = [];
@@ -159,7 +163,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
         }
     });
 
-    app.get(`${base}/vendors/:shopId/materials`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.get(`${base}/vendors/:shopId/materials`, authMiddleware, canManageRates, async (req: Request, res: Response) => {
         try {
             await ensureMaterialPriceHistory();
             const search = String(req.query.search || "").trim();
@@ -189,7 +193,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
     // ---------------------------------------------------------------
     // ADMIN / PURCHASE: generate the shareable link
     // ---------------------------------------------------------------
-    app.post(`${base}/links`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.post(`${base}/links`, authMiddleware, canManageRates, async (req: Request, res: Response) => {
         try {
             await ensureVendorRateRequests();
             const shopId = String(req.body?.shop_id || "").trim();
@@ -236,7 +240,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
     });
 
     // links created so far (one row per link)
-    app.get(`${base}/links`, authMiddleware, requireRole(...REVIEW_ROLES), async (_req: Request, res: Response) => {
+    app.get(`${base}/links`, authMiddleware, canManageRates, async (_req: Request, res: Response) => {
         try {
             await ensureVendorRateRequests();
             const out = await query(
@@ -261,7 +265,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
     });
 
     // deactivate a link (only rows not yet decided)
-    app.post(`${base}/links/:token/cancel`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.post(`${base}/links/:token/cancel`, authMiddleware, canManageRates, async (req: Request, res: Response) => {
         try {
             const token = String(req.params.token);
             if (!isToken(token)) return res.status(404).json({ message: "Link not found" });
@@ -280,7 +284,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
     // ---------------------------------------------------------------
     // ADMIN / PURCHASE: review dashboard data
     // ---------------------------------------------------------------
-    app.get(`${base}/proposals`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.get(`${base}/proposals`, authMiddleware, canManageRates, async (req: Request, res: Response) => {
         try {
             await ensureVendorRateRequests();
             const view = String(req.query.view || "pending"); // pending | history
@@ -313,7 +317,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
         }
     });
 
-    app.get(`${base}/pending-count`, authMiddleware, requireRole(...REVIEW_ROLES), async (_req: Request, res: Response) => {
+    app.get(`${base}/pending-count`, authMiddleware, canManageRates, async (_req: Request, res: Response) => {
         try {
             await ensureVendorRateRequests();
             const r = await query(`SELECT COUNT(*)::int AS n FROM vendor_rate_requests WHERE status = 'submitted'`);
@@ -406,7 +410,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
         return { code: 200, old_rate: result.oldRate, new_rate: result.newRate };
     }
 
-    app.post(`${base}/:id/approve`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.post(`${base}/:id/approve`, authMiddleware, canApproveRates, async (req: Request, res: Response) => {
         try {
             const r = await approveOne(String(req.params.id), req.body?.expected_rate, !!req.body?.confirm_stale, userName(req), (req as any).user?.role);
             const { code, ...rest } = r as any;
@@ -417,7 +421,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
         }
     });
 
-    app.post(`${base}/approve-bulk`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.post(`${base}/approve-bulk`, authMiddleware, canApproveRates, async (req: Request, res: Response) => {
         try {
             const items: { id: string; expected_rate?: number }[] = Array.isArray(req.body?.items) ? req.body.items.slice(0, 500) : [];
             if (!items.length) return res.status(400).json({ message: "Nothing selected" });
@@ -438,7 +442,7 @@ export async function registerVendorRateRequestRoutes(app: Express) {
         }
     });
 
-    app.post(`${base}/:id/reject`, authMiddleware, requireRole(...REVIEW_ROLES), async (req: Request, res: Response) => {
+    app.post(`${base}/:id/reject`, authMiddleware, canApproveRates, async (req: Request, res: Response) => {
         try {
             const note = req.body?.note ? String(req.body.note).slice(0, 500) : null;
             const r = await query(

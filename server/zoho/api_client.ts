@@ -2,6 +2,7 @@ import {
     getZohoAccessToken,
     invalidateCachedZohoAccessToken,
 } from "./token_service";
+import { getCurrentOrgZohoTarget } from "./org_connection";
 
 export const ZOHO_BOOKS_API_DOMAIN =
     process.env.ZOHO_BOOKS_API_DOMAIN || "https://www.zohoapis.in";
@@ -34,9 +35,11 @@ export async function zohoApiRequest(
 ): Promise<{ ok: boolean; status: number; data: any }> {
     const accessToken = await getZohoAccessToken();
 
-    const url = new URL(`/books/v3${path}`, ZOHO_BOOKS_API_DOMAIN);
+    // null outside runWithZohoOrg() => the original global Zoho (unchanged behavior).
+    const orgTarget = await getCurrentOrgZohoTarget();
+    const url = new URL(`/books/v3${path}`, orgTarget ? orgTarget.apiDomain : ZOHO_BOOKS_API_DOMAIN);
     if (!url.searchParams.has("organization_id")) {
-        url.searchParams.set("organization_id", ZOHO_BOOKS_ORGANIZATION_ID);
+        url.searchParams.set("organization_id", orgTarget ? orgTarget.zohoOrgId : ZOHO_BOOKS_ORGANIZATION_ID);
     }
 
     const doFetch = async (token: string) =>

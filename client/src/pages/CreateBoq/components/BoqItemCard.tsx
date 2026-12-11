@@ -873,7 +873,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
 
       {/* Dimensions Popup (new, additive feature) */}
       <Dialog open={showDimensions} onOpenChange={setShowDimensions}>
-        <DialogContent className="sm:max-w-[360px]" onClick={(e) => e.stopPropagation()}>
+        <DialogContent className="sm:max-w-[520px]" onClick={(e) => e.stopPropagation()}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Ruler className="h-4 w-4 text-indigo-600" /> Dimensions
@@ -908,23 +908,45 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
                   );
                 }
 
+                // Display-only totals: same rule as Sketch a Plan qty (product of the non-zero L/W/H).
+                const rowTotal = (d: any) => {
+                  const p = [d.length, d.width, d.height].map((v: any) => parseFloat(v) || 0).filter((v: number) => v !== 0);
+                  return p.length ? p.reduce((acc: number, v: number) => acc * v, 1) : 0;
+                };
+                const fmt = (n: number) => (unit === "mm" ? Math.round(n).toString() : n.toFixed(2));
+                const visible = subDims.filter((d) => [d.length, d.width, d.height].some((v) => v !== null && v !== undefined && v !== ""));
+                const fullQty = unit === "ls" ? 0 : visible.reduce((sum: number, d: any) => sum + rowTotal(d), 0);
+                const cols = "grid grid-cols-[120px_1fr_1fr_1fr_80px] gap-2 items-center px-3";
+
                 return (
-                  <div className="flex flex-col gap-2 py-2">
-                    {subDims.map((d, i) => {
-                      const parts = [d.length, d.width, d.height].filter((v) => v !== null && v !== undefined && v !== "");
-                      if (parts.length === 0) return null;
-                      return (
-                        <div key={i} className="flex flex-col items-center gap-0.5 bg-indigo-50/60 border border-indigo-100 rounded-md py-2.5">
-                          <div className="text-xl font-extrabold text-indigo-700 tracking-wide">
-                            {parts.join(" x ")}
-                            <span className="text-sm font-semibold text-slate-500 ml-1">{unit}</span>
-                          </div>
-                          {d.note && (
-                            <div className="text-xs text-slate-500 px-2 text-center">{d.note}</div>
-                          )}
+                  <div className="border rounded-lg overflow-hidden">
+                    <div className={`${cols} py-1.5 bg-slate-50 border-b text-[10px] font-bold uppercase tracking-wider text-slate-500`}>
+                      <span>Item</span>
+                      <span className="text-center">Length</span>
+                      <span className="text-center">Width</span>
+                      <span className="text-center">Height</span>
+                      <span className="text-center">Total</span>
+                    </div>
+                    <div className="divide-y max-h-[320px] overflow-y-auto">
+                      {visible.map((d, i) => (
+                        <div key={i} className={`${cols} py-2 text-sm`}>
+                          <span className={`text-xs font-bold truncate ${i === 0 ? "text-slate-600" : "text-indigo-600"}`} title={d.note || (i === 0 ? "Primary" : "Sub note")}>
+                            {i === 0 ? "Primary" : `Sub: ${d.note || "Untitled"}`}
+                          </span>
+                          <span className="text-center font-semibold text-slate-700">{d.length ?? "-"}</span>
+                          <span className="text-center font-semibold text-slate-700">{d.width ?? "-"}</span>
+                          <span className="text-center font-semibold text-slate-700">{d.height ?? "-"}</span>
+                          <span className="text-center font-bold text-indigo-700 bg-indigo-50 rounded py-0.5">{unit === "ls" ? "-" : fmt(rowTotal(d))}</span>
                         </div>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2 bg-indigo-50/60 border-t">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Full Qty</span>
+                      <span className="text-sm font-extrabold text-indigo-700">
+                        {unit === "ls" ? "1" : fmt(fullQty)}
+                        <span className="text-xs font-semibold text-slate-500 ml-1">{unit}</span>
+                      </span>
+                    </div>
                   </div>
                 );
               })()

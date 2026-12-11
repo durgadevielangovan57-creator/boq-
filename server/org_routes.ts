@@ -29,6 +29,7 @@ import {
 import { getOrgCatalogCounts, registerOrgCatalogRoutes } from "./org_catalog_routes";
 import { registerOrgShareRoutes } from "./org_share_routes";
 import { registerOrgProjectRoutes } from "./org_project_routes";
+import { registerOrgZohoConnectRoutes } from "./org_zoho_connect_routes";
 
 type OrgSession = { userId: number; organizationId: number };
 type OrgContext = { userId: number; organizationId: number; role: string; email: string; name: string };
@@ -748,6 +749,7 @@ export async function registerOrgRoutes(app: Express): Promise<void> {
   registerOrgCatalogRoutes(app, { requireOrg, handle, sendApiError });
   registerOrgShareRoutes(app, { requireSuperAdmin: [authMiddleware, requireSuperAdmin], handle, sendApiError });
   registerOrgProjectRoutes(app, { requireSuperAdmin: [authMiddleware, requireSuperAdmin], handle, sendApiError });
+  registerOrgZohoConnectRoutes(app, { secret, requireOrg, requireOrgAdmin, handle, sendApiError });
 
   console.log("[org] company subscription routes registered");
 }

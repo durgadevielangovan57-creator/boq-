@@ -14,6 +14,8 @@
  * =====================================================================
  */
 
+import { getCurrentZohoOrgId, getOrgZohoAccessToken, invalidateOrgZohoToken } from "./org_connection";
+
 const ZOHO_BOOKS_CLIENT_ID = process.env.ZOHO_BOOKS_CLIENT_ID || "";
 const ZOHO_BOOKS_CLIENT_SECRET = process.env.ZOHO_BOOKS_CLIENT_SECRET || "";
 const ZOHO_BOOKS_REFRESH_TOKEN = process.env.ZOHO_BOOKS_REFRESH_TOKEN || "";
@@ -75,6 +77,10 @@ async function requestNewAccessToken(): Promise<string> {
  * refresh token whenever the cached one is missing or about to expire.
  */
 export async function getZohoAccessToken(): Promise<string> {
+    // Per-company Zoho: only when running inside runWithZohoOrg(). Otherwise unchanged.
+    const ctxOrgId = getCurrentZohoOrgId();
+    if (ctxOrgId !== null) return getOrgZohoAccessToken(ctxOrgId);
+
     if (cachedAccessToken && Date.now() < cachedTokenExpiresAt) {
         return cachedAccessToken;
     }
@@ -90,6 +96,11 @@ export async function getZohoAccessToken(): Promise<string> {
 
 /** Forces the next call to fetch a brand new token (used after a 401 from Zoho). */
 export function invalidateCachedZohoAccessToken() {
+    const ctxOrgId = getCurrentZohoOrgId();
+    if (ctxOrgId !== null) {
+        invalidateOrgZohoToken(ctxOrgId);
+        return;
+    }
     cachedAccessToken = null;
     cachedTokenExpiresAt = 0;
 }

@@ -2655,7 +2655,9 @@ export default function AdminDashboard() {
               ? "Supplier Portal"
               : user?.role === "purchase_team"
                 ? "Purchase Team Dashboard"
-                : "Admin Dashboard"}
+                : isCustomManaged && !isAdminOrSoftwareTeam
+                  ? "Dashboard"
+                  : "Admin Dashboard"}
           </h2>
           <p className="text-muted-foreground">
             Manage your inventory and settings
@@ -2740,7 +2742,7 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            {(isAdminOrSoftwareTeam || user?.role === "purchase_team" || user?.role === "pre_sales") && (
+            {(isAdminOrSoftwareTeam || user?.role === "purchase_team" || user?.role === "pre_sales" || (isCustomManaged && customModules.has("dashboard"))) && (
               <div className="space-y-6">
                 <div className="rounded-xl border bg-white p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -2882,8 +2884,12 @@ export default function AdminDashboard() {
                 <MaterialPriceValidityPanel canEdit={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
 
                 {/* Vendor-wise rate update via shareable link (independent of the panel above) */}
-                <VendorRateUpdatePanel canEdit={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
-                <VendorRateProposalsReview canReview={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team"} />
+                {(user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("manage_materials")) && (
+                  <VendorRateUpdatePanel canEdit={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("manage_materials")} />
+                )}
+                {(user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("manage_materials")) && (
+                  <VendorRateProposalsReview canReview={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("material_approvals")} />
+                )}
 
                 {showShopsList && (
                   <Card id="shops-list-section" className="p-4 scroll-mt-24">

@@ -9,6 +9,7 @@ import type { BillingCycle, LiveFeatureKey, OrgRole, PlanId, PlanLimits } from "
 import OrgAuth from "./OrgAuth";
 import OrgTeam from "./OrgTeam";
 import OrgPlan from "./OrgPlan";
+import OrgZoho from "./OrgZoho";
 
 export type OrgLatestRequest = {
   requestedPlanId: PlanId;
@@ -53,7 +54,7 @@ export type OrgMe = {
   latestRequest: OrgLatestRequest | null;
 };
 
-function CompanyPageWrapper({ page }: { page: "team" | "plan" }) {
+function CompanyPageWrapper({ page }: { page: "team" | "plan" | "zoho" }) {
   const [, setLocation] = useLocation();
   const { refreshAuthUser } = useAuth();
   const [me, setMe] = useState<OrgMe | null>(null);
@@ -91,6 +92,8 @@ function CompanyPageWrapper({ page }: { page: "team" | "plan" }) {
         <p className="p-8 text-center">{error || "Loading..."}</p>
       ) : page === "team" ? (
         <OrgTeam me={me} onChange={handleChanged} />
+      ) : page === "zoho" ? (
+        <OrgZoho me={me} onChange={handleChanged} />
       ) : (
         <OrgPlan me={me} onChange={handleChanged} />
       )}
@@ -124,5 +127,6 @@ export default function OrgApp() {
   if (location === "/org/login") return <OrgAuth mode="login" />;
   if (location === "/org/team") return <CompanyPageWrapper page="team" />;
   if (location === "/org/plan") return <CompanyPageWrapper page="plan" />;
+  if (location === "/org/zoho") return <CompanyPageWrapper page="zoho" />;
   return null;
 }

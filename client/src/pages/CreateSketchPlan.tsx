@@ -409,6 +409,18 @@ const PhotoColumn = ({
   );
 };
 
+// Display-only: same formula the qty auto-calc uses (product of the non-zero L/W/H values).
+// Used only by the Site Measurements popover to show a total per row. Never written to state.
+const calcDimTotal = (d: { length?: string; width?: string; height?: string }, unit: string): number => {
+  if (unit === "ls") return 0;
+  const parts = [d.length, d.width, d.height]
+    .map(v => parseFloat(v as string) || 0)
+    .filter(v => v !== 0 && !isNaN(v));
+  if (parts.length === 0) return 0;
+  return parts.reduce((acc, v) => acc * v, 1);
+};
+const formatDimTotal = (n: number, unit: string): string => (unit === "mm" ? Math.round(n).toString() : n.toFixed(2));
+
 // Row Component for Drag and Drop
 const SketchPlanRow = React.memo(({
   item, idx, displayIdx, itemsLength, updateItem, setOpenNotesIdx, removeItem, moveItemToPosition, selectMaterial,
@@ -1120,7 +1132,7 @@ const SketchPlanRow = React.memo(({
                     <ChevronDown className="w-3 h-3 ml-1 shrink-0" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-[300px] p-3 shadow-xl z-[200]">
+                <PopoverContent className="w-[460px] p-3 shadow-xl z-[200]">
                   <div className="flex justify-between items-center mb-3 border-b pb-2">
                     <div className="flex items-center gap-2">
                       <Layers className="w-3.5 h-3.5 text-indigo-500" />
@@ -1132,54 +1144,35 @@ const SketchPlanRow = React.memo(({
                       </Button>
                     )}
                   </div>
-                  <div className="space-y-3 max-h-[350px] overflow-y-auto pr-1 custom-scrollbar">
-                    {dims.map((dim: any, dIdx: number) => (
-                      <div key={dim.id} className={cn("bg-white border rounded-lg shadow-sm overflow-hidden", dIdx === 0 ? "border-slate-200" : "border-indigo-100")}>
-                        <div className={cn("px-2 py-1.5 flex items-center gap-2", dIdx === 0 ? "bg-slate-50" : "bg-indigo-50/50")}>
-                          {dIdx === 0 ? (
-                            <FileText className="w-3 h-3 text-slate-400" />
-                          ) : (
-                            <GitBranch className="w-3 h-3 text-indigo-400" />
-                          )}
-                          <span className={cn("text-[9px] font-bold uppercase truncate flex-1", dIdx === 0 ? "text-slate-500" : "text-indigo-600")}>
-                            {dIdx === 0 ? "Primary Dimensions" : `Sub: ${dim.note || 'Untitled'}`}
+                  <div className="border rounded-lg overflow-hidden">
+                    <div className="grid grid-cols-[110px_1fr_1fr_1fr_70px_20px] gap-2 items-center bg-slate-50 border-b px-2 py-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                      <span>Item</span>
+                      <span className="text-center">Length</span>
+                      <span className="text-center">Width</span>
+                      <span className="text-center">Height</span>
+                      <span className="text-center">Total</span>
+                      <span />
+                    </div>
+                    <div className="max-h-[300px] overflow-y-auto custom-scrollbar divide-y">
+                      {dims.map((dim: any, dIdx: number) => (
+                        <div key={dim.id} className="grid grid-cols-[110px_1fr_1fr_1fr_70px_20px] gap-2 items-center px-2 py-1.5">
+                          <span className={cn("text-[10px] font-bold truncate", dIdx === 0 ? "text-slate-600" : "text-indigo-600")} title={dIdx === 0 ? "Primary Dimensions" : (dim.note || "Untitled")}>
+                            {dIdx === 0 ? "Primary" : `Sub: ${dim.note || "Untitled"}`}
                           </span>
-                          {dIdx > 0 && (
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <button className="p-0.5 hover:bg-indigo-100 rounded text-indigo-400">
-                                  <ChevronDown className="w-3 h-3" />
-                                </button>
-                              </PopoverTrigger>
-                              <PopoverContent side="right" className="w-[200px] p-2 text-[10px] bg-slate-900 text-white border-slate-700">
-                                <p className="font-bold border-b border-slate-700 pb-1 mb-1">Sub Note Detail</p>
-                                <p className="italic text-slate-300">"{dim.note || 'No description provided'}"</p>
-                              </PopoverContent>
-                            </Popover>
-                          )}
-                          {dIdx > 0 && !isLocked && (
-                            <button type="button" onClick={() => removeDimension(idx, dIdx)} className="p-0.5 hover:bg-red-50 text-red-400 rounded transition-colors ml-1">
+                          <Input value={dim.length} onChange={(e) => updateDimension(idx, dIdx, "length", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
+                          <Input value={dim.width} onChange={(e) => updateDimension(idx, dIdx, "width", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
+                          <Input value={dim.height} onChange={(e) => updateDimension(idx, dIdx, "height", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
+                          <span className="text-[11px] font-bold text-indigo-700 text-center bg-indigo-50 rounded h-7 flex items-center justify-center">
+                            {formatDimTotal(calcDimTotal(dim, item.dimension_unit), item.dimension_unit)}
+                          </span>
+                          {dIdx > 0 && !isLocked ? (
+                            <button type="button" onClick={() => removeDimension(idx, dIdx)} className="p-0.5 hover:bg-red-50 text-red-400 rounded transition-colors">
                               <Trash2 className="w-3 h-3" />
                             </button>
-                          )}
+                          ) : <span />}
                         </div>
-
-                        <div className="p-2 grid grid-cols-3 gap-2">
-                          <div className="space-y-1">
-                            <Label className="text-[8px] text-slate-400 font-bold uppercase block text-center">Length</Label>
-                            <Input value={dim.length} onChange={(e) => updateDimension(idx, dIdx, "length", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[8px] text-slate-400 font-bold uppercase block text-center">Width</Label>
-                            <Input value={dim.width} onChange={(e) => updateDimension(idx, dIdx, "width", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[8px] text-slate-400 font-bold uppercase block text-center">Height</Label>
-                            <Input value={dim.height} onChange={(e) => updateDimension(idx, dIdx, "height", e.target.value)} placeholder="0" className="h-7 text-[11px] text-center px-1 font-bold" disabled={isLocked} />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </PopoverContent>
               </Popover>

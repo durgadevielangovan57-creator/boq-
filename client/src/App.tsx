@@ -118,6 +118,7 @@ function Router() {
       <Route path="/org/projects" component={orgPage} />
       <Route path="/org/team" component={orgPage} />
       <Route path="/org/plan" component={orgPage} />
+      <Route path="/org/zoho" component={orgPage} />
       <Route path="/org/module/:slug" component={orgPage} />
       <Route path="/company/register" component={CompanyRegister} />
       <Route path="/company" component={CompanyHome} />

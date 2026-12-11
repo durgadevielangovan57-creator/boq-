@@ -1477,6 +1477,12 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                 label="Company Team"
                 activePaths={["/org/team"]}
               />
+              <DirectSectionLink
+                href="/org/zoho"
+                icon={Cloud}
+                label="Zoho Books"
+                activePaths={["/org/zoho"]}
+              />
             </div>
           )}
 
