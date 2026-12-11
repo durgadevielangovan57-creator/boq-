@@ -6164,7 +6164,7 @@ export default function AdminDashboard() {
               Duplicate Materials Detected
             </DialogTitle>
             <DialogDescription className="flex items-center justify-between">
-              <span>The following groups have exactly the same fields. The oldest entry will be kept.</span>
+              <span>Same material name, shop and rate. Category, subcategory and brand differences are ignored. The oldest entry will be kept.</span>
               {duplicateGroups.length > 0 && (
                 <div className="flex items-center gap-2 text-xs">
                   <Checkbox
@@ -6214,10 +6214,29 @@ export default function AdminDashboard() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                        <div><span className="font-semibold text-slate-700">Shop:</span> {shops.find(s => s.id === group.shop_id)?.name || group.shop_id}</div>
+                        <div><span className="font-semibold text-slate-700">Shop:</span> {shops.find(s => s.id === group.shop_id)?.name || group.shop_name || group.shop_id}</div>
                         <div><span className="font-semibold text-slate-700">Rate:</span> ₹{group.rate} / {group.unit}</div>
-                        <div><span className="font-semibold text-slate-700">Brand:</span> {group.brandname || 'None'}</div>
-                        <div><span className="font-semibold text-slate-700">Model:</span> {group.modelnumber || 'None'}</div>
+                        {Array.isArray(group.members) && (
+                          <div className="col-span-2 mt-1 space-y-1">
+                            {group.members.map((mem: any, mi: number) => {
+                              const d = (v: any) => (v ? new Date(v).toLocaleString() : null);
+                              const fmtDt = d(mem.created_at);
+                              return (
+                                <div key={mem.id || mi} className={cn("rounded border px-2 py-1", mi === 0 ? "border-green-100 bg-green-50/50" : "border-slate-100 bg-slate-50")}>
+                                  <div>
+                                    <span className="font-semibold text-slate-700">{mi === 0 ? "Keep" : "Delete"}:</span>{" "}
+                                    Brand: {mem.brandname || "None"} · Category: {mem.category || "None"} · Subcategory: {mem.subcategory || "None"}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    Added {fmtDt || "date not recorded"}
+                                    {" · "}Submitted by {mem.submitted_by_name || "not recorded"}{d(mem.submitted_at) ? ` (${d(mem.submitted_at)})` : ""}
+                                    {" · "}Approved by {mem.approved_by_name || "not recorded"}{d(mem.approved_at) ? ` (${d(mem.approved_at)})` : ""}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div className="col-span-2 flex items-center gap-2 mt-1">
                           <span className="italic">First entry: {new Date(group.creation_dates[0]).toLocaleDateString()}</span>
                           <span className="text-[10px] bg-green-50 text-green-700 px-1.5 rounded border border-green-100 font-medium">This record will be kept</span>

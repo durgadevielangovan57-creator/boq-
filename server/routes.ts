@@ -930,6 +930,32 @@ export async function registerRoutes(
       );
     }
 
+    // Material Approval History (additive, all nullable). Existing rows keep
+    // NULL ("not recorded"); nothing about existing data or approval logic
+    // changes. Who/when SUBMITTED is already stored on material_submissions
+    // (submitted_by, submitted_at); these add WHO/WHEN APPROVED, plus a link
+    // from an approved materials row back to the submission it came from.
+    try {
+      const approvalTrackingCols = [
+        "ALTER TABLE material_submissions ADD COLUMN IF NOT EXISTS approved_by TEXT",
+        "ALTER TABLE material_submissions ADD COLUMN IF NOT EXISTS approved_by_name TEXT",
+        "ALTER TABLE material_submissions ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ",
+        "ALTER TABLE materials ADD COLUMN IF NOT EXISTS source_submission_id TEXT",
+        "ALTER TABLE materials ADD COLUMN IF NOT EXISTS approved_by TEXT",
+        "ALTER TABLE materials ADD COLUMN IF NOT EXISTS approved_by_name TEXT",
+        "ALTER TABLE materials ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ",
+      ];
+      for (const sql of approvalTrackingCols) {
+        try { await query(sql); } catch { /* column may already exist */ }
+      }
+      console.log("[db] material approval tracking columns ensured");
+    } catch (err: unknown) {
+      console.warn(
+        "[migrations] ensure material approval tracking columns failed (continuing):",
+        (err as any)?.message || err,
+      );
+    }
+
 
 
 
@@ -2926,6 +2952,20 @@ export async function registerRoutes(
           return;
         }
 
+        // Material Approval History: admin-created materials are auto-approved,
+        // so record the creator as the approver (best-effort, non-fatal).
+        try {
+          const creator = (req as any).user;
+          if (creator?.id) {
+            await query(
+              "UPDATE materials SET approved_by = $2, approved_by_name = $3, approved_at = NOW() WHERE id = $1 AND approved_at IS NULL",
+              [id, creator.id, creator.fullName || creator.username || null],
+            );
+          }
+        } catch (trackErr) {
+          console.warn("[POST /api/materials] could not record approval tracking (non-fatal)", (trackErr as any)?.message || trackErr);
+        }
+
         res.status(201).json({ material: result.rows[0] });
       } catch (err) {
         // eslint-disable-next-line no-console
@@ -3332,6 +3372,17 @@ export async function registerRoutes(
           "UPDATE materials SET approved = true, approval_reason = NULL WHERE id = $1 RETURNING *",
           [id],
         );
+        // Material Approval History: record who/when (best-effort, after the
+        // approval itself; never affects the response).
+        try {
+          const approver = (req as any).user;
+          await query(
+            "UPDATE materials SET approved_by = $2, approved_by_name = $3, approved_at = NOW() WHERE id = $1",
+            [id, approver?.id ?? null, approver?.fullName || approver?.username || null],
+          );
+        } catch (trackErr) {
+          console.warn("[materials approve] could not record approval tracking (non-fatal)", (trackErr as any)?.message || trackErr);
+        }
         res.json({ material: result.rows[0] });
       } catch (err) {
         console.error(err);
@@ -5644,6 +5695,26 @@ export async function registerRoutes(
           [id],
         );
 
+        // Material Approval History: stamp who/when approved and link the new
+        // material back to its submission. Best-effort and AFTER the approval
+        // above, so a failure here can never affect the approval itself.
+        try {
+          const approver = (req as any).user;
+          const approverName = approver?.fullName || approver?.username || null;
+          await query(
+            "UPDATE material_submissions SET approved_by = $2, approved_by_name = $3, approved_at = NOW() WHERE id = $1",
+            [id, approver?.id ?? null, approverName],
+          );
+          await query(
+            `UPDATE materials
+                SET source_submission_id = $2, approved_by = $3, approved_by_name = $4, approved_at = NOW()
+              WHERE id = $1`,
+            [materialId, String(id), approver?.id ?? null, approverName],
+          );
+        } catch (trackErr) {
+          console.warn("[approve] could not record approval tracking (non-fatal)", (trackErr as any)?.message || trackErr);
+        }
+
         res.json({
           submission: updateResult.rows[0],
           material: { id: materialId },
@@ -5658,40 +5729,147 @@ export async function registerRoutes(
   );
 
   // GET /api/admin/duplicates/materials - Find duplicate materials
+  //
+  // Duplicate rule: the SAME material (name, case/whitespace-insensitive) in the
+  // SAME shop at the SAME rate. Category, subcategory, brand (including "brand vs
+  // no brand"), unit, model etc. are deliberately NOT part of the key. Different
+  // shop or different rate => never a duplicate. Materials with no shop or no
+  // rate are skipped (there is no "same shop"/"same rate" to compare).
+  //
+  // The response keeps every field the original endpoint returned (so the cleanup
+  // flow is unchanged) and adds shop_name + `members` (per-record details and
+  // approval info). If the approval-tracking columns are not available for any
+  // reason, it falls back to the same grouping without the approval details.
   app.get(
     "/api/admin/duplicates/materials",
     authMiddleware,
     requireRole("admin", "software_team"),
     async (_req, res) => {
-      try {
-        const result = await query(
-          `SELECT 
-            MIN(name) as name, shop_id, rate, MIN(unit) as unit, MIN(category) as category, MIN(subcategory) as subcategory,
-            MIN(product) as product, MIN(brandname) as brandname, MIN(modelnumber) as modelnumber,
-            MIN(dimensions) as dimensions, MIN(finishtype) as finishtype, MIN(technicalspecification) as technicalspecification,
+      const groupSql = (membersExpr: string, joins: string) => `SELECT
+            MIN(REGEXP_REPLACE(TRIM(m.name), '\\s+', ' ', 'g')) as name, m.shop_id, MIN(s.name) as shop_name, m.rate,
+            MIN(m.unit) as unit, MIN(m.category) as category, MIN(m.subcategory) as subcategory,
+            MIN(m.product) as product, MIN(m.brandname) as brandname, MIN(m.modelnumber) as modelnumber,
+            MIN(m.dimensions) as dimensions, MIN(m.finishtype) as finishtype, MIN(m.technicalspecification) as technicalspecification,
             COUNT(*) as duplicate_count,
-            ARRAY_AGG(id ORDER BY created_at ASC) as ids,
-            ARRAY_AGG(created_at ORDER BY created_at ASC) as creation_dates
-          FROM materials
-          GROUP BY 
-            shop_id, rate,
-            LOWER(TRIM(COALESCE(name, ''))),
-            LOWER(TRIM(COALESCE(unit, ''))),
-            LOWER(TRIM(COALESCE(category, ''))),
-            LOWER(TRIM(COALESCE(subcategory, ''))),
-            LOWER(TRIM(COALESCE(product, ''))),
-            LOWER(TRIM(COALESCE(brandname, ''))),
-            LOWER(TRIM(COALESCE(modelnumber, ''))),
-            LOWER(TRIM(COALESCE(dimensions, ''))),
-            LOWER(TRIM(COALESCE(finishtype, ''))),
-            LOWER(TRIM(COALESCE(technicalspecification, '')))
+            ARRAY_AGG(m.id ORDER BY m.created_at ASC) as ids,
+            ARRAY_AGG(m.created_at ORDER BY m.created_at ASC) as creation_dates,
+            ${membersExpr} as members
+          FROM materials m
+          LEFT JOIN shops s ON s.id::text = m.shop_id::text
+          ${joins}
+          WHERE m.shop_id IS NOT NULL
+            AND m.rate IS NOT NULL
+            AND TRIM(COALESCE(m.name, '')) <> ''
+          GROUP BY
+            m.shop_id, m.rate,
+            REGEXP_REPLACE(LOWER(TRIM(COALESCE(m.name, ''))), '\\s+', ' ', 'g')
           HAVING COUNT(*) > 1
-          ORDER BY duplicate_count DESC`
-        );
+          ORDER BY COUNT(*) DESC, MIN(m.name) ASC`;
+
+      const enriched = groupSql(
+        `JSON_AGG(JSON_BUILD_OBJECT(
+              'id', m.id,
+              'brandname', m.brandname,
+              'category', m.category,
+              'subcategory', m.subcategory,
+              'unit', m.unit,
+              'created_at', m.created_at,
+              'approved', m.approved,
+              'submitted_by_name', COALESCE(u.full_name, u.username),
+              'submitted_at', ms.submitted_at,
+              'approved_by_name', COALESCE(m.approved_by_name, ms.approved_by_name),
+              'approved_at', COALESCE(m.approved_at, ms.approved_at)
+            ) ORDER BY m.created_at ASC)`,
+        `LEFT JOIN material_submissions ms ON ms.id::text = m.source_submission_id
+          LEFT JOIN users u ON u.id::text = ms.submitted_by::text`,
+      );
+      const basic = groupSql(
+        `JSON_AGG(JSON_BUILD_OBJECT(
+              'id', m.id,
+              'brandname', m.brandname,
+              'category', m.category,
+              'subcategory', m.subcategory,
+              'unit', m.unit,
+              'created_at', m.created_at,
+              'approved', m.approved
+            ) ORDER BY m.created_at ASC)`,
+        "",
+      );
+
+      try {
+        let result;
+        try {
+          result = await query(enriched);
+        } catch (enrichErr) {
+          console.warn("[duplicates] approval details unavailable, using basic grouping:", (enrichErr as any)?.message || enrichErr);
+          result = await query(basic);
+        }
         res.json({ duplicates: result.rows });
       } catch (err) {
         console.error("GET /api/admin/duplicates/materials error", err);
         res.status(500).json({ message: "failed to fetch duplicates" });
+      }
+    }
+  );
+
+  // GET /api/materials/:id/approval-history - who submitted / approved a material and when.
+  // Read-only. Uses the submission link when recorded; for older materials (approved
+  // before tracking existed) it falls back to the approved submission with the same
+  // template + shop + rate and says so via `linkedBy: "inferred"`. Anything that was
+  // never stored is returned as null (shown as "not recorded"), never guessed.
+  app.get(
+    "/api/materials/:id/approval-history",
+    authMiddleware,
+    requireRole("admin", "software_team", "purchase_team", "finance_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const id = req.params.id;
+        const mr = await query("SELECT * FROM materials WHERE id::text = $1", [id]);
+        if (mr.rows.length === 0) {
+          res.status(404).json({ message: "not found" });
+          return;
+        }
+        const m = mr.rows[0];
+
+        const subSelect = `SELECT ms.id, ms.submitted_by, ms.submitted_at, ms.approved, ms.approved_by, ms.approved_by_name, ms.approved_at,
+                                  COALESCE(u.full_name, u.username) AS submitted_by_name
+                           FROM material_submissions ms
+                           LEFT JOIN users u ON u.id::text = ms.submitted_by::text`;
+        let sub: any = null;
+        let linkedBy: "recorded" | "inferred" | "none" = "none";
+        if (m.source_submission_id) {
+          const r = await query(`${subSelect} WHERE ms.id::text = $1`, [String(m.source_submission_id)]);
+          if (r.rows[0]) { sub = r.rows[0]; linkedBy = "recorded"; }
+        }
+        if (!sub && m.template_id && m.shop_id) {
+          const r = await query(
+            `${subSelect}
+              WHERE ms.template_id::text = $1 AND ms.shop_id::text = $2 AND ms.rate = $3 AND ms.approved IS TRUE
+              ORDER BY ms.submitted_at DESC LIMIT 1`,
+            [String(m.template_id), String(m.shop_id), m.rate],
+          );
+          if (r.rows[0]) { sub = r.rows[0]; linkedBy = "inferred"; }
+        }
+
+        const approvedByName = m.approved_by_name || sub?.approved_by_name || null;
+        const approvedAt = m.approved_at || sub?.approved_at || null;
+        // No submission but an approver stamped at creation => created directly by an admin.
+        const direct = !sub && !!m.approved_by;
+
+        res.json({
+          materialId: m.id,
+          origin: sub ? "submission" : direct ? "direct" : "unknown",
+          linkedBy,
+          approvalStatus: m.approved === true ? "approved" : m.approved === false ? "rejected" : "pending",
+          createdAt: m.created_at || null,
+          submittedBy: sub ? (sub.submitted_by_name || null) : direct ? (m.approved_by_name || null) : null,
+          submittedAt: sub ? (sub.submitted_at || null) : direct ? (m.created_at || null) : null,
+          approvedBy: approvedByName,
+          approvedAt,
+        });
+      } catch (err) {
+        console.error("GET /api/materials/:id/approval-history error", err);
+        res.status(500).json({ message: "failed to load approval history" });
       }
     }
   );

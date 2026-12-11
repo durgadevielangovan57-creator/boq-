@@ -443,8 +443,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         onMouseLeave={() => setIsHovered(false)}
         className={cn(
           isCollapsed
-            ? "w-10 h-10 flex items-center justify-center mx-auto rounded-lg border transition-all duration-200 hover:bg-white hover:shadow-md"
-            : "w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left group h-10 border transition-all duration-200 hover:bg-white hover:shadow-md",
+            ? "w-10 h-10 flex items-center justify-center mx-auto rounded-lg border transition-all duration-200 hover:bg-white hover:shadow-md hover:translate-x-0.5"
+            : "w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left group h-10 border transition-all duration-200 hover:bg-white hover:shadow-md hover:translate-x-0.5",
           isOpen && "bg-white shadow-md"
         )}
         style={{
@@ -454,6 +454,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
           borderColor: isOpen
             ? (isDark ? theme.border : '#6366f133')
             : (isHovered ? theme.border : 'transparent'),
+          boxShadow: isOpen ? 'inset 3px 0 0 #6366f1' : (isHovered ? 'inset 3px 0 0 #6366f14d' : undefined),
           color: theme.headerText,
         }}
       >
@@ -567,8 +568,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
           onMouseLeave={() => setIsHovered(false)}
           className={cn(
             isCollapsed
-              ? "w-10 h-10 flex items-center justify-center mx-auto rounded-lg border transition-all duration-200 hover:bg-white hover:shadow-md cursor-pointer"
-              : "w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left group h-10 border transition-all duration-200 hover:bg-white hover:shadow-md cursor-pointer",
+              ? "w-10 h-10 flex items-center justify-center mx-auto rounded-lg border transition-all duration-200 hover:bg-white hover:shadow-md hover:translate-x-0.5 cursor-pointer"
+              : "w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left group h-10 border transition-all duration-200 hover:bg-white hover:shadow-md hover:translate-x-0.5 cursor-pointer",
             isActive && "bg-white shadow-md"
           )}
           style={{
@@ -578,6 +579,7 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             borderColor: isActive
               ? (isDark ? theme.border : '#6366f133')
               : (isHovered ? theme.border : 'transparent'),
+            boxShadow: isActive ? 'inset 3px 0 0 #6366f1' : (isHovered ? 'inset 3px 0 0 #6366f14d' : undefined),
             color: theme.headerText,
           }}
         >

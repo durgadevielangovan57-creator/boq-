@@ -15,6 +15,7 @@ import { Separator } from '@/components/ui/separator';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Store } from 'lucide-react';
 import { MaterialShopMappingDialog, MappingRow } from '@/components/MaterialShopMappingDialog';
+import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHistory';
 
 interface AllMaterialsSplitViewProps {
   materials: any[]; localShops: any[]; categories: string[];
@@ -380,12 +381,7 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
                     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
                       <Card className="border-slate-200 shadow-sm">
                         <CardContent className="p-6 space-y-6">
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                            <div><p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Created By</p><p className="text-sm font-medium text-slate-800">System Admin</p></div>
-                            <div><p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Creation Date</p><p className="text-sm font-medium text-slate-800">{selectedMaterial.created_at ? format(new Date(selectedMaterial.created_at), 'dd MMM yyyy') : 'Unknown'}</p></div>
-                            <div><p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Last Modified By</p><p className="text-sm font-medium text-slate-800">Purchase Team User</p></div>
-                            <div><p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Approval Status</p><Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-none shadow-none mt-1">Approved</Badge></div>
-                          </div>
+                          <MaterialApprovalHistory materialId={selectedMaterial.id} />
                           <Separator />
                           <div>
                             <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">System Identifiers</p>
