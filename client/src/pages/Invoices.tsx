@@ -1,3 +1,4 @@
+import { Can } from "@/lib/access";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Layout } from "@/components/layout/Layout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -560,7 +561,9 @@ export default function Invoices() {
                         <Button variant="outline" onClick={() => (tab === "zoho" ? load() : loadDrafts())} disabled={tab === "zoho" ? loading : draftsLoading}>
                             <RefreshCw className={`h-4 w-4 mr-2 ${(tab === "zoho" ? loading : draftsLoading) ? "animate-spin" : ""}`} /> Refresh
                         </Button>
-                        <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" /> New Invoice</Button>
+                        <Can module="invoices" action="create">
+                            <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" /> New Invoice</Button>
+                        </Can>
                     </div>
                 </div>
 
@@ -609,9 +612,13 @@ export default function Invoices() {
                                             <td className="p-3 text-right whitespace-nowrap">
                                                 {d.status === "draft" && (
                                                     <>
-                                                        <Button size="sm" variant="ghost" onClick={() => openEditDraft(d.id)}><Pencil className="h-4 w-4 mr-1" /> Edit</Button>
+                                                        <Can module="invoices" action="edit">
+                                                            <Button size="sm" variant="ghost" onClick={() => openEditDraft(d.id)}><Pencil className="h-4 w-4 mr-1" /> Edit</Button>
+                                                        </Can>
                                                         <Button size="sm" onClick={() => { setPushSent(false); setPushTarget(d); }}><CloudUpload className="h-4 w-4 mr-1" /> Move to Zoho Books</Button>
-                                                        <Button size="sm" variant="ghost" onClick={() => deleteDraft(d)}><Trash2 className="h-4 w-4" /></Button>
+                                                        <Can module="invoices" action="delete">
+                                                            <Button size="sm" variant="ghost" onClick={() => deleteDraft(d)}><Trash2 className="h-4 w-4" /></Button>
+                                                        </Can>
                                                     </>
                                                 )}
                                                 {d.status === "pushed" && d.zohoInvoiceId && (
@@ -997,10 +1004,14 @@ export default function Invoices() {
                                     <Button variant="outline" onClick={toDraft} disabled={busy === "draft"}><Undo2 className="h-4 w-4 mr-2" /> To draft</Button>
                                 )}
                                 {isDraft && (
-                                    <Button variant="destructive" onClick={deleteInvoice} disabled={busy === "delete"}><Trash2 className="h-4 w-4 mr-2" /> Delete</Button>
+                                    <Can module="invoices" action="delete">
+                                        <Button variant="destructive" onClick={deleteInvoice} disabled={busy === "delete"}><Trash2 className="h-4 w-4 mr-2" /> Delete</Button>
+                                    </Can>
                                 )}
                                 {!isClosed && !isDraft && (
-                                    <Button variant="destructive" onClick={voidInvoice} disabled={busy === "void"}><Ban className="h-4 w-4 mr-2" /> Void</Button>
+                                    <Can module="invoices" action="delete">
+                                        <Button variant="destructive" onClick={voidInvoice} disabled={busy === "void"}><Ban className="h-4 w-4 mr-2" /> Void</Button>
+                                    </Can>
                                 )}
                             </DialogFooter>
                         </>

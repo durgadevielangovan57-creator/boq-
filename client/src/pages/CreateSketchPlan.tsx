@@ -12,13 +12,14 @@ import { motion, Reorder, useDragControls, AnimatePresence } from "framer-motion
 import { SketchPad } from "@/components/SketchPad";
 import { BoqPreviewModal } from "@/components/sketch/BoqPreviewModal";
 import VoiceAssistant from "@/components/sketch/VoiceAssistant";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   Plus, Trash2, Save, ArrowLeft, Camera, Pencil, Layers, X, GripVertical,
   FileText, Search, MessageSquare, Image as ImageIcon, Move, Lock, Unlock,
   ShieldAlert, Cloud, Check, AlertCircle, AlertTriangle, FileUp, FileSpreadsheet,
   Download, Paperclip, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine,
   GitBranch, Store, ChevronDown, ChevronLeft, ChevronRight, ArrowUpDown,
-  ArrowDownAz, Users, Copy, Loader2, Zap, Calculator, Eye, Upload, Mic, MicOff, UserCircle, Settings
+  ArrowDownAz, Users, Copy, Loader2, Zap, Calculator, Eye, Upload, Mic, MicOff, UserCircle, Settings, SlidersHorizontal, Rows3
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription, DialogClose } from "@/components/ui/dialog";
@@ -466,7 +467,7 @@ const SketchPlanRow = React.memo(({
       value={item}
       dragListener={!isLocked && !isFiltering}
       dragControls={dragControls}
-      className="border-b hover:bg-slate-50/30 transition-colors bg-white"
+      className={cn("group/row border-b border-slate-200 transition-colors duration-150", isSelected ? "bg-indigo-50/70 hover:bg-indigo-50" : "bg-white hover:bg-indigo-50/40")}
     >
       <td className="px-2 py-2 text-center">
         {!isSupplier && (
@@ -484,7 +485,7 @@ const SketchPlanRow = React.memo(({
       {columnVisibility.sNo && (
         <td className={cn("col-sNo px-1", isCompact ? "py-0" : "py-2")}>
           <Select value={String(idx + 1)} onValueChange={(val) => moveItemToPosition(idx, parseInt(val) - 1)} disabled={isLocked || itemsLength <= 1}>
-            <SelectTrigger className="w-[52px] h-6 text-[10px] p-1 border-slate-200">
+            <SelectTrigger className="w-[52px] h-6 text-[10px] p-1 border-slate-300 bg-white transition-all hover:border-indigo-400 hover:shadow-sm">
               <div className="flex items-center justify-center gap-1 w-full">
                 <span className="font-bold text-indigo-600">{displayIdx}</span>
                 <span className="text-slate-400 text-[8px] opacity-70">#{idx + 1}</span>
@@ -513,7 +514,7 @@ const SketchPlanRow = React.memo(({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <DialogTrigger asChild>
-                    <div className={cn("cursor-pointer hover:bg-slate-100 p-0.5 rounded flex items-center justify-between group border border-transparent hover:border-slate-200 w-full", isLocked && "pointer-events-auto hover:bg-transparent", isCompact ? "min-h-[22px]" : "min-h-[32px]")}>
+                    <div className={cn("cursor-pointer bg-white px-2 py-0.5 rounded-md flex items-center justify-between group border border-slate-300 transition-all hover:border-indigo-400 hover:shadow-sm w-full", isLocked && "pointer-events-auto", isCompact ? "min-h-[22px]" : "min-h-[32px]")}>
                       <div className="flex-1 overflow-hidden">
                         {item.description ? (
                           <p className={cn("line-clamp-1 text-slate-700 font-medium italic leading-tight", isCompact ? "text-[9px]" : "text-[11px]")}>"{item.description}"</p>
@@ -778,7 +779,7 @@ const SketchPlanRow = React.memo(({
         <td className={cn("col-category px-1", isCompact ? "py-0" : "py-2")}>
           <Popover>
             <PopoverTrigger asChild>
-              <div className={cn("bg-slate-50 border border-slate-200 rounded px-1.5 flex items-center h-8 cursor-pointer hover:border-indigo-400", isCompact ? "h-6" : "h-8")}>
+              <div className={cn("bg-white border border-slate-300 rounded-md px-2 flex items-center h-8 cursor-pointer transition-all hover:border-indigo-400 hover:shadow-sm", isCompact ? "h-6" : "h-8")}>
                 <span className={cn("truncate font-bold italic text-slate-500", isCompact ? "text-[8px]" : "text-[10px]")}>
                   {item.category || "-"}
                 </span>
@@ -837,8 +838,8 @@ const SketchPlanRow = React.memo(({
                           variant="outline"
                           size="sm"
                           className={cn(
-                            "w-full justify-start text-left font-normal border-dashed border-slate-300 hover:border-indigo-400 p-1.5 flex items-center gap-1",
-                            isLocked && "pointer-events-auto hover:bg-transparent",
+                            "w-full justify-start text-left font-normal bg-white border-slate-300 transition-all hover:bg-white hover:border-indigo-400 hover:shadow-sm px-2 py-1.5 flex items-center gap-1",
+                            isLocked && "pointer-events-auto",
                             isCompact ? "min-h-[24px] text-[9px]" : "min-h-[32px] text-[11px]",
                             item.item_name ? "h-auto" : (isCompact ? "h-6" : "h-8")
                           )}
@@ -1094,7 +1095,7 @@ const SketchPlanRow = React.memo(({
       {columnVisibility.unit && (
         <td className={cn("col-unit px-1", isCompact ? "py-0" : "py-2")}>
           <Select value={item.dimension_unit} onValueChange={(val: any) => updateItem(idx, "dimension_unit", val)} disabled={isLocked}>
-            <SelectTrigger className={cn("text-[9px] py-0 px-1 min-w-[50px]", isCompact ? "h-5" : "h-8")}>
+            <SelectTrigger className={cn("text-[10px] py-0 px-2 min-w-[50px] bg-white border-slate-300 transition-all hover:border-indigo-400 hover:shadow-sm", isCompact ? "h-5" : "h-8")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="z-[110] max-h-[180px] overflow-y-auto">
@@ -1125,7 +1126,7 @@ const SketchPlanRow = React.memo(({
             <div className={cn("relative flex items-center justify-center w-full", isCompact ? "h-5 text-[10px]" : "h-8 text-xs")}>
               <Popover>
                 <PopoverTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className={cn("w-full justify-between px-2 text-slate-500 hover:text-indigo-600 bg-slate-50 relative top-1", isCompact ? "h-5 text-[9px]" : "h-8 text-[11px]", dims.length > 1 && "bg-indigo-100 text-indigo-700 border-indigo-200 font-bold")}>
+                  <Button type="button" variant="outline" size="sm" className={cn("w-full justify-between px-2 text-slate-600 bg-white border-slate-300 transition-all hover:text-indigo-700 hover:bg-white hover:border-indigo-400 hover:shadow-sm relative top-1", isCompact ? "h-5 text-[9px]" : "h-8 text-[11px]", dims.length > 1 && "bg-indigo-100 text-indigo-700 border-indigo-200 font-bold")}>
                     <span className="truncate">
                       {dims[0].length || dims[0].width || dims[0].height ? `${dims[0].length || '-'} × ${dims[0].width || '-'} × ${dims[0].height || '-'}` + (dims.length > 1 ? ` (+${dims.length - 1})` : '') : "Add Dims"}
                     </span>
@@ -1184,7 +1185,7 @@ const SketchPlanRow = React.memo(({
         <td className={cn("col-qty px-1 align-top", isCompact ? "py-1" : "py-2")}>
           <div className="flex flex-col gap-1 w-full relative h-[calc(100%-4px)]">
             <div className={cn("relative flex items-center justify-center top-1")}>
-              <Input value={item.qty} onChange={(e) => updateItem(idx, "qty", e.target.value)} className={cn("bg-slate-50 font-bold text-indigo-700 px-1 w-full max-w-[80px] text-center", isCompact ? "h-5 text-[10px]" : "h-8 text-xs")} disabled={isLocked} />
+              <Input value={item.qty} onChange={(e) => updateItem(idx, "qty", e.target.value)} className={cn("bg-white border-slate-300 font-bold text-indigo-700 px-1 w-full max-w-[80px] text-center transition-all hover:border-indigo-400 hover:shadow-sm focus-visible:ring-1 focus-visible:ring-indigo-500", isCompact ? "h-5 text-[10px]" : "h-8 text-xs")} disabled={isLocked} />
             </div>
           </div>
         </td>
@@ -1267,7 +1268,7 @@ const SketchPlanRow = React.memo(({
       )}
       {columnVisibility.del && (
         <td className={cn("col-del px-1 text-center border-l", isCompact ? "py-0" : "py-2")}>
-          <div className="flex items-center justify-center gap-1">
+          <div className="flex items-center justify-center gap-1 opacity-60 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100">
             <Button variant="ghost" size="icon" onClick={() => cloneItem(idx)} className={cn("text-slate-400 hover:text-indigo-500 hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-200", isCompact ? "h-5 w-5" : "h-6 w-6")} disabled={isLocked} title="Clone Row">
               <Copy className={isCompact ? "w-3 h-3" : "w-3.5 h-3.5"} />
             </Button>
@@ -1886,6 +1887,8 @@ export default function CreateSketchPlan() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [isCompact, setIsCompact] = useState(false);
+  const voiceWrapRef = useRef<HTMLSpanElement>(null);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [sortBy, setSortBy] = useState<string>("none");
 
   const [materialSearch, setMaterialSearch] = useState("");
@@ -2061,15 +2064,15 @@ export default function CreateSketchPlan() {
   // Column Resizing State & Methods
   const DEFAULT_WIDTHS_NORMAL = React.useMemo(() => ({
     sNo: 50,
-    notes: 220,
+    notes: 170,
     category: 100,
-    itemProduct: 160,
-    unit: 60,
-    dimensions: 110,
+    itemProduct: 240,
+    unit: 70,
+    dimensions: 130,
     qty: 80,
-    assignee: 100,
-    pre: 70,
-    post: 70,
+    assignee: 90,
+    pre: 64,
+    post: 64,
     del: 60,
   }), []);
 
@@ -2081,15 +2084,15 @@ export default function CreateSketchPlan() {
         if (parsed && typeof parsed === "object") {
           return {
             sNo: parsed.sNo ?? 50,
-            notes: parsed.notes ?? 220,
+            notes: parsed.notes ?? 170,
             category: parsed.category ?? 100,
-            itemProduct: parsed.itemProduct ?? 160,
-            unit: parsed.unit ?? 60,
-            dimensions: parsed.dimensions ?? 110,
+            itemProduct: parsed.itemProduct ?? 240,
+            unit: parsed.unit ?? 70,
+            dimensions: parsed.dimensions ?? 130,
             qty: parsed.qty ?? 80,
-            assignee: parsed.assignee ?? 100,
-            pre: parsed.pre ?? 70,
-            post: parsed.post ?? 70,
+            assignee: parsed.assignee ?? 90,
+            pre: parsed.pre ?? 64,
+            post: parsed.post ?? 64,
             del: parsed.del ?? 60,
           };
         }
@@ -2099,15 +2102,15 @@ export default function CreateSketchPlan() {
     }
     return {
       sNo: 50,
-      notes: 220,
+      notes: 170,
       category: 100,
-      itemProduct: 160,
-      unit: 60,
-      dimensions: 110,
+      itemProduct: 240,
+      unit: 70,
+      dimensions: 130,
       qty: 80,
-      assignee: 100,
-      pre: 70,
-      post: 70,
+      assignee: 90,
+      pre: 64,
+      post: 64,
       del: 60,
     };
   });
@@ -4029,6 +4032,14 @@ export default function CreateSketchPlan() {
     return filteredItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   }, [filteredItems, currentPage, pageSize]);
 
+  // Category order used by the Previous / Next buttons: same order as the tabs (All first, then the dragged tab order)
+  const navCategoryList = React.useMemo(() => {
+    const present = Array.from(new Set(items.map(it => it.category).filter(Boolean) as string[]));
+    const ordered = categoryOrder.filter(c => present.includes(c));
+    const rest = present.filter(c => !ordered.includes(c));
+    return ["all", ...ordered, ...rest];
+  }, [items, categoryOrder]);
+
   const LayoutComponent = isSupplier ? SupplierLayout : Layout;
 
   // Real-time Presence
@@ -4094,171 +4105,196 @@ export default function CreateSketchPlan() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3 flex-wrap bg-white border border-slate-300 rounded-xl shadow-sm px-4 py-3 mb-4 transition-shadow duration-200 hover:shadow-md">
               <div className="flex items-center gap-3 flex-wrap">
                 <Button variant="ghost" size="icon" onClick={() => setLocation("/sketch-plans")} className="hover:bg-slate-100 h-7 w-7">
                   <ArrowLeft className="w-4 h-4" />
                 </Button>
                 <h1 className="text-lg font-bold tracking-tight text-slate-800">
                   {isSupplierReadOnly ? "View Sketch Plan" : (isEditing ? "Edit Sketch Plan" : "Create New Sketch Plan")}
-                  {isEditing && currentVersionNumber && (
+                  {isEditing && currentVersionNumber && siblingVersions.length === 0 && (
                     <span className="ml-2 text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-sm border border-indigo-100">
                       V{currentVersionNumber}
                     </span>
                   )}
                 </h1>
 
+                {/* Version dropdown - only shown when editing */}
+                {isEditing && siblingVersions.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-500 font-bold uppercase">Ver:</span>
+                    <Select
+                      value={currentId || ''}
+                      onValueChange={(val) => val !== currentId && setLocation(`/edit-sketch-plan/${val}`)}
+                    >
+                      <SelectTrigger className="h-8 w-24 text-xs font-bold border-indigo-200 bg-indigo-50 text-indigo-700 transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-100 hover:shadow-md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {siblingVersions.map(v => (
+                          <SelectItem key={v.id} value={v.id} className="text-xs font-medium">
+                            V{v.version_number || 1} {v.is_locked ? '🔒' : ''} {v.version_status === 'approved' ? '✅' : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
                 {/* AI Voice Assistant (optional, additive – does nothing unless switched ON) */}
-                <VoiceAssistant
-                  displayedRows={filteredItems}
-                  allItems={items}
-                  selectMaterial={selectMaterial}
-                  clearMaterial={(i: number) => {
-                    // identical to the manual "clear item" action
-                    updateItem(i, "material_id", undefined);
-                    updateItem(i, "item_name", "");
-                    updateItem(i, "rate", 0);
-                  }}
-                  pageActions={{
-                    addRows: (n: number) => { for (let k = 0; k < n; k++) addItem(); }, // same as "Add New Row"
-                    removeRows: (idxs: number[]) => { [...idxs].sort((a, b) => b - a).forEach(i => removeItem(i)); }, // same as the row "delete" button
-                    cloneRow: (i: number) => cloneItem(i),
-                    moveRow: (fromIdx: number, toIdx: number) => moveItemToPosition(fromIdx, toIdx),
-                    previewBom: () => setIsBoqPreviewOpen(true), // same as "Preview BOM"
-                    generateBom: () => { // same as "Generate BOM Now" (opens its confirmation dialog)
-                      setSelectedTargetProjectId(projectId || "none");
-                      loadTargetVersions(projectId || "none");
-                      setIsDirectToBoqDialogOpen(true);
-                    },
-                    updateNote: (i: number, text: string) => updateItem(i, "description", text),
-                    setDimensions: (i: number, opts: { length?: string | null; width?: string | null; height?: string | null; unit?: string | null; mode?: "set" | "clear" | "add_sub" }) => {
-                      setItems(prevItems => {
-                        const newItems = [...prevItems];
-                        if (!newItems[i]) return prevItems;
-                        const item = { ...newItems[i] };
-                        if (opts.unit) item.dimension_unit = opts.unit as any;
-                        const dims = item.dimensions?.length ? [...item.dimensions] : [{ id: "def", length: item.length, width: item.width, height: item.height, note: item.description }];
-                        if (opts.mode === "clear") {
-                          dims[0] = { ...dims[0], length: "", width: "", height: "" };
-                          item.dimensions = [dims[0]];
-                          item.length = ""; item.width = ""; item.height = "";
-                        } else if (opts.mode === "add_sub") {
-                          dims.push({ id: `dim-${Date.now()}`, length: opts.length || "", width: opts.width || "", height: opts.height || "", note: "" });
-                          item.dimensions = dims;
-                        } else {
-                          dims[0] = {
-                            ...dims[0],
-                            length: opts.length !== undefined && opts.length !== null ? opts.length : dims[0].length,
-                            width: opts.width !== undefined && opts.width !== null ? opts.width : dims[0].width,
-                            height: opts.height !== undefined && opts.height !== null ? opts.height : dims[0].height,
-                          };
-                          item.dimensions = dims;
-                          item.length = dims[0].length;
-                          item.width = dims[0].width;
-                          item.height = dims[0].height;
-                        }
-                        if (item.dimension_unit === "ls") {
-                          item.qty = "1";
-                        } else {
-                          let totalQty = 0;
-                          dims.forEach(d => {
-                            const l = parseFloat(d.length) || 0;
-                            const w = parseFloat(d.width) || 0;
-                            const h = parseFloat(d.height) || 0;
-                            if (l !== 0 || w !== 0 || h !== 0) {
-                              const p = [l, w, h].filter(v => v !== 0 && !isNaN(v));
-                              if (p.length > 0) totalQty += p.reduce((acc, v) => acc * v, 1);
-                            }
-                          });
-                          item.qty = totalQty !== 0 ? (item.dimension_unit === "mm" ? Math.round(totalQty).toString() : totalQty.toFixed(2)) : "0";
-                        }
-                        newItems[i] = item;
-                        return newItems;
-                      });
-                      setSortBy("none");
-                    },
-                    setUnit: (i: number, unit: string) => updateItem(i, "dimension_unit", unit),
-                    setQty: (i: number, qty: string) => updateItem(i, "qty", qty),
-                    setCategory: (i: number, cat: string) => updateItem(i, "category", cat),
-                    getCategories: () => categories,
-                    openImagePreview: (img: { url: string; name: string } | null) => setPreviewImage(img),
-                    getPlanImages: () => planImages,
-                    selectRows: (ids: string[], mode: "select" | "unselect" | "all" | "none") => {
-                      if (mode === "all") setSelectedItemIds(new Set(items.map(it => it.id)));
-                      else if (mode === "none") setSelectedItemIds(new Set());
-                      else {
-                        setSelectedItemIds(prev => {
-                          const next = new Set(prev);
-                          ids.forEach(id => mode === "select" ? next.add(id) : next.delete(id));
-                          return next;
+                {/* Voice Assistant logic is untouched; its own toggle button is hidden here and driven from the Advanced Options menu */}
+                <span ref={voiceWrapRef} className="contents [&_[data-testid=voice-assistant-toggle]]:hidden">
+                  <VoiceAssistant
+                    displayedRows={filteredItems}
+                    allItems={items}
+                    selectMaterial={selectMaterial}
+                    clearMaterial={(i: number) => {
+                      // identical to the manual "clear item" action
+                      updateItem(i, "material_id", undefined);
+                      updateItem(i, "item_name", "");
+                      updateItem(i, "rate", 0);
+                    }}
+                    pageActions={{
+                      addRows: (n: number) => { for (let k = 0; k < n; k++) addItem(); }, // same as "Add New Row"
+                      removeRows: (idxs: number[]) => { [...idxs].sort((a, b) => b - a).forEach(i => removeItem(i)); }, // same as the row "delete" button
+                      cloneRow: (i: number) => cloneItem(i),
+                      moveRow: (fromIdx: number, toIdx: number) => moveItemToPosition(fromIdx, toIdx),
+                      previewBom: () => setIsBoqPreviewOpen(true), // same as "Preview BOM"
+                      generateBom: () => { // same as "Generate BOM Now" (opens its confirmation dialog)
+                        setSelectedTargetProjectId(projectId || "none");
+                        loadTargetVersions(projectId || "none");
+                        setIsDirectToBoqDialogOpen(true);
+                      },
+                      updateNote: (i: number, text: string) => updateItem(i, "description", text),
+                      setDimensions: (i: number, opts: { length?: string | null; width?: string | null; height?: string | null; unit?: string | null; mode?: "set" | "clear" | "add_sub" }) => {
+                        setItems(prevItems => {
+                          const newItems = [...prevItems];
+                          if (!newItems[i]) return prevItems;
+                          const item = { ...newItems[i] };
+                          if (opts.unit) item.dimension_unit = opts.unit as any;
+                          const dims = item.dimensions?.length ? [...item.dimensions] : [{ id: "def", length: item.length, width: item.width, height: item.height, note: item.description }];
+                          if (opts.mode === "clear") {
+                            dims[0] = { ...dims[0], length: "", width: "", height: "" };
+                            item.dimensions = [dims[0]];
+                            item.length = ""; item.width = ""; item.height = "";
+                          } else if (opts.mode === "add_sub") {
+                            dims.push({ id: `dim-${Date.now()}`, length: opts.length || "", width: opts.width || "", height: opts.height || "", note: "" });
+                            item.dimensions = dims;
+                          } else {
+                            dims[0] = {
+                              ...dims[0],
+                              length: opts.length !== undefined && opts.length !== null ? opts.length : dims[0].length,
+                              width: opts.width !== undefined && opts.width !== null ? opts.width : dims[0].width,
+                              height: opts.height !== undefined && opts.height !== null ? opts.height : dims[0].height,
+                            };
+                            item.dimensions = dims;
+                            item.length = dims[0].length;
+                            item.width = dims[0].width;
+                            item.height = dims[0].height;
+                          }
+                          if (item.dimension_unit === "ls") {
+                            item.qty = "1";
+                          } else {
+                            let totalQty = 0;
+                            dims.forEach(d => {
+                              const l = parseFloat(d.length) || 0;
+                              const w = parseFloat(d.width) || 0;
+                              const h = parseFloat(d.height) || 0;
+                              if (l !== 0 || w !== 0 || h !== 0) {
+                                const p = [l, w, h].filter(v => v !== 0 && !isNaN(v));
+                                if (p.length > 0) totalQty += p.reduce((acc, v) => acc * v, 1);
+                              }
+                            });
+                            item.qty = totalQty !== 0 ? (item.dimension_unit === "mm" ? Math.round(totalQty).toString() : totalQty.toFixed(2)) : "0";
+                          }
+                          newItems[i] = item;
+                          return newItems;
                         });
-                      }
-                    },
-                    getSelectedCount: () => selectedItemIds.size,
-                    openAssignDialog: (kind: "vendor" | "user" | "category") => {
-                      if (kind === "vendor") { loadVendors(); setShowAssignDialog(true); }
-                      else if (kind === "user") { loadUsers(); setShowAssignUserDialog(true); }
-                      else setShowAssignCategoryDialog(true);
-                    },
-                    savePlan: async () => {
-                      if (!name.trim()) return { ok: false, reason: "missing_name" };
-                      await performSave();
-                      return { ok: true };
-                    },
-                    getPlanMeta: () => ({ name, location: locationStr, date: planDate, projectId, projects, isEditing, currentId, currentPage, totalPages, isCompact, selectedCount: selectedItemIds.size }),
-                    setPlanMeta: (field: "name" | "location" | "date" | "project", val: string) => {
-                      if (field === "name") setName(val);
-                      else if (field === "location") setLocationStr(val);
-                      else if (field === "date") setPlanDate(val);
-                      else if (field === "project") setProjectId(val);
-                    },
-                    openExport: () => setIsPdfDialogOpen(true),
-                    openEmail: () => setIsEmailDialogOpen(true),
-                    saveAsTemplate: async (templateName: string) => {
-                      const res = await apiFetch("/api/sketch-templates", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ name: templateName, template_data: { items, location: locationStr } })
-                      });
-                      if (res.ok) toast({ title: "Success", description: "Template saved" });
-                      return res.ok;
-                    },
-                    checkDuplicates: () => findDuplicatesInCurrentPlan(),
-                    openNewVersion: () => setShowNewVersionDialog(true),
-                    lockPlan: async () => {
-                      if (!currentId) return false;
-                      const res = await apiFetch(`/api/sketch-plans/${currentId}/lock`, { method: "POST" });
-                      if (res.ok) {
-                        toast({ title: "Plan Locked", description: "This plan is now read-only." });
-                        setIsLocked(true);
-                      }
-                      return res.ok;
-                    },
-                    deleteVersion: async () => {
-                      if (!currentId) return false;
-                      const res = await apiFetch(`/api/sketch-plans/${currentId}`, { method: "DELETE" });
-                      if (res.ok) {
-                        toast({ title: "Version Deleted", description: `Version ${currentVersionNumber} has been deleted.` });
-                        const remaining = siblingVersions.filter(v => v.id !== currentId);
-                        setLocation(remaining.length > 0 ? `/edit-sketch-plan/${remaining[remaining.length - 1].id}` : "/sketch-plans");
-                      }
-                      return res.ok;
-                    },
-                    openImport: () => setImportDialogOpen(true),
-                    setCompact: (val: boolean | "toggle") => setIsCompact(prev => val === "toggle" ? !prev : val),
-                    setPage: (p: number) => setCurrentPage(Math.min(Math.max(p, 1), Math.max(totalPages, 1))),
-                    setSearchFilter: (q: string) => setSearchTerm(q),
-                    setCategoryFilter: (cat: string) => { setCategoryFilter(cat); setCurrentPage(1); },
-                    setSort: (criteria: string) => handleSort(criteria),
-                    toggleColumn: (col: string) => {
-                      if (col === "all") showAllColumns();
-                      else if (col === "reset") resetDefaultLayout();
-                      else if (col in columnVisibility) toggleColumn(col as keyof ColumnVisibility);
-                    },
-                    goBack: () => setLocation("/sketch-plans"),
-                  }}
-                  disabled={isLocked || isSupplierReadOnly}
-                />
+                        setSortBy("none");
+                      },
+                      setUnit: (i: number, unit: string) => updateItem(i, "dimension_unit", unit),
+                      setQty: (i: number, qty: string) => updateItem(i, "qty", qty),
+                      setCategory: (i: number, cat: string) => updateItem(i, "category", cat),
+                      getCategories: () => categories,
+                      openImagePreview: (img: { url: string; name: string } | null) => setPreviewImage(img),
+                      getPlanImages: () => planImages,
+                      selectRows: (ids: string[], mode: "select" | "unselect" | "all" | "none") => {
+                        if (mode === "all") setSelectedItemIds(new Set(items.map(it => it.id)));
+                        else if (mode === "none") setSelectedItemIds(new Set());
+                        else {
+                          setSelectedItemIds(prev => {
+                            const next = new Set(prev);
+                            ids.forEach(id => mode === "select" ? next.add(id) : next.delete(id));
+                            return next;
+                          });
+                        }
+                      },
+                      getSelectedCount: () => selectedItemIds.size,
+                      openAssignDialog: (kind: "vendor" | "user" | "category") => {
+                        if (kind === "vendor") { loadVendors(); setShowAssignDialog(true); }
+                        else if (kind === "user") { loadUsers(); setShowAssignUserDialog(true); }
+                        else setShowAssignCategoryDialog(true);
+                      },
+                      savePlan: async () => {
+                        if (!name.trim()) return { ok: false, reason: "missing_name" };
+                        await performSave();
+                        return { ok: true };
+                      },
+                      getPlanMeta: () => ({ name, location: locationStr, date: planDate, projectId, projects, isEditing, currentId, currentPage, totalPages, isCompact, selectedCount: selectedItemIds.size }),
+                      setPlanMeta: (field: "name" | "location" | "date" | "project", val: string) => {
+                        if (field === "name") setName(val);
+                        else if (field === "location") setLocationStr(val);
+                        else if (field === "date") setPlanDate(val);
+                        else if (field === "project") setProjectId(val);
+                      },
+                      openExport: () => setIsPdfDialogOpen(true),
+                      openEmail: () => setIsEmailDialogOpen(true),
+                      saveAsTemplate: async (templateName: string) => {
+                        const res = await apiFetch("/api/sketch-templates", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ name: templateName, template_data: { items, location: locationStr } })
+                        });
+                        if (res.ok) toast({ title: "Success", description: "Template saved" });
+                        return res.ok;
+                      },
+                      checkDuplicates: () => findDuplicatesInCurrentPlan(),
+                      openNewVersion: () => setShowNewVersionDialog(true),
+                      lockPlan: async () => {
+                        if (!currentId) return false;
+                        const res = await apiFetch(`/api/sketch-plans/${currentId}/lock`, { method: "POST" });
+                        if (res.ok) {
+                          toast({ title: "Plan Locked", description: "This plan is now read-only." });
+                          setIsLocked(true);
+                        }
+                        return res.ok;
+                      },
+                      deleteVersion: async () => {
+                        if (!currentId) return false;
+                        const res = await apiFetch(`/api/sketch-plans/${currentId}`, { method: "DELETE" });
+                        if (res.ok) {
+                          toast({ title: "Version Deleted", description: `Version ${currentVersionNumber} has been deleted.` });
+                          const remaining = siblingVersions.filter(v => v.id !== currentId);
+                          setLocation(remaining.length > 0 ? `/edit-sketch-plan/${remaining[remaining.length - 1].id}` : "/sketch-plans");
+                        }
+                        return res.ok;
+                      },
+                      openImport: () => setImportDialogOpen(true),
+                      setCompact: (val: boolean | "toggle") => setIsCompact(prev => val === "toggle" ? !prev : val),
+                      setPage: (p: number) => setCurrentPage(Math.min(Math.max(p, 1), Math.max(totalPages, 1))),
+                      setSearchFilter: (q: string) => setSearchTerm(q),
+                      setCategoryFilter: (cat: string) => { setCategoryFilter(cat); setCurrentPage(1); },
+                      setSort: (criteria: string) => handleSort(criteria),
+                      toggleColumn: (col: string) => {
+                        if (col === "all") showAllColumns();
+                        else if (col === "reset") resetDefaultLayout();
+                        else if (col in columnVisibility) toggleColumn(col as keyof ColumnVisibility);
+                      },
+                      goBack: () => setLocation("/sketch-plans"),
+                    }}
+                    disabled={isLocked || isSupplierReadOnly}
+                  />
+                </span>
 
                 {/* Presence Avatars */}
                 <div className="flex items-center gap-2 ml-4">
@@ -4292,7 +4328,7 @@ export default function CreateSketchPlan() {
                     <div className="relative group ml-4">
                       <label className="cursor-pointer block">
                         <input type="file" className="hidden" accept="image/*" onChange={handleAvatarChange} />
-                        <div className="h-8 w-8 rounded-full border-2 border-indigo-500 border-dashed flex items-center justify-center bg-indigo-50 group-hover:bg-indigo-100 transition-colors overflow-hidden">
+                        <div className="h-8 w-8 rounded-full border-2 border-indigo-500 border-dashed flex items-center justify-center bg-indigo-50 group-hover:bg-indigo-100 group-hover:border-indigo-600 group-hover:shadow-md group-active:scale-95 transition-all overflow-hidden">
                           {myAvatar ? (
                             <img src={myAvatar} alt="Me" className="h-full w-full object-cover" />
                           ) : (
@@ -4314,58 +4350,58 @@ export default function CreateSketchPlan() {
                   </div>
                 </div>
 
-                {/* Version dropdown - only shown when editing */}
-                {isEditing && siblingVersions.length > 0 && (
-                  <div className="flex items-center gap-2 ml-2">
-                    <span className="text-xs text-slate-500 font-bold uppercase">Ver:</span>
-                    <Select
-                      value={currentId || ''}
-                      onValueChange={(val) => val !== currentId && setLocation(`/edit-sketch-plan/${val}`)}
-                    >
-                      <SelectTrigger className="h-8 w-24 text-xs font-bold border-indigo-200 bg-indigo-50 text-indigo-700">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {siblingVersions.map(v => (
-                          <SelectItem key={v.id} value={v.id} className="text-xs font-medium">
-                            V{v.version_number || 1} {v.is_locked ? '🔒' : ''} {v.version_status === 'approved' ? '✅' : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
               </div>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => setIsPdfDialogOpen(true)} className="gap-1.5 h-8 text-[10px] border-indigo-200 text-indigo-600 hover:bg-indigo-50">
-                  <FileText className="w-3 h-3" /> Export
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => setIsEmailDialogOpen(true)} className="gap-1.5 h-8 text-[10px] border-indigo-200 text-indigo-600 hover:bg-indigo-50">
-                  <MessageSquare className="w-3 h-3" /> Email Plan
-                </Button>
-                {!isSupplierReadOnly && (
-                  <Button variant="outline" size="sm" onClick={() => {
-                    const templateName = prompt("Enter a name for this template:", name);
-                    if (templateName) {
-                      apiFetch("/api/sketch-templates", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ name: templateName, template_data: { items, location: locationStr } })
-                      }).then(res => res.ok && toast({ title: "Success", description: "Template saved" }));
-                    }
-                  }} className="gap-1.5 h-8 text-[10px]">
-                    <Layers className="w-3 h-3" /> Save as Template
-                  </Button>
-                )}
-                {!isSupplierReadOnly && (
-                  <Button variant="outline" size="sm" onClick={findDuplicatesInCurrentPlan} className="gap-1.5 h-8 text-[10px] border-amber-200 text-amber-600 hover:bg-amber-50">
-                    <Copy className="w-3 h-3" /> Check Duplicates
-                  </Button>
-                )}
+                {/* Advanced Options: secondary actions live in one menu */}
+                <DropdownMenu onOpenChange={(open) => {
+                  if (open) setVoiceActive(voiceWrapRef.current?.querySelector('[data-testid="voice-assistant-toggle"]')?.getAttribute("aria-pressed") === "true");
+                }}>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" className="gap-1.5 h-8 text-[10px] border-indigo-200 text-indigo-600 transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:shadow-md active:scale-95 data-[state=open]:bg-indigo-50 data-[state=open]:border-indigo-400" data-testid="advanced-options-button">
+                      <SlidersHorizontal className="w-3 h-3" /> Advanced Options <ChevronDown className="w-3 h-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    {!isLocked && !isSupplierReadOnly && (
+                      <>
+                        <DropdownMenuItem className="gap-2 text-xs" onSelect={() => (voiceWrapRef.current?.querySelector('[data-testid="voice-assistant-toggle"]') as HTMLButtonElement | null)?.click()}>
+                          <Mic className="w-3.5 h-3.5" /> Voice Assistant
+                          <span className={cn("ml-auto text-[10px] font-bold uppercase", voiceActive ? "text-emerald-600" : "text-slate-400")}>{voiceActive ? "On" : "Off"}</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    <DropdownMenuItem className="gap-2 text-xs" onSelect={() => setIsPdfDialogOpen(true)}>
+                      <FileText className="w-3.5 h-3.5" /> Export
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="gap-2 text-xs" onSelect={() => setIsEmailDialogOpen(true)}>
+                      <MessageSquare className="w-3.5 h-3.5" /> Email Plan
+                    </DropdownMenuItem>
+                    {!isSupplierReadOnly && (
+                      <>
+                        <DropdownMenuItem className="gap-2 text-xs" onSelect={() => {
+                          const templateName = prompt("Enter a name for this template:", name);
+                          if (templateName) {
+                            apiFetch("/api/sketch-templates", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ name: templateName, template_data: { items, location: locationStr } })
+                            }).then(res => res.ok && toast({ title: "Success", description: "Template saved" }));
+                          }
+                        }}>
+                          <Layers className="w-3.5 h-3.5" /> Save as Template
+                        </DropdownMenuItem>
+                        <DropdownMenuItem className="gap-2 text-xs text-amber-600 focus:text-amber-700" onSelect={() => findDuplicatesInCurrentPlan()}>
+                          <Copy className="w-3.5 h-3.5" /> Check Duplicates
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
 
                 {!isSupplierReadOnly && (
-                  <Button onClick={savePlan} disabled={saving || isLocked} className="gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white h-8 px-4 text-[10px] font-bold shadow-sm">
-                    <Save className="w-3 h-3" /> {saving ? "Saving..." : "Save Plan"}
+                  <Button onClick={savePlan} disabled={saving || isLocked} size="sm" className="h-8 w-8 p-0 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all duration-150 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title={saving ? "Saving..." : "Save Plan"} aria-label="Save Plan">
+                    {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                   </Button>
                 )}
 
@@ -4374,7 +4410,7 @@ export default function CreateSketchPlan() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 w-8 p-0 text-red-500 border-red-200 hover:bg-red-50"
+                    className="gap-1.5 h-8 w-8 p-0 text-red-500 border-red-200 transition-all duration-150 hover:bg-red-50 hover:border-red-400 hover:text-red-600 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                     onClick={handleDeleteVersion}
                     disabled={saving || isLocked}
                     title="Delete this version"
@@ -4383,12 +4419,19 @@ export default function CreateSketchPlan() {
                   </Button>
                 )}
 
+                {/* Lock Plan icon - sits right next to Delete */}
+                {isEditing && !isLocked && (
+                  <Button size="sm" variant="outline" onClick={handleLockPlan} className="h-8 w-8 p-0 border-slate-200 text-slate-600 transition-all duration-150 hover:text-amber-700 hover:border-amber-400 hover:bg-amber-50 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title="Lock Plan" aria-label="Lock Plan">
+                    <Lock className="w-3.5 h-3.5" />
+                  </Button>
+                )}
+
                 {/* New Version Button */}
                 {isEditing && !isSupplierReadOnly && (
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 text-[10px] text-violet-600 border-violet-200 hover:bg-violet-50"
+                    className="gap-1.5 h-8 text-[10px] text-violet-600 border-violet-200 transition-all duration-150 hover:bg-violet-50 hover:border-violet-400 hover:shadow-md active:scale-95"
                     onClick={() => setShowNewVersionDialog(true)}
                     title="Create a new version of this plan"
                   >
@@ -4473,11 +4516,7 @@ export default function CreateSketchPlan() {
                           )
                         )}
                       </div>
-                    ) : (
-                      <Button size="sm" variant="outline" onClick={handleLockPlan} className="h-9 gap-1.5 border-slate-200 text-slate-600 hover:text-amber-700 hover:border-amber-300">
-                        <Lock className="w-3.5 h-3.5" /> Lock Plan
-                      </Button>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -4489,27 +4528,27 @@ export default function CreateSketchPlan() {
               )}
 
               {/* Basic Details - Compact */}
-              <Card className="border-slate-200 shadow-sm relative z-10">
-                <CardContent className="p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  <div className="space-y-1 col-span-1 md:col-span-3">
-                    <Label className="text-[10px] uppercase font-bold text-slate-500">Plan Name</Label>
+              <Card className="border border-slate-300 shadow-sm relative z-10 bg-slate-50/40 transition-shadow duration-200 hover:shadow-md">
+                <CardContent className="p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-3">
+                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Plan Name</Label>
                     <Input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className={cn("h-8 text-xs", !name.trim() && "border-red-300 bg-red-50 focus:ring-red-500")}
+                      className={cn("h-9 text-xs px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500", !name.trim() && "border-red-400 bg-red-50 focus-visible:ring-red-500 focus-visible:border-red-500")}
                       placeholder="Enter Plan Name (Required)"
                       disabled={isLocked || isSupplierReadOnly}
                     />
                   </div>
-                  <div className="space-y-1 col-span-1 md:col-span-3">
-                    <Label className="text-[10px] uppercase font-bold text-slate-500">Associated Project</Label>
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-3">
+                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Associated Project</Label>
                     <Popover open={projectOpen} onOpenChange={setProjectOpen}>
                       <PopoverTrigger asChild>
                         <Button
                           variant="outline"
                           role="combobox"
                           aria-expanded={projectOpen}
-                          className="w-full justify-between h-8 text-xs font-normal px-2"
+                          className="w-full justify-between h-9 text-xs font-normal px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500 hover:bg-white"
                           disabled={isLocked || isSupplierReadOnly}
                         >
                           <span className="truncate">
@@ -4551,21 +4590,21 @@ export default function CreateSketchPlan() {
                       </PopoverContent>
                     </Popover>
                   </div>
-                  <div className="space-y-1 col-span-1 md:col-span-2">
-                    <Label className="text-[10px] uppercase font-bold text-slate-500">Plan Date</Label>
-                    <Input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="h-8 text-xs" disabled={isLocked || isSupplierReadOnly} />
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-2">
+                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Plan Date</Label>
+                    <Input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="h-9 text-xs px-3 w-full border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" disabled={isLocked || isSupplierReadOnly} />
                   </div>
-                  <div className="space-y-1 col-span-1 md:col-span-4">
-                    <Label className="text-[10px] uppercase font-bold text-slate-500">Site Location / Address</Label>
-                    <Input value={locationStr} onChange={(e) => setLocationStr(e.target.value)} className="h-8 text-xs" placeholder="Address" disabled={isLocked || isSupplierReadOnly} />
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-4">
+                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Site Location / Address</Label>
+                    <Input value={locationStr} onChange={(e) => setLocationStr(e.target.value)} className="h-9 text-xs px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" placeholder="Address" disabled={isLocked || isSupplierReadOnly} />
                   </div>
                 </CardContent>
               </Card>
 
               {/* Enhanced Items Section */}
               {/* Project Items - Main Workspace */}
-              <div className="sticky top-0 z-20 bg-white shadow-sm border-b border-slate-200 p-4 rounded-lg mb-4 flex flex-col gap-4">
-                <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+              <div className="sticky top-0 z-20 bg-white shadow-sm border border-slate-300 p-3 rounded-xl mb-4 flex flex-col gap-3">
+                <div className="flex flex-col md:flex-row justify-between items-center gap-3">
                   <div className="flex items-center gap-2 w-full md:w-auto flex-1">
                     <div className="relative w-full max-w-sm">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -4573,11 +4612,11 @@ export default function CreateSketchPlan() {
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         placeholder="Search item name or notes..."
-                        className="pl-9 h-10 border-slate-200 shadow-sm focus:ring-indigo-500"
+                        className="pl-9 h-9 text-xs border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500"
                       />
                     </div>
                     <Select value={sortBy} onValueChange={handleSort}>
-                      <SelectTrigger className="w-[160px] h-10 bg-white">
+                      <SelectTrigger className="w-[160px] h-9 text-xs bg-white border-slate-300 shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md">
                         <div className="flex items-center gap-2">
                           <ArrowDownAz className="w-4 h-4 text-slate-400" />
                           <SelectValue placeholder="Sort Items" />
@@ -4596,10 +4635,10 @@ export default function CreateSketchPlan() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     <Popover>
                       <PopoverTrigger asChild>
-                        <Button variant="outline" size="sm" className="h-10 gap-1.5 border-slate-200 hover:border-indigo-400 bg-white shadow-sm">
+                        <Button variant="outline" size="sm" className="h-9 gap-1.5 border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-50 hover:shadow-md active:scale-95 data-[state=open]:border-indigo-400 data-[state=open]:bg-indigo-50">
                           <Settings className="w-4 h-4 text-slate-500" />
                           <span className="text-xs font-bold text-slate-700">Manage Columns</span>
                         </Button>
@@ -4661,31 +4700,38 @@ export default function CreateSketchPlan() {
                       </PopoverContent>
                     </Popover>
 
-                    <div className="flex items-center gap-3 bg-white p-2 rounded-lg border border-slate-200 shadow-sm h-10">
-                      <Label htmlFor="compact-mode" className="text-xs font-bold text-slate-600 cursor-pointer">Compact View</Label>
-                      <Checkbox
-                        id="compact-mode"
-                        checked={isCompact}
-                        onCheckedChange={(checked) => setIsCompact(!!checked)}
-                      />
-                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setIsCompact(prev => !prev)}
+                      aria-pressed={isCompact}
+                      title={isCompact ? "Switch to comfortable rows" : "Switch to compact rows"}
+                      className={cn(
+                        "h-9 gap-1.5 shadow-sm transition-all duration-150 hover:shadow-md active:scale-95",
+                        isCompact ? "border-indigo-500 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" : "border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:bg-indigo-50"
+                      )}
+                    >
+                      <Rows3 className="w-4 h-4" />
+                      <span className="text-xs font-bold">Compact View</span>
+                    </Button>
                   </div>
                 </div>
 
-                {/* Category Tabs - Horizontal Scrolling */}
-                <div className="border-t pt-3 relative bg-slate-50/30 px-4 -mx-4">
+                {/* Category Tabs - pill row */}
+                <div className="border-t border-slate-200 pt-3 relative">
                   <div className="overflow-x-auto pb-1 custom-scrollbar scroll-smooth">
                     <Tabs value={categoryFilter} onValueChange={setCategoryFilter} className="w-full">
-                      <TabsList className="bg-transparent p-0 flex justify-start h-10 flex-nowrap gap-1 w-full overflow-visible">
-                        <TabsTrigger value="all" className="text-[10px] font-black px-6 h-9 uppercase tracking-widest rounded-t-lg border-x border-t border-transparent data-[state=active]:border-slate-200 data-[state=active]:bg-white data-[state=active]:text-indigo-600 transition-all shrink-0">
-                          All ({items.length})
+                      <TabsList className="bg-transparent p-0 flex justify-start h-auto flex-nowrap gap-1.5 w-full overflow-visible">
+                        <TabsTrigger value="all" className="group h-8 px-3 gap-2 text-[11px] font-bold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm shrink-0">
+                          All <span className="min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500 group-data-[state=active]:bg-white/25 group-data-[state=active]:text-white">{items.length}</span>
                         </TabsTrigger>
 
                         <Reorder.Group
                           axis="x"
                           values={categoryOrder}
                           onReorder={setCategoryOrder}
-                          className="flex h-10 gap-1 overflow-visible"
+                          className="flex gap-1.5 overflow-visible list-none p-0 m-0"
                           as="div"
                         >
                           {categoryOrder.map((cat) => {
@@ -4695,13 +4741,14 @@ export default function CreateSketchPlan() {
                               <Reorder.Item
                                 key={cat}
                                 value={cat}
-                                className="relative select-none shrink-0"
+                                as="div"
+                                className="relative select-none shrink-0 list-none"
                               >
                                 <TabsTrigger
                                   value={cat}
-                                  className="text-[10px] font-black px-6 h-9 uppercase tracking-widest rounded-t-lg border-x border-t border-transparent data-[state=active]:border-slate-200 data-[state=active]:bg-white data-[state=active]:text-indigo-600 transition-all whitespace-nowrap"
+                                  className="group h-8 px-3 gap-2 text-[11px] font-bold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm whitespace-nowrap"
                                 >
-                                  {cat} ({count})
+                                  {cat} <span className="min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500 group-data-[state=active]:bg-white/25 group-data-[state=active]:text-white">{count}</span>
                                 </TabsTrigger>
                               </Reorder.Item>
                             );
@@ -4714,10 +4761,81 @@ export default function CreateSketchPlan() {
               </div>
 
               <Card className="border-slate-200 shadow-sm overflow-hidden">
-                <CardHeader className="bg-slate-50/50 py-3 border-b flex flex-row items-center justify-between">
-                  <CardTitle className="text-sm font-bold flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-indigo-500" /> Project Itemized Requirements
-                  </CardTitle>
+                <CardHeader className="bg-slate-50/50 py-3 border-b flex flex-row flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-indigo-500" /> Project Itemized Requirements
+                    </CardTitle>
+                    <div className="flex items-center gap-3 md:pl-4 md:ml-1 md:border-l md:border-slate-300">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0 border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
+                        title="Previous" aria-label="Previous"
+                        onClick={() => {
+                          if (currentPage > 1) {
+                            setCurrentPage(prev => prev - 1);
+                          } else {
+                            const catList = navCategoryList;
+                            const currentIdx = catList.indexOf(categoryFilter);
+                            if (currentIdx > 0) {
+                              setCategoryFilter(catList[currentIdx - 1] || "all");
+                              setCurrentPage(1);
+                            }
+                          }
+                        }}
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </Button>
+
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          {totalPages > 1 && Array.from({ length: totalPages }).map((_, i) => (
+                            <button
+                              key={i}
+                              onClick={() => setCurrentPage(i + 1)}
+                              className={cn(
+                                "w-7 h-7 rounded-full text-[10px] font-bold transition-all",
+                                currentPage === i + 1 ? "bg-indigo-600 text-white shadow-md scale-105" : "bg-white text-slate-400 hover:text-indigo-600 border border-slate-100"
+                              )}
+                            >
+                              {i + 1}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="h-4 w-px bg-slate-200 mx-1" />
+                        <div className="flex flex-col">
+                          <span className="text-[10px] font-black text-indigo-900 uppercase tracking-widest leading-none">
+                            {categoryFilter === "all" ? "Master View" : categoryFilter}
+                          </span>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter">
+                            Page {currentPage} of {totalPages}
+                          </span>
+                        </div>
+                      </div>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0 border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
+                        title="Next" aria-label="Next"
+                        onClick={() => {
+                          if (currentPage < totalPages) {
+                            setCurrentPage(prev => prev + 1);
+                          } else {
+                            const catList = navCategoryList;
+                            const currentIdx = catList.indexOf(categoryFilter);
+                            if (currentIdx < catList.length - 1) {
+                              setCategoryFilter(catList[currentIdx + 1] || "all");
+                              setCurrentPage(1);
+                            }
+                          }
+                        }}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
                   <div className="flex gap-2">
                     {userRole === "supplier" && currentId && (
                       <Button
@@ -4768,10 +4886,26 @@ export default function CreateSketchPlan() {
                           }}
                           size="sm"
                           variant="outline"
-                          className="h-8 gap-1.5 border-blue-600 text-blue-600 hover:bg-blue-50 font-bold shadow-sm transition-all active:scale-95"
+                          className="h-8 w-8 p-0 border-blue-300 text-blue-600 shadow-sm transition-all duration-150 hover:bg-blue-50 hover:border-blue-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                           disabled={items.length === 0}
+                          title="Preview BOM"
+                          aria-label="Preview BOM"
                         >
-                          <Eye className="w-3.5 h-3.5" /> Preview BOM
+                          <Eye className="w-4 h-4" />
+                        </Button>
+                        <Button onClick={addItem} size="sm" variant="outline" className="h-8 w-8 p-0 border-indigo-300 text-indigo-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" disabled={isLocked} title="Add New Row" aria-label="Add New Row">
+                          <Plus className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          onClick={() => setImportDialogOpen(true)}
+                          size="sm"
+                          variant="outline"
+                          className="h-8 w-8 p-0 border-emerald-300 text-emerald-600 shadow-sm transition-all duration-150 hover:bg-emerald-50 hover:border-emerald-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                          disabled={isLocked}
+                          title="Import Excel/PDF"
+                          aria-label="Import Excel/PDF"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
                         </Button>
                         <Button
                           onClick={() => {
@@ -4780,130 +4914,22 @@ export default function CreateSketchPlan() {
                             setIsDirectToBoqDialogOpen(true);
                           }}
                           size="sm"
-                          className="h-8 gap-1 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white shadow-md transition-all active:scale-95"
+                          className="h-8 gap-1 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white shadow-md transition-all duration-150 hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                           disabled={isLocked || items.length === 0}
                         >
                           <Zap className="w-3.5 h-3.5 fill-amber-300 text-amber-300" /> Generate BOM Now
                         </Button>
-                        <Button onClick={addItem} size="sm" variant="outline" className="h-8 gap-1 border-indigo-200 text-indigo-600 hover:bg-indigo-50" disabled={isLocked}>
-                          <Plus className="w-3.5 h-3.5" /> Add New Row
-                        </Button>
-                        <Button
-                          onClick={() => setImportDialogOpen(true)}
-                          size="sm"
-                          variant="outline"
-                          className="h-8 gap-1.5 border-emerald-200 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-300 font-bold transition-all shadow-sm"
-                          disabled={isLocked}
-                        >
-                          <Upload className="w-3.5 h-3.5" /> Import Excel/PDF
-                        </Button>
                       </>
                     )}
-                    <Button onClick={() => setLocation("/sketch-plans")} size="sm" variant="ghost" className="h-8 text-slate-500">
+                    <div className="w-px h-6 bg-slate-200 self-center mx-1" />
+                    <Button onClick={() => setLocation("/sketch-plans")} size="sm" variant="ghost" className="h-8 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800">
                       Cancel
                     </Button>
                   </div>
                 </CardHeader>
 
-                {/* Top Navigation Bar */}
-                <div className="py-2.5 px-4 border-b bg-slate-50/50 flex flex-col md:flex-row items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 px-3 gap-1.5 font-bold text-[10px] uppercase tracking-widest border-slate-200 text-slate-600 hover:bg-white shadow-sm"
-                      onClick={() => {
-                        if (currentPage > 1) {
-                          setCurrentPage(prev => prev - 1);
-                        } else {
-                          const catList = ["all", ...Array.from(new Set(items.map(it => it.category).filter(Boolean) as string[]))].sort();
-                          const currentIdx = catList.indexOf(categoryFilter);
-                          if (currentIdx > 0) {
-                            setCategoryFilter(catList[currentIdx - 1] || "all");
-                            setCurrentPage(1);
-                          }
-                        }
-                      }}
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" /> Previous
-                    </Button>
-
-                    <div className="flex items-center gap-3">
-                      <div className="flex items-center gap-2">
-                        {totalPages > 1 && Array.from({ length: totalPages }).map((_, i) => (
-                          <button
-                            key={i}
-                            onClick={() => setCurrentPage(i + 1)}
-                            className={cn(
-                              "w-7 h-7 rounded-full text-[10px] font-bold transition-all",
-                              currentPage === i + 1 ? "bg-indigo-600 text-white shadow-md scale-105" : "bg-white text-slate-400 hover:text-indigo-600 border border-slate-100"
-                            )}
-                          >
-                            {i + 1}
-                          </button>
-                        ))}
-                        {totalPages <= 1 && (
-                          <Badge variant="outline" className="bg-white text-indigo-900 border-indigo-100 text-[9px] font-bold px-2 py-0.5 uppercase tracking-tighter">
-                            Single Page
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="h-4 w-px bg-slate-200 mx-1" />
-                      <div className="flex flex-col">
-                        <span className="text-[10px] font-black text-indigo-900 uppercase tracking-widest leading-none">
-                          {categoryFilter === "all" ? "Master View" : categoryFilter}
-                        </span>
-                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter">
-                          Page {currentPage} of {totalPages}
-                        </span>
-                      </div>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 px-3 gap-1.5 font-bold text-[10px] uppercase tracking-widest border-slate-200 text-slate-600 hover:bg-white shadow-sm"
-                      onClick={() => {
-                        if (currentPage < totalPages) {
-                          setCurrentPage(prev => prev + 1);
-                        } else {
-                          const catList = ["all", ...Array.from(new Set(items.map(it => it.category).filter(Boolean) as string[]))].sort();
-                          const currentIdx = catList.indexOf(categoryFilter);
-                          if (currentIdx < catList.length - 1) {
-                            setCategoryFilter(catList[currentIdx + 1] || "all");
-                            setCurrentPage(1);
-                          }
-                        }
-                      }}
-                    >
-                      Next <ChevronRight className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-
-                  <div className="hidden lg:flex items-center gap-1.5">
-                    {(["all", ...Array.from(new Set(items.map(it => it.category).filter(Boolean) as string[]))].sort() as string[]).map((cat, idx) => (
-                      <TooltipProvider key={cat}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <div
-                              className={cn(
-                                "h-1.5 rounded-full transition-all cursor-pointer",
-                                categoryFilter === cat ? "w-8 bg-indigo-600" : "w-3 bg-slate-200 hover:bg-slate-300"
-                              )}
-                              onClick={() => setCategoryFilter(cat)}
-                            />
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p className="text-[10px] font-bold">{cat === "all" ? "All Materials" : cat}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    ))}
-                  </div>
-                </div>
-
                 <CardContent className="p-0">
-                  <div className="overflow-x-auto">
+                  <div className="overflow-auto max-h-[calc(100vh-13rem)]">
                     <table className="border-collapse" style={{ tableLayout: "fixed", width: `${getTableWidth()}px`, minWidth: "100%" }}>
                       <colgroup>
                         <col style={{ width: "48px" }} />
@@ -4919,8 +4945,8 @@ export default function CreateSketchPlan() {
                         {columnVisibility.post && <col style={{ width: `${columnWidths.post}px` }} />}
                         {columnVisibility.del && <col style={{ width: `${columnWidths.del}px` }} />}
                       </colgroup>
-                      <thead>
-                        <tr className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 border-b">
+                      <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(203_213_225)]">
+                        <tr className="text-[10px] uppercase tracking-wider text-slate-500">
                           <th className={cn("px-2", isCompact ? "py-1" : "py-3")}>
                             {!isSupplier && (
                               <Checkbox
@@ -5283,20 +5309,6 @@ export default function CreateSketchPlan() {
                         </div>
                       </DialogContent>
                     </Dialog>
-                  </CardContent>
-                </Card>
-
-                {/* Quick Tips */}
-                <Card className="border-slate-200 shadow-sm bg-slate-50/30 flex flex-col">
-                  <CardContent className="p-4 flex flex-col justify-center h-full text-[10px] text-slate-500">
-                    <p className="font-bold text-slate-700 mb-2 flex items-center gap-1.5 underline decoration-indigo-300 underline-offset-4"><FileText className="w-3.5 h-3.5" /> Site Visit Tips:</p>
-                    <ul className="list-disc list-inside space-y-1 ml-1 leading-relaxed">
-                      <li>Use the <span className="text-indigo-600 font-bold">Unit Toggle</span> for each row (ft/mm).</li>
-                      <li>Dimensions <span className="text-indigo-600 font-bold">auto-calculate</span> Qty (override if needed).</li>
-                      <li>Search <span className="text-indigo-600 font-bold">Materials/Products</span> from multiple DB sources.</li>
-                      <li>Snap photos per item for accurate documentation.</li>
-                      <li>Save as <span className="text-indigo-600 font-bold">Template</span> for repeated site structures.</li>
-                    </ul>
                   </CardContent>
                 </Card>
               </div>

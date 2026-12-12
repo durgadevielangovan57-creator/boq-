@@ -1,3 +1,4 @@
+import { Can } from "@/lib/access";
 import { useState, useEffect } from "react";
 import { Layout } from "@/components/layout/Layout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -105,7 +106,9 @@ function FormTemplateManager() {
                     <CardTitle>Form Templates</CardTitle>
                     <CardDescription>Custom fields, rows and columns admins can attach when creating a tender (e.g. vendor eligibility forms, technical bid forms).</CardDescription>
                 </div>
-                <Button className="tg-create-btn" onClick={openNew}><Plus className="h-4 w-4 mr-1" /> New Form Template</Button>
+                <Can module="form_builder" action="create">
+                    <Button className="tg-create-btn" onClick={openNew}><Plus className="h-4 w-4 mr-1" /> New Form Template</Button>
+                </Can>
             </CardHeader>
             <CardContent>
                 <Table>
@@ -130,9 +133,13 @@ function FormTemplateManager() {
                                     <TableCell>{(t.schema?.sections || []).length}</TableCell>
                                     <TableCell className="text-right space-x-1">
                                         <Button variant="ghost" size="icon" onClick={() => openPreview(t)}><Eye className="h-4 w-4" /></Button>
-                                        <Button variant="ghost" size="icon" onClick={() => openEdit(t)}><Pencil className="h-4 w-4" /></Button>
+                                        <Can module="form_builder" action="edit">
+                                            <Button variant="ghost" size="icon" onClick={() => openEdit(t)}><Pencil className="h-4 w-4" /></Button>
+                                        </Can>
                                         <Button variant="ghost" size="icon" onClick={() => duplicate(t.id)}><Copy className="h-4 w-4" /></Button>
-                                        <Button variant="ghost" size="icon" onClick={() => remove(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                        <Can module="form_builder" action="delete">
+                                            <Button variant="ghost" size="icon" onClick={() => remove(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                        </Can>
                                     </TableCell>
                                 </TableRow>
                             ))
@@ -265,7 +272,9 @@ function SummarySheetManager() {
                         A print-style report you design once - with text, logo, tables and signatures bound to live tender/vendor data - then attach and export as PDF from any tender.
                     </CardDescription>
                 </div>
-                <Button className="tg-create-btn" onClick={openNew}><Plus className="h-4 w-4 mr-1" /> New Summary Sheet</Button>
+                <Can module="form_builder" action="create">
+                    <Button className="tg-create-btn" onClick={openNew}><Plus className="h-4 w-4 mr-1" /> New Summary Sheet</Button>
+                </Can>
             </CardHeader>
             <CardContent>
                 <Table>
@@ -288,9 +297,13 @@ function SummarySheetManager() {
                                     <TableCell className="text-muted-foreground text-sm">{t.description || "—"}</TableCell>
                                     <TableCell className="text-right space-x-1">
                                         <Button variant="ghost" size="icon" onClick={() => { setPreviewTemplate(t); setPreviewOpen(true); }}><Eye className="h-4 w-4" /></Button>
-                                        <Button variant="ghost" size="icon" onClick={() => openEdit(t)}><Pencil className="h-4 w-4" /></Button>
+                                        <Can module="form_builder" action="edit">
+                                            <Button variant="ghost" size="icon" onClick={() => openEdit(t)}><Pencil className="h-4 w-4" /></Button>
+                                        </Can>
                                         <Button variant="ghost" size="icon" onClick={() => duplicate(t.id)}><Copy className="h-4 w-4" /></Button>
-                                        <Button variant="ghost" size="icon" onClick={() => remove(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                        <Can module="form_builder" action="delete">
+                                            <Button variant="ghost" size="icon" onClick={() => remove(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                        </Can>
                                     </TableCell>
                                 </TableRow>
                             ))

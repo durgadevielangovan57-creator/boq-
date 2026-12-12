@@ -1,3 +1,4 @@
+import { Can } from "@/lib/access";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Layout } from "@/components/layout/Layout";
@@ -373,12 +374,16 @@ export default function POApprovals() {
                         <span className="text-sm font-semibold text-slate-700">{selectedItems.length} selected</span>
                         <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setSelectedIds([])}>Clear</Button>
                         <div className="ml-auto flex gap-2">
-                            <Button variant="outline" size="sm" className="h-8 border-red-600 text-red-600 hover:bg-red-50" onClick={() => { setBulkComment(""); setBulkMode("reject"); }}>
-                                <XCircle className="h-4 w-4 mr-1" /> Reject selected
-                            </Button>
-                            <Button size="sm" className="h-8 bg-green-600 hover:bg-green-700 text-white" onClick={() => setBulkMode("approve")}>
-                                <CheckCircle2 className="h-4 w-4 mr-1" /> Approve selected
-                            </Button>
+                            <Can module="po_approvals" action="approve">
+                                <Button variant="outline" size="sm" className="h-8 border-red-600 text-red-600 hover:bg-red-50" onClick={() => { setBulkComment(""); setBulkMode("reject"); }}>
+                                    <XCircle className="h-4 w-4 mr-1" /> Reject selected
+                                </Button>
+                            </Can>
+                            <Can module="po_approvals" action="approve">
+                                <Button size="sm" className="h-8 bg-green-600 hover:bg-green-700 text-white" onClick={() => setBulkMode("approve")}>
+                                    <CheckCircle2 className="h-4 w-4 mr-1" /> Approve selected
+                                </Button>
+                            </Can>
                         </div>
                     </div>
                 )}
@@ -486,12 +491,16 @@ export default function POApprovals() {
                                                         <span className="text-xs text-muted-foreground italic self-center">Admin approval required</span>
                                                     ) : (
                                                         <>
-                                                            <Button variant="outline" size="sm" className="border-red-600 text-red-600 hover:bg-red-50" onClick={() => { setSelectedItem(item); setApprovalAction("reject"); setShowApprovalDialog(true); }}>
-                                                                <XCircle className="h-4 w-4 mr-1" /> Reject
-                                                            </Button>
-                                                            <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white" disabled={checkingId === item.id || isSubmitting} onClick={() => handleApproveClick(item)}>
-                                                                <CheckCircle2 className="h-4 w-4 mr-1" /> Approve
-                                                            </Button>
+                                                            <Can module="po_approvals" action="approve">
+                                                                <Button variant="outline" size="sm" className="border-red-600 text-red-600 hover:bg-red-50" onClick={() => { setSelectedItem(item); setApprovalAction("reject"); setShowApprovalDialog(true); }}>
+                                                                    <XCircle className="h-4 w-4 mr-1" /> Reject
+                                                                </Button>
+                                                            </Can>
+                                                            <Can module="po_approvals" action="approve">
+                                                                <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white" disabled={checkingId === item.id || isSubmitting} onClick={() => handleApproveClick(item)}>
+                                                                    <CheckCircle2 className="h-4 w-4 mr-1" /> Approve
+                                                                </Button>
+                                                            </Can>
                                                         </>
                                                     )}
                                                 </div>

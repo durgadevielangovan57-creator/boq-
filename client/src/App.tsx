@@ -4,6 +4,7 @@ import { queryClient } from "./lib/queryClient";
 import { AuthProvider } from "./lib/auth-context";
 import { DataProvider } from "./lib/store";
 import { Toaster } from "@/components/ui/toaster";
+import { toast } from "@/hooks/use-toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import NotFound from "@/pages/not-found";
@@ -268,6 +269,22 @@ function NavigationLogger() {
   return null;
 }
 
+// Shows a friendly message when the server refuses an action because the user's
+// custom role does not allow it (see lib/api.ts -> "access-denied" event).
+function AccessDeniedNotice() {
+  useEffect(() => {
+    let last = 0;
+    const h = () => {
+      if (Date.now() - last < 3000) return;
+      last = Date.now();
+      toast({ title: "Not allowed", description: "Your role does not have permission for this action.", variant: "destructive" });
+    };
+    window.addEventListener("access-denied", h);
+    return () => window.removeEventListener("access-denied", h);
+  }, []);
+  return null;
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -275,6 +292,7 @@ function App() {
         <DataProvider>
           <TooltipProvider>
             <Toaster />
+            <AccessDeniedNotice />
             <NavigationLogger />
             <Router />
           </TooltipProvider>

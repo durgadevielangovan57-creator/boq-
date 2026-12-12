@@ -1,3 +1,4 @@
+import { Can } from "@/lib/access";
 import React, { useEffect, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Layout } from "@/components/layout/Layout";
@@ -558,476 +559,476 @@ export default function ProductApprovals() {
     return (
       <div className="rounded-xl border shadow-sm overflow-hidden bg-white max-h-[600px] overflow-y-auto">
         <TooltipProvider delayDuration={300}>
-        <Table>
-          <TableHeader className="bg-muted/30">
-            <TableRow>
-              <TableHead className="w-[40px]"></TableHead>
-              <TableHead className="w-[40px]">
-                <div className="flex items-center justify-center">
-                  <Checkbox
-                    checked={list.length > 0 && list.every(a => selectedIds.includes(a.id))}
-                    onCheckedChange={(checked) => {
-                      if (checked) {
-                        const approvableIds = list.map(a => a.id);
-                        setSelectedIds(prev => Array.from(new Set([...prev, ...approvableIds])));
-                      } else {
-                        const listIds = list.map(a => a.id);
-                        setSelectedIds(prev => prev.filter(id => !listIds.includes(id)));
-                      }
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                </div>
-              </TableHead>
-              <TableHead className="font-bold">Product</TableHead>
-              <TableHead className="font-bold">Config Name</TableHead>
-              <TableHead className="font-bold">Total Cost</TableHead>
-              <TableHead className="font-bold">Submitted By</TableHead>
-              <TableHead className="font-bold">Date</TableHead>
-              <TableHead className="font-bold">Status</TableHead>
-              <TableHead className="font-bold text-center">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 ? (
+          <Table>
+            <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableCell colSpan={9} className="text-center py-8 text-muted-foreground italic">
-                  No approval requests found in this tab.
-                </TableCell>
+                <TableHead className="w-[40px]"></TableHead>
+                <TableHead className="w-[40px]">
+                  <div className="flex items-center justify-center">
+                    <Checkbox
+                      checked={list.length > 0 && list.every(a => selectedIds.includes(a.id))}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          const approvableIds = list.map(a => a.id);
+                          setSelectedIds(prev => Array.from(new Set([...prev, ...approvableIds])));
+                        } else {
+                          const listIds = list.map(a => a.id);
+                          setSelectedIds(prev => prev.filter(id => !listIds.includes(id)));
+                        }
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </div>
+                </TableHead>
+                <TableHead className="font-bold">Product</TableHead>
+                <TableHead className="font-bold">Config Name</TableHead>
+                <TableHead className="font-bold">Total Cost</TableHead>
+                <TableHead className="font-bold">Submitted By</TableHead>
+                <TableHead className="font-bold">Date</TableHead>
+                <TableHead className="font-bold">Status</TableHead>
+                <TableHead className="font-bold text-center">Actions</TableHead>
               </TableRow>
-            ) : (
-              list.map((approval) => (
-                <React.Fragment key={approval.id}>
-                  <TableRow
-                    className="hover:bg-muted/10 cursor-pointer transition-colors whitespace-nowrap"
-                    onClick={() => toggleExpand(approval.id)}
-                  >
-                    <TableCell>
-                      {expandedId === approval.id ? (
-                        <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                      )}
-                    </TableCell>
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        checked={selectedIds.includes(approval.id)}
-                        onCheckedChange={(v) => toggleSelect(approval.id, v as boolean)}
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    </TableCell>
-                    <TableCell className="font-bold max-w-[180px]">
-                      <div className="flex flex-col gap-1 min-w-0">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="truncate block cursor-default">{approval.product_name}</span>
-                          </TooltipTrigger>
-                          <TooltipContent className="bg-slate-900 text-slate-50 border-slate-900 font-normal">
-                            <p>{approval.product_name}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                        {approval.submission_count && Number(approval.submission_count) > 1 && (
-                          <Badge variant="outline" className="text-[9px] w-fit py-0 px-1.5 border-orange-200 text-orange-600 bg-orange-50 font-medium">
-                            Resubmitted ({approval.submission_count})
-                          </Badge>
+            </TableHeader>
+            <TableBody>
+              {list.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={9} className="text-center py-8 text-muted-foreground italic">
+                    No approval requests found in this tab.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                list.map((approval) => (
+                  <React.Fragment key={approval.id}>
+                    <TableRow
+                      className="hover:bg-muted/10 cursor-pointer transition-colors whitespace-nowrap"
+                      onClick={() => toggleExpand(approval.id)}
+                    >
+                      <TableCell>
+                        {expandedId === approval.id ? (
+                          <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
                         )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="max-w-[140px] truncate">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className="truncate block cursor-default">{approval.config_name || "Default"}</span>
-                        </TooltipTrigger>
-                        <TooltipContent className="bg-slate-900 text-slate-50 border-slate-900 font-normal">
-                          <p>{approval.config_name || "Default"}</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell className="font-bold text-primary">
-                      ₹{Number(approval.total_cost || 0).toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-sm">{approval.created_by}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {formatDate(approval.created_at)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-1">
-                        <Badge
-                          variant={
-                            approval.status === "approved"
-                              ? "default"
-                              : approval.status === "rejected"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                          className={
-                            approval.status === "approved"
-                              ? "bg-green-100 text-green-800 hover:bg-green-100"
-                              : approval.status === "rejected"
-                                ? "bg-red-100 text-red-800 hover:bg-red-100"
-                                : approval.status === "edit_requested"
-                                  ? "bg-indigo-100 text-indigo-800 hover:bg-indigo-100"
-                                  : approval.status === "draft"
-                                    ? "bg-slate-100 text-slate-800 hover:bg-slate-100"
-                                    : "bg-yellow-100 text-yellow-800 hover:bg-yellow-100"
-                          }
-                        >
-                          {approval.status === "edit_requested" ? "EDIT REQUESTED" : approval.status.toUpperCase()}
-                        </Badge>
-                        {approval.status === "rejected" && approval.rejection_reason && (
+                      </TableCell>
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={selectedIds.includes(approval.id)}
+                          onCheckedChange={(v) => toggleSelect(approval.id, v as boolean)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </TableCell>
+                      <TableCell className="font-bold max-w-[180px]">
+                        <div className="flex flex-col gap-1 min-w-0">
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <span className="text-[10px] text-red-600 font-medium max-w-[150px] truncate cursor-default">
-                                Reason: {approval.rejection_reason}
-                              </span>
+                              <span className="truncate block cursor-default">{approval.product_name}</span>
                             </TooltipTrigger>
                             <TooltipContent className="bg-slate-900 text-slate-50 border-slate-900 font-normal">
-                              <p>Reason: {approval.rejection_reason}</p>
+                              <p>{approval.product_name}</p>
                             </TooltipContent>
                           </Tooltip>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-center gap-2">
-                        {approval.status === "approved" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 px-3 border-indigo-400 text-indigo-700 hover:bg-indigo-50 font-bold"
-                            onClick={() => handleRequestEdit(approval.id)}
-                            disabled={actionLoading === approval.id}
+                          {approval.submission_count && Number(approval.submission_count) > 1 && (
+                            <Badge variant="outline" className="text-[9px] w-fit py-0 px-1.5 border-orange-200 text-orange-600 bg-orange-50 font-medium">
+                              Resubmitted ({approval.submission_count})
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-[140px] truncate">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="truncate block cursor-default">{approval.config_name || "Default"}</span>
+                          </TooltipTrigger>
+                          <TooltipContent className="bg-slate-900 text-slate-50 border-slate-900 font-normal">
+                            <p>{approval.config_name || "Default"}</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell className="font-bold text-primary">
+                        ₹{Number(approval.total_cost || 0).toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-sm">{approval.created_by}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {formatDate(approval.created_at)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-1">
+                          <Badge
+                            variant={
+                              approval.status === "approved"
+                                ? "default"
+                                : approval.status === "rejected"
+                                  ? "destructive"
+                                  : "secondary"
+                            }
+                            className={
+                              approval.status === "approved"
+                                ? "bg-green-100 text-green-800 hover:bg-green-100"
+                                : approval.status === "rejected"
+                                  ? "bg-red-100 text-red-800 hover:bg-red-100"
+                                  : approval.status === "edit_requested"
+                                    ? "bg-indigo-100 text-indigo-800 hover:bg-indigo-100"
+                                    : approval.status === "draft"
+                                      ? "bg-slate-100 text-slate-800 hover:bg-slate-100"
+                                      : "bg-yellow-100 text-yellow-800 hover:bg-yellow-100"
+                            }
                           >
-                            <RotateCcw className="h-3.5 w-3.5 mr-1" /> Request Edit
-                          </Button>
-                        )}
-                        {!isViewOnly && approval.status === "edit_requested" && (
-                          <>
-                            <Button
-                              size="sm"
-                              onClick={() => handleApproveEdit(approval.id)}
-                              disabled={actionLoading === approval.id}
-                              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold h-8 px-3"
-                            >
-                              {actionLoading === approval.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve Edit</>
-                              )}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => handleRejectEdit(approval.id)}
-                              disabled={actionLoading === approval.id}
-                              className="h-8 px-3 font-bold"
-                            >
-                              <XCircle className="h-3.5 w-3.5 mr-1" /> Reject Edit
-                            </Button>
-                          </>
-                        )}
-                        {!isViewOnly && approval.status === "pending" && (
-                          <>
+                            {approval.status === "edit_requested" ? "EDIT REQUESTED" : approval.status.toUpperCase()}
+                          </Badge>
+                          {approval.status === "rejected" && approval.rejection_reason && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="text-[10px] text-red-600 font-medium max-w-[150px] truncate cursor-default">
+                                  Reason: {approval.rejection_reason}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className="bg-slate-900 text-slate-50 border-slate-900 font-normal">
+                                <p>Reason: {approval.rejection_reason}</p>
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-center gap-2">
+                          {approval.status === "approved" && (
                             <Button
                               size="sm"
                               variant="outline"
-                              className="h-8 px-3 border-primary text-primary hover:bg-primary/10 font-bold"
-                              onClick={() => handleStartEdit(approval)}
-                              disabled={isEditing === approval.id}
-                            >
-                              <Edit className="h-3 w-3 mr-1" /> Edit Configuration
-                            </Button>
-                            <Button
-                              size="sm"
-                              onClick={() => handleApprove(approval.id)}
+                              className="h-8 px-3 border-indigo-400 text-indigo-700 hover:bg-indigo-50 font-bold"
+                              onClick={() => handleRequestEdit(approval.id)}
                               disabled={actionLoading === approval.id}
-                              className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 font-bold"
                             >
-                              {actionLoading === approval.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve</>
-                              )}
+                              <RotateCcw className="h-3.5 w-3.5 mr-1" /> Request Edit
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => handleReject(approval.id)}
-                              disabled={actionLoading === approval.id}
-                              className="h-8 px-3 font-bold"
-                            >
-                              <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
-                          </>
-                        )}
-                        {!isViewOnly && (approval.status === "approved" || approval.status === "rejected") && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDelete(approval.id)}
-                            disabled={actionLoading === approval.id}
-                            className="h-8 px-3 text-red-600 hover:text-red-700 hover:bg-red-50"
-                          >
-                            Delete
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-
-                  {/* Expanded Details Row */}
-                  {expandedId === approval.id && (
-                    <TableRow key={`${approval.id}-details`}>
-                      <TableCell colSpan={9} className="bg-slate-50 p-0">
-                        <div className="p-4 space-y-4">
-                          {/* Config Summary Bar */}
-                          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground">Unit Type</p>
-                              {isEditing === approval.id ? (
-                                <Select
-                                  value={editApproval?.required_unit_type}
-                                  onValueChange={(v) => handleHeaderChange("required_unit_type", v)}
-                                >
-                                  <SelectTrigger className="h-7 text-xs">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="Sqft">Sqft</SelectItem>
-                                    <SelectItem value="Rft">Rft</SelectItem>
-                                    <SelectItem value="Nos">Nos</SelectItem>
-                                    <SelectItem value="Kg">Kg</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              ) : (
-                                <p className="font-bold text-sm">{approval.required_unit_type || "Sqft"}</p>
-                              )}
-                            </div>
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground">Basis Qty</p>
-                              {isEditing === approval.id ? (
-                                <Input
-                                  type="number"
-                                  value={editApproval?.base_required_qty}
-                                  onChange={(e) => handleHeaderChange("base_required_qty", e.target.value)}
-                                  className="h-7 text-xs"
-                                />
-                              ) : (
-                                <p className="font-bold text-sm">{approval.base_required_qty || "100"}</p>
-                              )}
-                            </div>
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground">Wastage %</p>
-                              {isEditing === approval.id ? (
-                                <Input
-                                  type="number"
-                                  value={editApproval?.wastage_pct_default}
-                                  onChange={(e) => handleHeaderChange("wastage_pct_default", e.target.value)}
-                                  className="h-7 text-xs"
-                                />
-                              ) : (
-                                <p className="font-bold text-sm">{approval.wastage_pct_default || "0"}%</p>
-                              )}
-                            </div>
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground">Category</p>
-                              <p className="font-bold text-sm truncate">{approval.category_name || approval.category_id || "N/A"}</p>
-                            </div>
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground">Subcategory</p>
-                              <p className="font-bold text-sm truncate">{approval.subcategory_name || approval.subcategory_id || "N/A"}</p>
-                            </div>
-                            <div className="flex items-end pb-1">
-                              {isEditing === approval.id && (
-                                <div className="flex gap-2 w-full">
-                                  <Button size="sm" className="flex-1 h-9 bg-blue-600 hover:bg-blue-700" onClick={handleSave} disabled={actionLoading === approval.id}>
-                                    <Save className="h-3.5 w-3.5 mr-1.5" /> Save
-                                  </Button>
-                                  <Button size="sm" variant="outline" className="h-9" onClick={handleCancelEdit}>
-                                    <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Cancel
-                                  </Button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {approval.description && (
-                            <div className="bg-white rounded-lg border p-3">
-                              <p className="text-[10px] uppercase font-bold text-muted-foreground mb-1">Description</p>
-                              <p className="text-sm">{approval.description}</p>
-                            </div>
                           )}
-
-                          {/* Items Table (Match Manage Product Step 3 layout & calculations) */}
-                          {loadingItems ? (
-                            <div className="flex items-center justify-center py-8">
-                              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                            </div>
-                          ) : (
-                            <div className="rounded-lg border overflow-hidden bg-white">
-                              {/* Build basis for computeBoq using the current state */}
-                              {(() => {
-                                const basis = isEditing === approval.id && editApproval ? {
-                                  requiredUnitType: (editApproval.required_unit_type as any) || "Sqft",
-                                  baseRequiredQty: Number(editApproval.base_required_qty || 100),
-                                  wastagePctDefault: Number(editApproval.wastage_pct_default || 0)
-                                } : {
-                                  requiredUnitType: (approval.required_unit_type as any) || "Sqft",
-                                  baseRequiredQty: Number(approval.base_required_qty || 100),
-                                  wastagePctDefault: Number(approval.wastage_pct_default || 0)
-                                };
-
-                                const currentItems = isEditing === approval.id ? editItems : (expandedItems || []);
-
-                                const materialLines = currentItems.map((it: any) => ({
-                                  id: it.id || it.material_id,
-                                  name: it.material_name || it.name,
-                                  unit: it.unit,
-                                  location: it.location || "Main Area",
-                                  baseQty: Number(it.base_qty ?? it.qty ?? 0),
-                                  wastagePct: it.wastage_pct !== undefined && it.wastage_pct !== null ? Number(it.wastage_pct) : undefined,
-                                  supplyRate: Number(it.supply_rate ?? it.rate ?? 0),
-                                  installRate: Number(it.install_rate ?? it.installRate ?? 0),
-                                  applyWastage: it.apply_wastage !== undefined ? Boolean(it.apply_wastage) : (it.applyWastage !== undefined ? Boolean(it.applyWastage) : true),
-                                  freeze_and_edit: it.freeze_and_edit,
-                                  shop_name: it.shop_name
-                                }));
-
-                                const boqRes = computeBoq(basis, materialLines, basis.baseRequiredQty);
-
-                                return (
-                                  <Table>
-                                    <TableHeader className="bg-muted/30">
-                                      <TableRow>
-                                        <TableHead className="w-[40px] font-bold">Sl</TableHead>
-                                        <TableHead className="font-bold py-4">Item</TableHead>
-                                        <TableHead className="w-[100px] font-bold">Shop</TableHead>
-                                        <TableHead className="w-[120px] font-bold">Description</TableHead>
-                                        <TableHead className="w-[60px] font-bold">Unit</TableHead>
-                                        <TableHead className="w-[100px] font-bold">Qty</TableHead>
-                                        <TableHead className="w-[100px] font-bold">Rate</TableHead>
-                                        <TableHead className="w-[110px] font-bold">Base Amount</TableHead>
-                                        <TableHead className="w-[80px] font-bold text-center">
-                                          <div className="flex flex-col items-center gap-1">
-                                            <span className="text-[10px]">Wastage</span>
-                                            <Checkbox
-                                              disabled={isEditing !== approval.id}
-                                              checked={boqRes.computed.length > 0 && boqRes.computed.every(m => m.applyWastage)}
-                                              onCheckedChange={(checked) => {
-                                                if (isEditing === approval.id) {
-                                                  const newItems = editItems.map(it => ({ ...it, apply_wastage: !!checked }));
-                                                  setEditItems(newItems);
-                                                }
-                                              }}
-                                            />
-                                            <span className="text-[9px] font-normal">All</span>
-                                          </div>
-                                        </TableHead>
-                                        <TableHead className="w-[80px] font-bold">Wastage %</TableHead>
-                                        <TableHead className="w-[80px] font-bold">Wastage Qty</TableHead>
-                                        <TableHead className="w-[90px] font-bold">Total Qty</TableHead>
-                                        <TableHead className="w-[90px] font-bold">Final Amount</TableHead>
-                                        <TableHead className="w-[90px] font-bold">Per {basis.requiredUnitType} Qty</TableHead>
-                                      </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                      {boqRes.computed.map((m: any, idx) => {
-                                        const baseAmt = (m.baseQty || 0) * ((m.supplyRate || 0) + (m.installRate || 0));
-                                        const isFrozen = m.freeze_and_edit;
-                                        return (
-                                          <TableRow
-                                            key={m.id}
-                                            className={`hover:bg-muted/5 text-[11px] ${isFrozen ? "bg-cyan-100/60 border-l-4 border-l-cyan-500 shadow-sm" : ""}`}
-                                          >
-                                            <TableCell className="text-center font-medium">{idx + 1}</TableCell>
-                                            <TableCell className="font-semibold">{m.name}</TableCell>
-                                            <TableCell>{m.shop_name || "N/A"}</TableCell>
-                                            <TableCell>
-                                              <Input
-                                                value={isEditing === approval.id ? (editItems[idx].location || "") : m.location}
-                                                onChange={(e) => handleItemChange(idx, "location", e.target.value)}
-                                                disabled={isEditing !== approval.id}
-                                                className="h-8 border-muted text-[10px] px-2"
-                                              />
-                                            </TableCell>
-                                            <TableCell className="text-[10px] font-medium">{m.unit}</TableCell>
-                                            <TableCell>
-                                              <div className="flex justify-center">
-                                                <Input
-                                                  type="number"
-                                                  value={isEditing === approval.id ? editItems[idx].base_qty : m.baseQty}
-                                                  onChange={(e) => handleItemChange(idx, "base_qty", e.target.value)}
-                                                  disabled={isEditing !== approval.id}
-                                                  className="h-8 border-muted text-[11px] px-2 font-bold w-20 text-center"
-                                                />
-                                              </div>
-                                            </TableCell>
-                                            <TableCell className="text-[10px] font-bold">
-                                              {isEditing === approval.id ? (
-                                                <div className="flex flex-col gap-1">
-                                                  <Input
-                                                    type="number"
-                                                    placeholder="Supply"
-                                                    value={editItems[idx].supply_rate}
-                                                    onChange={(e) => handleItemChange(idx, "supply_rate", e.target.value)}
-                                                    className="h-7 text-[10px] px-1 w-16"
-                                                  />
-                                                  <Input
-                                                    type="number"
-                                                    placeholder="Install"
-                                                    value={editItems[idx].install_rate}
-                                                    onChange={(e) => handleItemChange(idx, "install_rate", e.target.value)}
-                                                    className="h-7 text-[10px] px-1 w-16"
-                                                  />
-                                                </div>
-                                              ) : (
-                                                `₹${((m.supplyRate || 0) + (m.installRate || 0)).toLocaleString()}`
-                                              )}
-                                            </TableCell>
-                                            <TableCell className="text-[10px] font-bold">₹{baseAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                            <TableCell className="text-center">
-                                              <Checkbox
-                                                disabled={isEditing !== approval.id}
-                                                checked={!!m.applyWastage}
-                                                onCheckedChange={(checked) => handleItemChange(idx, "apply_wastage", !!checked)}
-                                              />
-                                            </TableCell>
-                                            <TableCell>
-                                              <Input
-                                                type="number"
-                                                value={isEditing === approval.id ? (editItems[idx].wastage_pct ?? '') : (m.wastagePct ?? '')}
-                                                onChange={(e) => handleItemChange(idx, "wastage_pct", e.target.value)}
-                                                disabled={isEditing !== approval.id}
-                                                className="h-8 border-orange-200 text-[10px] px-2 font-bold w-full"
-                                              />
-                                            </TableCell>
-                                            <TableCell className="text-[10px] font-bold text-orange-600">{m.wastageQty.toFixed(2)}</TableCell>
-                                            <TableCell className="text-[10px] font-bold">{m.roundOffQty.toFixed(2)}</TableCell>
-                                            <TableCell className="text-[10px] font-bold text-blue-600">₹{m.lineTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                            <TableCell className="text-[10px] font-bold text-primary">{m.perUnitQty.toFixed(4)}</TableCell>
-                                          </TableRow>
-                                        );
-                                      })}
-                                      <TableRow className="bg-muted/20 font-black">
-                                        <TableCell colSpan={8} className="text-right py-3 pr-4">Total (Incl. Wastage)</TableCell>
-                                        <TableCell className="text-[11px] text-primary">₹{boqRes.grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                        <TableCell colSpan={5}></TableCell>
-                                      </TableRow>
-                                    </TableBody>
-                                  </Table>
-                                );
-                              })()}
-                            </div>
+                          {!isViewOnly && approval.status === "edit_requested" && (
+                            <>
+                              <Button
+                                size="sm"
+                                onClick={() => handleApproveEdit(approval.id)}
+                                disabled={actionLoading === approval.id}
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold h-8 px-3"
+                              >
+                                {actionLoading === approval.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve Edit</>
+                                )}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                onClick={() => handleRejectEdit(approval.id)}
+                                disabled={actionLoading === approval.id}
+                                className="h-8 px-3 font-bold"
+                              >
+                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject Edit
+                              </Button>
+                            </>
+                          )}
+                          {!isViewOnly && approval.status === "pending" && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 px-3 border-primary text-primary hover:bg-primary/10 font-bold"
+                                onClick={() => handleStartEdit(approval)}
+                                disabled={isEditing === approval.id}
+                              >
+                                <Edit className="h-3 w-3 mr-1" /> Edit Configuration
+                              </Button>
+                              <Button
+                                size="sm"
+                                onClick={() => handleApprove(approval.id)}
+                                disabled={actionLoading === approval.id}
+                                className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 font-bold"
+                              >
+                                {actionLoading === approval.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve</>
+                                )}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                onClick={() => handleReject(approval.id)}
+                                disabled={actionLoading === approval.id}
+                                className="h-8 px-3 font-bold"
+                              >
+                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                              </Button>
+                            </>
+                          )}
+                          {!isViewOnly && (approval.status === "approved" || approval.status === "rejected") && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDelete(approval.id)}
+                              disabled={actionLoading === approval.id}
+                              className="h-8 px-3 text-red-600 hover:text-red-700 hover:bg-red-50"
+                            >
+                              Delete
+                            </Button>
                           )}
                         </div>
                       </TableCell>
                     </TableRow>
-                  )}
-                </React.Fragment>
-              ))
-            )}
-          </TableBody>
-        </Table>
+
+                    {/* Expanded Details Row */}
+                    {expandedId === approval.id && (
+                      <TableRow key={`${approval.id}-details`}>
+                        <TableCell colSpan={9} className="bg-slate-50 p-0">
+                          <div className="p-4 space-y-4">
+                            {/* Config Summary Bar */}
+                            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground">Unit Type</p>
+                                {isEditing === approval.id ? (
+                                  <Select
+                                    value={editApproval?.required_unit_type}
+                                    onValueChange={(v) => handleHeaderChange("required_unit_type", v)}
+                                  >
+                                    <SelectTrigger className="h-7 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="Sqft">Sqft</SelectItem>
+                                      <SelectItem value="Rft">Rft</SelectItem>
+                                      <SelectItem value="Nos">Nos</SelectItem>
+                                      <SelectItem value="Kg">Kg</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                ) : (
+                                  <p className="font-bold text-sm">{approval.required_unit_type || "Sqft"}</p>
+                                )}
+                              </div>
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground">Basis Qty</p>
+                                {isEditing === approval.id ? (
+                                  <Input
+                                    type="number"
+                                    value={editApproval?.base_required_qty}
+                                    onChange={(e) => handleHeaderChange("base_required_qty", e.target.value)}
+                                    className="h-7 text-xs"
+                                  />
+                                ) : (
+                                  <p className="font-bold text-sm">{approval.base_required_qty || "100"}</p>
+                                )}
+                              </div>
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground">Wastage %</p>
+                                {isEditing === approval.id ? (
+                                  <Input
+                                    type="number"
+                                    value={editApproval?.wastage_pct_default}
+                                    onChange={(e) => handleHeaderChange("wastage_pct_default", e.target.value)}
+                                    className="h-7 text-xs"
+                                  />
+                                ) : (
+                                  <p className="font-bold text-sm">{approval.wastage_pct_default || "0"}%</p>
+                                )}
+                              </div>
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground">Category</p>
+                                <p className="font-bold text-sm truncate">{approval.category_name || approval.category_id || "N/A"}</p>
+                              </div>
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground">Subcategory</p>
+                                <p className="font-bold text-sm truncate">{approval.subcategory_name || approval.subcategory_id || "N/A"}</p>
+                              </div>
+                              <div className="flex items-end pb-1">
+                                {isEditing === approval.id && (
+                                  <div className="flex gap-2 w-full">
+                                    <Button size="sm" className="flex-1 h-9 bg-blue-600 hover:bg-blue-700" onClick={handleSave} disabled={actionLoading === approval.id}>
+                                      <Save className="h-3.5 w-3.5 mr-1.5" /> Save
+                                    </Button>
+                                    <Button size="sm" variant="outline" className="h-9" onClick={handleCancelEdit}>
+                                      <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Cancel
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {approval.description && (
+                              <div className="bg-white rounded-lg border p-3">
+                                <p className="text-[10px] uppercase font-bold text-muted-foreground mb-1">Description</p>
+                                <p className="text-sm">{approval.description}</p>
+                              </div>
+                            )}
+
+                            {/* Items Table (Match Manage Product Step 3 layout & calculations) */}
+                            {loadingItems ? (
+                              <div className="flex items-center justify-center py-8">
+                                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                              </div>
+                            ) : (
+                              <div className="rounded-lg border overflow-hidden bg-white">
+                                {/* Build basis for computeBoq using the current state */}
+                                {(() => {
+                                  const basis = isEditing === approval.id && editApproval ? {
+                                    requiredUnitType: (editApproval.required_unit_type as any) || "Sqft",
+                                    baseRequiredQty: Number(editApproval.base_required_qty || 100),
+                                    wastagePctDefault: Number(editApproval.wastage_pct_default || 0)
+                                  } : {
+                                    requiredUnitType: (approval.required_unit_type as any) || "Sqft",
+                                    baseRequiredQty: Number(approval.base_required_qty || 100),
+                                    wastagePctDefault: Number(approval.wastage_pct_default || 0)
+                                  };
+
+                                  const currentItems = isEditing === approval.id ? editItems : (expandedItems || []);
+
+                                  const materialLines = currentItems.map((it: any) => ({
+                                    id: it.id || it.material_id,
+                                    name: it.material_name || it.name,
+                                    unit: it.unit,
+                                    location: it.location || "Main Area",
+                                    baseQty: Number(it.base_qty ?? it.qty ?? 0),
+                                    wastagePct: it.wastage_pct !== undefined && it.wastage_pct !== null ? Number(it.wastage_pct) : undefined,
+                                    supplyRate: Number(it.supply_rate ?? it.rate ?? 0),
+                                    installRate: Number(it.install_rate ?? it.installRate ?? 0),
+                                    applyWastage: it.apply_wastage !== undefined ? Boolean(it.apply_wastage) : (it.applyWastage !== undefined ? Boolean(it.applyWastage) : true),
+                                    freeze_and_edit: it.freeze_and_edit,
+                                    shop_name: it.shop_name
+                                  }));
+
+                                  const boqRes = computeBoq(basis, materialLines, basis.baseRequiredQty);
+
+                                  return (
+                                    <Table>
+                                      <TableHeader className="bg-muted/30">
+                                        <TableRow>
+                                          <TableHead className="w-[40px] font-bold">Sl</TableHead>
+                                          <TableHead className="font-bold py-4">Item</TableHead>
+                                          <TableHead className="w-[100px] font-bold">Shop</TableHead>
+                                          <TableHead className="w-[120px] font-bold">Description</TableHead>
+                                          <TableHead className="w-[60px] font-bold">Unit</TableHead>
+                                          <TableHead className="w-[100px] font-bold">Qty</TableHead>
+                                          <TableHead className="w-[100px] font-bold">Rate</TableHead>
+                                          <TableHead className="w-[110px] font-bold">Base Amount</TableHead>
+                                          <TableHead className="w-[80px] font-bold text-center">
+                                            <div className="flex flex-col items-center gap-1">
+                                              <span className="text-[10px]">Wastage</span>
+                                              <Checkbox
+                                                disabled={isEditing !== approval.id}
+                                                checked={boqRes.computed.length > 0 && boqRes.computed.every(m => m.applyWastage)}
+                                                onCheckedChange={(checked) => {
+                                                  if (isEditing === approval.id) {
+                                                    const newItems = editItems.map(it => ({ ...it, apply_wastage: !!checked }));
+                                                    setEditItems(newItems);
+                                                  }
+                                                }}
+                                              />
+                                              <span className="text-[9px] font-normal">All</span>
+                                            </div>
+                                          </TableHead>
+                                          <TableHead className="w-[80px] font-bold">Wastage %</TableHead>
+                                          <TableHead className="w-[80px] font-bold">Wastage Qty</TableHead>
+                                          <TableHead className="w-[90px] font-bold">Total Qty</TableHead>
+                                          <TableHead className="w-[90px] font-bold">Final Amount</TableHead>
+                                          <TableHead className="w-[90px] font-bold">Per {basis.requiredUnitType} Qty</TableHead>
+                                        </TableRow>
+                                      </TableHeader>
+                                      <TableBody>
+                                        {boqRes.computed.map((m: any, idx) => {
+                                          const baseAmt = (m.baseQty || 0) * ((m.supplyRate || 0) + (m.installRate || 0));
+                                          const isFrozen = m.freeze_and_edit;
+                                          return (
+                                            <TableRow
+                                              key={m.id}
+                                              className={`hover:bg-muted/5 text-[11px] ${isFrozen ? "bg-cyan-100/60 border-l-4 border-l-cyan-500 shadow-sm" : ""}`}
+                                            >
+                                              <TableCell className="text-center font-medium">{idx + 1}</TableCell>
+                                              <TableCell className="font-semibold">{m.name}</TableCell>
+                                              <TableCell>{m.shop_name || "N/A"}</TableCell>
+                                              <TableCell>
+                                                <Input
+                                                  value={isEditing === approval.id ? (editItems[idx].location || "") : m.location}
+                                                  onChange={(e) => handleItemChange(idx, "location", e.target.value)}
+                                                  disabled={isEditing !== approval.id}
+                                                  className="h-8 border-muted text-[10px] px-2"
+                                                />
+                                              </TableCell>
+                                              <TableCell className="text-[10px] font-medium">{m.unit}</TableCell>
+                                              <TableCell>
+                                                <div className="flex justify-center">
+                                                  <Input
+                                                    type="number"
+                                                    value={isEditing === approval.id ? editItems[idx].base_qty : m.baseQty}
+                                                    onChange={(e) => handleItemChange(idx, "base_qty", e.target.value)}
+                                                    disabled={isEditing !== approval.id}
+                                                    className="h-8 border-muted text-[11px] px-2 font-bold w-20 text-center"
+                                                  />
+                                                </div>
+                                              </TableCell>
+                                              <TableCell className="text-[10px] font-bold">
+                                                {isEditing === approval.id ? (
+                                                  <div className="flex flex-col gap-1">
+                                                    <Input
+                                                      type="number"
+                                                      placeholder="Supply"
+                                                      value={editItems[idx].supply_rate}
+                                                      onChange={(e) => handleItemChange(idx, "supply_rate", e.target.value)}
+                                                      className="h-7 text-[10px] px-1 w-16"
+                                                    />
+                                                    <Input
+                                                      type="number"
+                                                      placeholder="Install"
+                                                      value={editItems[idx].install_rate}
+                                                      onChange={(e) => handleItemChange(idx, "install_rate", e.target.value)}
+                                                      className="h-7 text-[10px] px-1 w-16"
+                                                    />
+                                                  </div>
+                                                ) : (
+                                                  `₹${((m.supplyRate || 0) + (m.installRate || 0)).toLocaleString()}`
+                                                )}
+                                              </TableCell>
+                                              <TableCell className="text-[10px] font-bold">₹{baseAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                              <TableCell className="text-center">
+                                                <Checkbox
+                                                  disabled={isEditing !== approval.id}
+                                                  checked={!!m.applyWastage}
+                                                  onCheckedChange={(checked) => handleItemChange(idx, "apply_wastage", !!checked)}
+                                                />
+                                              </TableCell>
+                                              <TableCell>
+                                                <Input
+                                                  type="number"
+                                                  value={isEditing === approval.id ? (editItems[idx].wastage_pct ?? '') : (m.wastagePct ?? '')}
+                                                  onChange={(e) => handleItemChange(idx, "wastage_pct", e.target.value)}
+                                                  disabled={isEditing !== approval.id}
+                                                  className="h-8 border-orange-200 text-[10px] px-2 font-bold w-full"
+                                                />
+                                              </TableCell>
+                                              <TableCell className="text-[10px] font-bold text-orange-600">{m.wastageQty.toFixed(2)}</TableCell>
+                                              <TableCell className="text-[10px] font-bold">{m.roundOffQty.toFixed(2)}</TableCell>
+                                              <TableCell className="text-[10px] font-bold text-blue-600">₹{m.lineTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                              <TableCell className="text-[10px] font-bold text-primary">{m.perUnitQty.toFixed(4)}</TableCell>
+                                            </TableRow>
+                                          );
+                                        })}
+                                        <TableRow className="bg-muted/20 font-black">
+                                          <TableCell colSpan={8} className="text-right py-3 pr-4">Total (Incl. Wastage)</TableCell>
+                                          <TableCell className="text-[11px] text-primary">₹{boqRes.grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                          <TableCell colSpan={5}></TableCell>
+                                        </TableRow>
+                                      </TableBody>
+                                    </Table>
+                                  );
+                                })()}
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </React.Fragment>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </TooltipProvider>
       </div>
     );
@@ -1109,9 +1110,15 @@ export default function ProductApprovals() {
                   {!isViewOnly && selectedIds.length > 0 && (
                     <div className="flex items-center gap-3 bg-indigo-50 border border-indigo-100 rounded-xl px-4 py-2 animate-in fade-in slide-in-from-top-2">
                       <div className="text-sm font-bold text-indigo-700">{selectedIds.length} selected</div>
-                      <Button size="sm" onClick={bulkApprove} disabled={actionLoading != null} className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 font-semibold">Approve Selected</Button>
-                      <Button size="sm" variant="destructive" onClick={bulkReject} disabled={actionLoading != null} className="h-8 px-3 font-semibold">Reject Selected</Button>
-                      <Button size="sm" variant="outline" onClick={bulkDelete} disabled={actionLoading != null} className="h-8 px-3 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 font-semibold">Delete Selected</Button>
+                      <Can any={["manage_product_approval", ["product_approvals", "approve"]]}>
+                        <Button size="sm" onClick={bulkApprove} disabled={actionLoading != null} className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 font-semibold">Approve Selected</Button>
+                      </Can>
+                      <Can any={["manage_product_approval", ["product_approvals", "approve"]]}>
+                        <Button size="sm" variant="destructive" onClick={bulkReject} disabled={actionLoading != null} className="h-8 px-3 font-semibold">Reject Selected</Button>
+                      </Can>
+                      <Can module="product_approvals" action="delete">
+                        <Button size="sm" variant="outline" onClick={bulkDelete} disabled={actionLoading != null} className="h-8 px-3 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 font-semibold">Delete Selected</Button>
+                      </Can>
                       <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={actionLoading != null} className="h-8 px-3">Clear</Button>
                     </div>
                   )}

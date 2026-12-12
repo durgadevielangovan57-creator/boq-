@@ -26,7 +26,7 @@ export function authMiddleware(
   console.log("[authMiddleware] authorization header:", authHeader);
 
   let token = extractTokenFromHeader(authHeader);
-  
+
   // FALLBACK to query parameter (useful for <img>, <a>, and direct downloads)
   if (!token && req.query.token) {
     token = req.query.token as string;
@@ -81,6 +81,12 @@ export function requireRole(...roles: string[]) {
       roles.includes(req.user.role)
     );
 
+    // Granted by a custom role via the central access gate (access_gate.ts)
+    if ((req as any).__permGranted) {
+      next();
+      return;
+    }
+
     if (!roles.includes(req.user.role)) {
       res.status(403).json({ message: "Forbidden: Insufficient permissions" });
       return;
@@ -97,7 +103,7 @@ export function requireRoleOrPermission(roles: string[], permission: string) {
       return;
     }
 
-    if (roles.includes(req.user.role)) {
+    if (roles.includes(req.user.role) || (req as any).__permGranted) {
       next();
       return;
     }

@@ -139,6 +139,17 @@ export async function apiFetch(path: string, init?: RequestInit) {
     ...(orgMode ? { cache: "no-store" as RequestCache } : {}),
   });
 
+  // Friendly notice when a custom role does not allow the action (backend answers 403).
+  if (res.status === 403 && typeof window !== "undefined" && !orgMode) {
+    try {
+      res.clone().json().then((j: any) => {
+        if (/insufficient permissions/i.test(String(j?.message || ""))) {
+          window.dispatchEvent(new CustomEvent("access-denied", { detail: { path } }));
+        }
+      }).catch(() => { });
+    } catch { /* ignore */ }
+  }
+
   if (res.status === 401) {
     console.log("[apiFetch] 401 received, clearing globalToken");
     globalToken = null;

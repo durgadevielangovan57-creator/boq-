@@ -37,6 +37,7 @@ import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
 import { registerRichTextRoutes } from "./rich_text_routes";
 import { registerAccessRolesRoutes } from "./access_roles_routes";
+import { accessGate } from "./access_gate";
 import { registerCompanyRoutes } from "./company_routes";
 import {
   guardManualPoStatusChange,
@@ -54,6 +55,10 @@ export async function registerRoutes(
   app: Express,
 ): Promise<Server> {
   const { archiveService } = await import("./archive_service");
+
+  // Custom-role enforcement. Must be first so it runs before every route.
+  // No effect for users without a custom role, nor for admin / software_team.
+  app.use("/api", accessGate);
 
   // Company registration and subscription (legacy stage 1; only loaded when explicitly enabled)
   if (process.env.SUBSCRIPTIONS_ENABLED === "true") {

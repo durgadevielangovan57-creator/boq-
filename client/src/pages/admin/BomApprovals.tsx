@@ -1,3 +1,4 @@
+import { Can } from "@/lib/access";
 import React, { useEffect, useState } from "react";
 import { Layout } from "@/components/layout/Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -933,9 +934,15 @@ export default function BomApprovals() {
                                 {selectedIds.length > 0 && (
                                     <div className="mb-4 p-3 bg-blue-50 border border-blue-100 rounded-lg flex items-center gap-4 animate-in fade-in slide-in-from-top-2">
                                         <div className="text-sm font-bold text-blue-700">{selectedIds.length} selected</div>
-                                        <Button size="sm" onClick={bulkApprove} disabled={actionLoading != null} className="bg-green-600 hover:bg-green-700 text-white h-8 px-3">Approve Selected</Button>
-                                        <Button size="sm" variant="destructive" onClick={bulkReject} disabled={actionLoading != null} className="h-8 px-3">Reject Selected</Button>
-                                        <Button size="sm" variant="outline" onClick={bulkClear} disabled={actionLoading != null} className="h-8 px-3 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700">Clear Selected</Button>
+                                        <Can module="bom_approvals" action="approve">
+                                            <Button size="sm" onClick={bulkApprove} disabled={actionLoading != null} className="bg-green-600 hover:bg-green-700 text-white h-8 px-3">Approve Selected</Button>
+                                        </Can>
+                                        <Can module="bom_approvals" action="approve">
+                                            <Button size="sm" variant="destructive" onClick={bulkReject} disabled={actionLoading != null} className="h-8 px-3">Reject Selected</Button>
+                                        </Can>
+                                        <Can module="bom_approvals" action="delete">
+                                            <Button size="sm" variant="outline" onClick={bulkClear} disabled={actionLoading != null} className="h-8 px-3 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700">Clear Selected</Button>
+                                        </Can>
                                         <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={actionLoading != null} className="h-8 px-3">Clear Selection</Button>
                                     </div>
                                 )}

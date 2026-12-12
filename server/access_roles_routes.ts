@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { randomUUID } from "crypto";
 import { query } from "./db/client";
 import { authMiddleware, requireRole } from "./middleware";
+import { clearAccessCfgCache } from "./access_gate";
 
 /**
  * =====================================================================
@@ -17,9 +18,9 @@ import { authMiddleware, requireRole } from "./middleware";
  * - Un-assigning a user removes those rows again -> the user goes back to the
  *   normal default access of his base role.
  * - admin / software_team always keep full access and cannot be assigned.
- * - create/edit/delete/approve ticks are stored and exposed through
- *   GET /api/access-roles/my-access; they are NOT enforced by existing
- *   routes until those routes are wired to them (done module by module).
+ * - create/edit/delete/approve ticks are enforced by access_gate.ts (route ->
+ *   module/action table, applies only to users who hold a custom role) and are
+ *   exposed through GET /api/access-roles/my-access for the UI (lib/access.tsx).
  *
  *   GET    /api/access-roles
  *   GET    /api/access-roles/users
@@ -88,6 +89,7 @@ async function loadCfg(): Promise<Config> {
 }
 
 async function saveCfg(cfg: Config) {
+  clearAccessCfgCache();
   await query(
     `INSERT INTO global_settings (id, value, updated_at)
      VALUES ($1, $2::jsonb, NOW())
@@ -219,10 +221,10 @@ export async function registerAccessRolesRoutes(app: Express) {
       const ids = Object.entries(cfg.assignments).filter(([, a]) => a.roleId === role.id).map(([uid]) => uid);
       const users = ids.length
         ? (await query(
-            `SELECT id::text AS id, username, role, full_name FROM users
+          `SELECT id::text AS id, username, role, full_name FROM users
               WHERE id::text = ANY($1::text[]) ORDER BY LOWER(username)`,
-            [ids],
-          )).rows.map((u: any) => ({ ...u, assigned_at: cfg.assignments[u.id]?.assigned_at }))
+          [ids],
+        )).rows.map((u: any) => ({ ...u, assigned_at: cfg.assignments[u.id]?.assigned_at }))
         : [];
       res.json({
         role: { id: role.id, name: role.name, description: role.description, created_at: role.created_at },
