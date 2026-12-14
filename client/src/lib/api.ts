@@ -139,8 +139,11 @@ export async function apiFetch(path: string, init?: RequestInit) {
     ...(orgMode ? { cache: "no-store" as RequestCache } : {}),
   });
 
-  // Friendly notice when a custom role does not allow the action (backend answers 403).
-  if (res.status === 403 && typeof window !== "undefined" && !orgMode) {
+  // Friendly notice when a custom role does not allow an ACTION (backend answers 403).
+  // Only for user actions (POST/PUT/PATCH/DELETE): background reads (GET), such as the header's
+  // pending-approval counters, may legitimately be refused for some roles and stay silent.
+  const __method = String(init?.method || "GET").toUpperCase();
+  if (res.status === 403 && __method !== "GET" && typeof window !== "undefined" && !orgMode) {
     try {
       res.clone().json().then((j: any) => {
         if (/insufficient permissions/i.test(String(j?.message || ""))) {
