@@ -560,7 +560,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const approveMaterial = async (id: string, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price') {
       res = await apiFetch(`/material-submissions/${id}/approve`, { method: 'POST' });
     } else {
       res = await apiFetch(`/materials/${id}/approve`, { method: 'POST' });
@@ -581,7 +581,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const rejectMaterial = async (id: string, reason?: string | null, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price') {
       res = await apiFetch(`/material-submissions/${id}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

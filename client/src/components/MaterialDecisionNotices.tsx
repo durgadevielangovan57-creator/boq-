@@ -64,14 +64,18 @@ export function useMaterialDecisions(userId?: string | null) {
     const rejected = unread.filter((i) => i.status === "rejected");
     const approved = unread.filter((i) => i.status === "approved");
 
-    // Pop up automatically (once per browser tab session per set of new decisions).
+    // Pop up automatically ONLY ONCE per decision (remembered permanently in this browser,
+    // not per tab/session). Closing it any way ("Remind me later", X, outside click) never
+    // pops it up again; the bell keeps the unread count and opens the list on click.
     useEffect(() => {
         if (!userId || unread.length === 0) return;
-        const sig = unread.map((i) => i.id).sort().join(",");
-        try {
-            if (sessionStorage.getItem(`matsub_popup_${userId}`) === sig) return;
-            sessionStorage.setItem(`matsub_popup_${userId}`, sig);
-        } catch { /* ignore */ }
+        const key = `matsub_popped_${userId}`;
+        let popped = new Set<string>();
+        try { popped = new Set(JSON.parse(localStorage.getItem(key) || "[]")); } catch { /* ignore */ }
+        const fresh = unread.filter((i) => !popped.has(i.id));
+        if (fresh.length === 0) return;
+        unread.forEach((i) => popped.add(i.id));
+        try { localStorage.setItem(key, JSON.stringify(Array.from(popped).slice(-300))); } catch { /* ignore */ }
         setMode("new");
         setOpen(true);
     }, [unread, userId]);

@@ -112,6 +112,10 @@ export function MaterialPriceValidityPanel({ canEdit = false }: { canEdit?: bool
     const [newRate, setNewRate] = useState("");
     const [saving, setSaving] = useState(false);
 
+    // same-price requests waiting for approval (material id -> true)
+    const [samePending, setSamePending] = useState<Record<string, boolean>>({});
+    const [sameBusy, setSameBusy] = useState<string | null>(null);
+
     // history dialog
     const [histRow, setHistRow] = useState<PriceRow | null>(null);
     const [history, setHistory] = useState<HistoryRow[]>([]);
@@ -151,6 +155,33 @@ export function MaterialPriceValidityPanel({ canEdit = false }: { canEdit?: bool
     useEffect(() => {
         if (open) load();
     }, [open, load]);
+
+    const loadSamePending = useCallback(async () => {
+        try {
+            const d: any = await getJSON("/api/material-prices/same-price-pending");
+            const m: Record<string, boolean> = {};
+            (Array.isArray(d?.items) ? d.items : []).forEach((x: any) => { if (x?.material_id) m[String(x.material_id)] = true; });
+            setSamePending(m);
+        } catch { /* non-critical */ }
+    }, []);
+
+    useEffect(() => {
+        if (open) loadSamePending();
+    }, [open, items, loadSamePending]);
+
+    const requestSamePrice = async (row: PriceRow) => {
+        setSameBusy(row.id);
+        try {
+            const res = await apiFetch(`/api/material-prices/${row.id}/same-price-request`, { method: "POST", body: JSON.stringify({}) });
+            if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "Request failed");
+            toast({ title: "Sent for approval", description: `${row.name}: same-price request is waiting in Material Approvals.` });
+            await loadSamePending();
+        } catch (e: any) {
+            toast({ title: "Could not send request", description: e?.message || "Please try again", variant: "destructive" });
+        } finally {
+            setSameBusy(null);
+        }
+    };
 
     const openEdit = (row: PriceRow) => {
         setEditRow(row);
@@ -348,7 +379,7 @@ export function MaterialPriceValidityPanel({ canEdit = false }: { canEdit?: bool
                                             </td>
                                             <td className="px-3 py-2">
                                                 <div className="flex justify-end gap-1.5">
-                                                    {canEdit && (
+                                                    {canEdit && !samePending[r.id] && (
                                                         <Button
                                                             size="sm"
                                                             variant={r.status === "expired" ? "default" : "outline"}
@@ -357,6 +388,17 @@ export function MaterialPriceValidityPanel({ canEdit = false }: { canEdit?: bool
                                                         >
                                                             <Pencil className="h-3 w-3 mr-1" /> Update Rate
                                                         </Button>
+                                                    )}
+                                                    {canEdit && r.status !== "fresh" && (
+                                                        samePending[r.id] ? (
+                                                            <span className="inline-flex items-center gap-1 px-2 h-7 rounded-md border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium">
+                                                                <Clock className="h-3 w-3" /> Same price – pending approval
+                                                            </span>
+                                                        ) : (
+                                                            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={sameBusy === r.id} onClick={() => requestSamePrice(r)}>
+                                                                {sameBusy === r.id ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle2 className="h-3 w-3 mr-1" />} Same price
+                                                            </Button>
+                                                        )
                                                     )}
                                                     <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => openHistory(r)}>
                                                         <History className="h-3 w-3 mr-1" /> History{r.history_count > 0 ? ` (${r.history_count})` : ""}

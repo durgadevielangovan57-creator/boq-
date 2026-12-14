@@ -4088,7 +4088,7 @@ export default function CreateSketchPlan() {
 
   return (
     <LayoutComponent {...(isSupplier ? { shopName, shopLocation, shopApproved: true } : {})}>
-      <div className={cn("max-w-7xl mx-auto space-y-2 pb-20 relative", isSupplier && "p-4 md:p-8")}>
+      <div className={cn("w-full space-y-2 pb-20 relative", isSupplier && "p-4 md:p-8 max-w-7xl mx-auto")}>
 
         {initialLoading ? (
           <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
@@ -4105,12 +4105,12 @@ export default function CreateSketchPlan() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3 flex-wrap bg-white border border-slate-300 rounded-xl shadow-sm px-4 py-3 mb-4 transition-shadow duration-200 hover:shadow-md">
+            <div className="flex items-center justify-between gap-3 flex-wrap bg-white border border-slate-200/80 rounded-2xl shadow-sm px-4 py-2.5 mb-4">
               <div className="flex items-center gap-3 flex-wrap">
-                <Button variant="ghost" size="icon" onClick={() => setLocation("/sketch-plans")} className="hover:bg-slate-100 h-7 w-7">
+                <Button variant="ghost" size="icon" onClick={() => setLocation("/sketch-plans")} className="hover:bg-slate-100 h-9 w-9 rounded-lg">
                   <ArrowLeft className="w-4 h-4" />
                 </Button>
-                <h1 className="text-lg font-bold tracking-tight text-slate-800">
+                <h1 className="text-xl font-bold tracking-tight text-slate-900">
                   {isSupplierReadOnly ? "View Sketch Plan" : (isEditing ? "Edit Sketch Plan" : "Create New Sketch Plan")}
                   {isEditing && currentVersionNumber && siblingVersions.length === 0 && (
                     <span className="ml-2 text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-sm border border-indigo-100">
@@ -4127,7 +4127,7 @@ export default function CreateSketchPlan() {
                       value={currentId || ''}
                       onValueChange={(val) => val !== currentId && setLocation(`/edit-sketch-plan/${val}`)}
                     >
-                      <SelectTrigger className="h-8 w-24 text-xs font-bold border-indigo-200 bg-indigo-50 text-indigo-700 transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-100 hover:shadow-md">
+                      <SelectTrigger className="h-9 w-[84px] rounded-lg text-xs font-bold border-indigo-200 bg-indigo-50 text-indigo-700 transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-100 hover:shadow-md">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -4357,7 +4357,7 @@ export default function CreateSketchPlan() {
                   if (open) setVoiceActive(voiceWrapRef.current?.querySelector('[data-testid="voice-assistant-toggle"]')?.getAttribute("aria-pressed") === "true");
                 }}>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="gap-1.5 h-8 text-[10px] border-indigo-200 text-indigo-600 transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:shadow-md active:scale-95 data-[state=open]:bg-indigo-50 data-[state=open]:border-indigo-400" data-testid="advanced-options-button">
+                    <Button variant="outline" size="sm" className="gap-2 h-9 rounded-lg text-xs font-semibold border-slate-200 text-slate-800 transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:shadow-md active:scale-95 data-[state=open]:bg-indigo-50 data-[state=open]:border-indigo-400" data-testid="advanced-options-button">
                       <SlidersHorizontal className="w-3 h-3" /> Advanced Options <ChevronDown className="w-3 h-3" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -4400,8 +4400,8 @@ export default function CreateSketchPlan() {
                 </DropdownMenu>
 
                 {!isSupplierReadOnly && (
-                  <Button onClick={savePlan} disabled={saving || isLocked} size="sm" className="h-8 w-8 p-0 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all duration-150 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title={saving ? "Saving..." : "Save Plan"} aria-label="Save Plan">
-                    {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <Button onClick={savePlan} disabled={saving || isLocked} size="sm" className="h-9 px-3 gap-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all duration-150 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title={saving ? "Saving..." : "Save Plan"} aria-label="Save Plan">
+                    {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}<span className="hidden xl:inline">Save</span>
                   </Button>
                 )}
 
@@ -4410,7 +4410,7 @@ export default function CreateSketchPlan() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 w-8 p-0 text-red-500 border-red-200 transition-all duration-150 hover:bg-red-50 hover:border-red-400 hover:text-red-600 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                    className="gap-1.5 h-9 w-9 rounded-lg p-0 text-red-500 border-red-200 transition-all duration-150 hover:bg-red-50 hover:border-red-400 hover:text-red-600 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                     onClick={handleDeleteVersion}
                     disabled={saving || isLocked}
                     title="Delete this version"
@@ -4421,7 +4421,7 @@ export default function CreateSketchPlan() {
 
                 {/* Lock Plan icon - sits right next to Delete */}
                 {isEditing && !isLocked && (
-                  <Button size="sm" variant="outline" onClick={handleLockPlan} className="h-8 w-8 p-0 border-slate-200 text-slate-600 transition-all duration-150 hover:text-amber-700 hover:border-amber-400 hover:bg-amber-50 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title="Lock Plan" aria-label="Lock Plan">
+                  <Button size="sm" variant="outline" onClick={handleLockPlan} className="h-9 w-9 rounded-lg p-0 border-slate-200 text-slate-600 transition-all duration-150 hover:text-amber-700 hover:border-amber-400 hover:bg-amber-50 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" title="Lock Plan" aria-label="Lock Plan">
                     <Lock className="w-3.5 h-3.5" />
                   </Button>
                 )}
@@ -4431,7 +4431,7 @@ export default function CreateSketchPlan() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 text-[10px] text-violet-600 border-violet-200 transition-all duration-150 hover:bg-violet-50 hover:border-violet-400 hover:shadow-md active:scale-95"
+                    className="gap-1.5 h-9 rounded-lg text-xs font-semibold text-violet-600 border-violet-200 transition-all duration-150 hover:bg-violet-50 hover:border-violet-400 hover:shadow-md active:scale-95"
                     onClick={() => setShowNewVersionDialog(true)}
                     title="Create a new version of this plan"
                   >
@@ -4528,27 +4528,27 @@ export default function CreateSketchPlan() {
               )}
 
               {/* Basic Details - Compact */}
-              <Card className="border border-slate-300 shadow-sm relative z-10 bg-slate-50/40 transition-shadow duration-200 hover:shadow-md">
-                <CardContent className="p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+              <Card className="border border-slate-200/80 shadow-sm rounded-2xl relative z-10 bg-white">
+                <CardContent className="p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                   <div className="flex flex-col gap-1.5 col-span-1 md:col-span-3">
-                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Plan Name</Label>
+                    <Label className="text-[11px] uppercase font-bold tracking-wide text-slate-700 leading-none">Plan Name</Label>
                     <Input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className={cn("h-9 text-xs px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500", !name.trim() && "border-red-400 bg-red-50 focus-visible:ring-red-500 focus-visible:border-red-500")}
+                      className={cn("h-10 text-sm px-3 rounded-xl border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500", !name.trim() && "border-red-400 bg-red-50 focus-visible:ring-red-500 focus-visible:border-red-500")}
                       placeholder="Enter Plan Name (Required)"
                       disabled={isLocked || isSupplierReadOnly}
                     />
                   </div>
-                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-3">
-                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Associated Project</Label>
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-4">
+                    <Label className="text-[11px] uppercase font-bold tracking-wide text-slate-700 leading-none">Associated Project</Label>
                     <Popover open={projectOpen} onOpenChange={setProjectOpen}>
                       <PopoverTrigger asChild>
                         <Button
                           variant="outline"
                           role="combobox"
                           aria-expanded={projectOpen}
-                          className="w-full justify-between h-9 text-xs font-normal px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500 hover:bg-white"
+                          className="w-full justify-between h-10 text-sm font-normal px-3 rounded-xl border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500 hover:bg-white"
                           disabled={isLocked || isSupplierReadOnly}
                         >
                           <span className="truncate">
@@ -4591,32 +4591,32 @@ export default function CreateSketchPlan() {
                     </Popover>
                   </div>
                   <div className="flex flex-col gap-1.5 col-span-1 md:col-span-2">
-                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Plan Date</Label>
-                    <Input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="h-9 text-xs px-3 w-full border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" disabled={isLocked || isSupplierReadOnly} />
+                    <Label className="text-[11px] uppercase font-bold tracking-wide text-slate-700 leading-none">Plan Date</Label>
+                    <Input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="h-10 text-sm px-3 rounded-xl w-full border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" disabled={isLocked || isSupplierReadOnly} />
                   </div>
-                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-4">
-                    <Label className="text-[10px] uppercase font-bold tracking-wide text-slate-600 leading-none">Site Location / Address</Label>
-                    <Input value={locationStr} onChange={(e) => setLocationStr(e.target.value)} className="h-9 text-xs px-3 border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" placeholder="Address" disabled={isLocked || isSupplierReadOnly} />
+                  <div className="flex flex-col gap-1.5 col-span-1 md:col-span-3">
+                    <Label className="text-[11px] uppercase font-bold tracking-wide text-slate-700 leading-none">Site Location / Address</Label>
+                    <Input value={locationStr} onChange={(e) => setLocationStr(e.target.value)} className="h-10 text-sm px-3 rounded-xl border border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500" placeholder="Address" disabled={isLocked || isSupplierReadOnly} />
                   </div>
                 </CardContent>
               </Card>
 
               {/* Enhanced Items Section */}
               {/* Project Items - Main Workspace */}
-              <div className="sticky top-0 z-20 bg-white shadow-sm border border-slate-300 p-3 rounded-xl mb-4 flex flex-col gap-3">
+              <div className="sticky top-0 z-20 bg-white shadow-sm border border-slate-200/80 p-4 rounded-2xl mb-4 flex flex-col gap-3">
                 <div className="flex flex-col md:flex-row justify-between items-center gap-3">
                   <div className="flex items-center gap-2 w-full md:w-auto flex-1">
-                    <div className="relative w-full max-w-sm">
+                    <div className="relative w-full max-w-[440px]">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                       <Input
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         placeholder="Search item name or notes..."
-                        className="pl-9 h-9 text-xs border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500"
+                        className="pl-10 h-10 text-sm rounded-xl border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:border-indigo-500"
                       />
                     </div>
                     <Select value={sortBy} onValueChange={handleSort}>
-                      <SelectTrigger className="w-[160px] h-9 text-xs bg-white border-slate-300 shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md">
+                      <SelectTrigger className="w-[190px] h-10 text-sm rounded-xl bg-white border-slate-300 shadow-sm transition-all duration-150 hover:border-indigo-400 hover:shadow-md">
                         <div className="flex items-center gap-2">
                           <ArrowDownAz className="w-4 h-4 text-slate-400" />
                           <SelectValue placeholder="Sort Items" />
@@ -4638,9 +4638,9 @@ export default function CreateSketchPlan() {
                   <div className="flex items-center gap-2">
                     <Popover>
                       <PopoverTrigger asChild>
-                        <Button variant="outline" size="sm" className="h-9 gap-1.5 border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-50 hover:shadow-md active:scale-95 data-[state=open]:border-indigo-400 data-[state=open]:bg-indigo-50">
+                        <Button variant="outline" size="sm" className="h-10 gap-2 rounded-xl border-slate-300 bg-white shadow-sm transition-all duration-150 hover:border-indigo-400 hover:bg-indigo-50 hover:shadow-md active:scale-95 data-[state=open]:border-indigo-400 data-[state=open]:bg-indigo-50">
                           <Settings className="w-4 h-4 text-slate-500" />
-                          <span className="text-xs font-bold text-slate-700">Manage Columns</span>
+                          <span className="text-sm font-semibold text-slate-800">Manage Columns</span>
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent className="w-60 p-3 shadow-xl z-[200]" align="end">
@@ -4708,12 +4708,12 @@ export default function CreateSketchPlan() {
                       aria-pressed={isCompact}
                       title={isCompact ? "Switch to comfortable rows" : "Switch to compact rows"}
                       className={cn(
-                        "h-9 gap-1.5 shadow-sm transition-all duration-150 hover:shadow-md active:scale-95",
+                        "h-10 gap-2 rounded-xl shadow-sm transition-all duration-150 hover:shadow-md active:scale-95",
                         isCompact ? "border-indigo-500 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" : "border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:bg-indigo-50"
                       )}
                     >
                       <Rows3 className="w-4 h-4" />
-                      <span className="text-xs font-bold">Compact View</span>
+                      <span className="text-sm font-semibold">Compact View</span>
                     </Button>
                   </div>
                 </div>
@@ -4723,7 +4723,7 @@ export default function CreateSketchPlan() {
                   <div className="overflow-x-auto pb-1 custom-scrollbar scroll-smooth">
                     <Tabs value={categoryFilter} onValueChange={setCategoryFilter} className="w-full">
                       <TabsList className="bg-transparent p-0 flex justify-start h-auto flex-nowrap gap-1.5 w-full overflow-visible">
-                        <TabsTrigger value="all" className="group h-8 px-3 gap-2 text-[11px] font-bold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm shrink-0">
+                        <TabsTrigger value="all" className="group h-9 px-4 gap-2 text-sm font-semibold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm shrink-0">
                           All <span className="min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500 group-data-[state=active]:bg-white/25 group-data-[state=active]:text-white">{items.length}</span>
                         </TabsTrigger>
 
@@ -4746,7 +4746,7 @@ export default function CreateSketchPlan() {
                               >
                                 <TabsTrigger
                                   value={cat}
-                                  className="group h-8 px-3 gap-2 text-[11px] font-bold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm whitespace-nowrap"
+                                  className="group h-9 px-4 gap-2 text-sm font-semibold rounded-full border border-slate-200 bg-white text-slate-600 shadow-none transition-all duration-150 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:border-indigo-600 data-[state=active]:shadow-sm whitespace-nowrap"
                                 >
                                   {cat} <span className="min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500 group-data-[state=active]:bg-white/25 group-data-[state=active]:text-white">{count}</span>
                                 </TabsTrigger>
@@ -4760,17 +4760,17 @@ export default function CreateSketchPlan() {
                 </div>
               </div>
 
-              <Card className="border-slate-200 shadow-sm overflow-hidden">
-                <CardHeader className="bg-slate-50/50 py-3 border-b flex flex-row flex-wrap items-center justify-between gap-3">
+              <Card className="border-slate-200/80 shadow-sm rounded-2xl overflow-hidden">
+                <CardHeader className="bg-white py-3 px-4 border-b flex flex-row flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 flex-wrap">
-                    <CardTitle className="text-sm font-bold flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-indigo-500" /> Project Itemized Requirements
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-slate-900">
+                      <FileText className="w-5 h-5 text-indigo-500" /> Project Itemized Requirements
                     </CardTitle>
                     <div className="flex items-center gap-3 md:pl-4 md:ml-1 md:border-l md:border-slate-300">
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 w-8 p-0 border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
+                        className="h-10 w-10 p-0 rounded-xl border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
                         title="Previous" aria-label="Previous"
                         onClick={() => {
                           if (currentPage > 1) {
@@ -4817,7 +4817,7 @@ export default function CreateSketchPlan() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 w-8 p-0 border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
+                        className="h-10 w-10 p-0 rounded-xl border-slate-300 text-slate-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 hover:shadow-md active:scale-95"
                         title="Next" aria-label="Next"
                         onClick={() => {
                           if (currentPage < totalPages) {
@@ -4842,7 +4842,7 @@ export default function CreateSketchPlan() {
                         onClick={handleLoadToProposal}
                         disabled={loadingToProposal}
                         size="sm"
-                        className="h-8 gap-1 bg-green-600 hover:bg-green-700 text-white"
+                        className="h-10 rounded-xl gap-2 bg-green-600 hover:bg-green-700 text-white"
                       >
                         {loadingToProposal ? "Loading..." : "Load to Proposal"}
                       </Button>
@@ -4853,7 +4853,7 @@ export default function CreateSketchPlan() {
                           onClick={() => { setShowAssignCategoryDialog(true); }}
                           size="sm"
                           variant="outline"
-                          className="h-8 gap-1 border-indigo-500 text-indigo-600 hover:bg-blue-50"
+                          className="h-10 rounded-xl gap-2 border-indigo-500 text-indigo-600 hover:bg-blue-50"
                         >
                           <Layers className="w-3.5 h-3.5" /> Assign Category ({selectedItemIds.size})
                         </Button>
@@ -4861,7 +4861,7 @@ export default function CreateSketchPlan() {
                           onClick={() => { loadUsers(); setShowAssignUserDialog(true); }}
                           size="sm"
                           variant="outline"
-                          className="h-8 gap-1 border-blue-500 text-blue-600 hover:bg-blue-50"
+                          className="h-10 rounded-xl gap-2 border-blue-500 text-blue-600 hover:bg-blue-50"
                         >
                           <Users className="w-3.5 h-3.5" /> Assign to User ({selectedItemIds.size})
                         </Button>
@@ -4869,7 +4869,7 @@ export default function CreateSketchPlan() {
                           onClick={() => { loadVendors(); setShowAssignDialog(true); }}
                           size="sm"
                           variant="outline"
-                          className="h-8 gap-1 border-amber-500 text-amber-600 hover:bg-amber-50"
+                          className="h-10 rounded-xl gap-2 border-amber-500 text-amber-600 hover:bg-amber-50"
                         >
                           Assign to Vendor ({selectedItemIds.size})
                         </Button>
@@ -4886,21 +4886,21 @@ export default function CreateSketchPlan() {
                           }}
                           size="sm"
                           variant="outline"
-                          className="h-8 w-8 p-0 border-blue-300 text-blue-600 shadow-sm transition-all duration-150 hover:bg-blue-50 hover:border-blue-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                          className="h-10 w-10 p-0 rounded-xl border-blue-300 text-blue-600 shadow-sm transition-all duration-150 hover:bg-blue-50 hover:border-blue-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                           disabled={items.length === 0}
                           title="Preview BOM"
                           aria-label="Preview BOM"
                         >
                           <Eye className="w-4 h-4" />
                         </Button>
-                        <Button onClick={addItem} size="sm" variant="outline" className="h-8 w-8 p-0 border-indigo-300 text-indigo-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" disabled={isLocked} title="Add New Row" aria-label="Add New Row">
+                        <Button onClick={addItem} size="sm" variant="outline" className="h-10 w-10 p-0 rounded-xl border-indigo-300 text-indigo-600 shadow-sm transition-all duration-150 hover:bg-indigo-50 hover:border-indigo-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95" disabled={isLocked} title="Add New Row" aria-label="Add New Row">
                           <Plus className="w-4 h-4" />
                         </Button>
                         <Button
                           onClick={() => setImportDialogOpen(true)}
                           size="sm"
                           variant="outline"
-                          className="h-8 w-8 p-0 border-emerald-300 text-emerald-600 shadow-sm transition-all duration-150 hover:bg-emerald-50 hover:border-emerald-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                          className="h-10 w-10 p-0 rounded-xl border-emerald-300 text-emerald-600 shadow-sm transition-all duration-150 hover:bg-emerald-50 hover:border-emerald-500 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                           disabled={isLocked}
                           title="Import Excel/PDF"
                           aria-label="Import Excel/PDF"
@@ -4914,7 +4914,7 @@ export default function CreateSketchPlan() {
                             setIsDirectToBoqDialogOpen(true);
                           }}
                           size="sm"
-                          className="h-8 gap-1 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white shadow-md transition-all duration-150 hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                          className="h-10 rounded-xl gap-2 bg-indigo-600 hover:bg-indigo-700 font-semibold px-5 text-white shadow-md transition-all duration-150 hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
                           disabled={isLocked || items.length === 0}
                         >
                           <Zap className="w-3.5 h-3.5 fill-amber-300 text-amber-300" /> Generate BOM Now
@@ -4922,7 +4922,7 @@ export default function CreateSketchPlan() {
                       </>
                     )}
                     <div className="w-px h-6 bg-slate-200 self-center mx-1" />
-                    <Button onClick={() => setLocation("/sketch-plans")} size="sm" variant="ghost" className="h-8 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800">
+                    <Button onClick={() => setLocation("/sketch-plans")} size="sm" variant="ghost" className="h-10 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800">
                       Cancel
                     </Button>
                   </div>
@@ -4945,8 +4945,8 @@ export default function CreateSketchPlan() {
                         {columnVisibility.post && <col style={{ width: `${columnWidths.post}px` }} />}
                         {columnVisibility.del && <col style={{ width: `${columnWidths.del}px` }} />}
                       </colgroup>
-                      <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(203_213_225)]">
-                        <tr className="text-[10px] uppercase tracking-wider text-slate-500">
+                      <thead className="sticky top-0 z-10 bg-[#eef2fb] shadow-[0_1px_0_0_rgb(203_213_225)]">
+                        <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                           <th className={cn("px-2", isCompact ? "py-1" : "py-3")}>
                             {!isSupplier && (
                               <Checkbox
@@ -5089,16 +5089,15 @@ export default function CreateSketchPlan() {
               {/* Bottom Utils */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                 {/* Plan-level Site Photos */}
-                <Card className="border-slate-200 shadow-sm col-span-1 md:col-span-2 lg:col-span-1 flex flex-col">
-                  <CardHeader className="bg-slate-50/50 py-2 border-b">
-                    <CardTitle className="text-xs font-bold flex items-center gap-2">
-                      <Camera className="w-3.5 h-3.5 text-indigo-500" /> Plan-Level Site Photos
+                <Card className="border-slate-200/80 shadow-sm rounded-2xl overflow-hidden col-span-1 md:col-span-2 lg:col-span-1 flex flex-col">
+                  <CardHeader className="bg-white py-3 px-4 border-b">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
+                      <Camera className="w-4 h-4 text-indigo-500" /> Plan-Level Site Photos
                     </CardTitle>
                   </CardHeader>
                   <CardContent
                     className={cn(
-                      "p-3 flex-1 overflow-y-auto max-h-[220px] relative z-20 transition-colors",
-                      !(isLocked || isSupplierReadOnly) && "min-h-[100px]"
+                      "p-4 flex-1 overflow-y-auto max-h-[220px] relative z-20 transition-colors min-h-[170px]"
                     )}
                     onDragOver={(e) => {
                       if (isLocked || isSupplierReadOnly) return;
@@ -5180,9 +5179,11 @@ export default function CreateSketchPlan() {
                       {!(isLocked || isSupplierReadOnly) && (
                         <>
                           <input type="file" multiple accept="image/*" className="hidden" id="plan-photo-upload" onChange={handlePlanImageUpload} disabled={isLocked || isSupplierReadOnly} />
-                          <Button variant="ghost" size="sm" className="col-span-4 border-2 border-dashed border-slate-200 h-10 hover:bg-slate-100 p-0" asChild disabled={isLocked || isSupplierReadOnly}>
+                          <Button variant="ghost" size="sm" className="col-span-4 border-2 border-dashed border-slate-200 rounded-xl !h-[120px] whitespace-normal hover:bg-slate-50 p-0" asChild disabled={isLocked || isSupplierReadOnly}>
                             <label htmlFor="plan-photo-upload" className="cursor-pointer flex flex-col items-center justify-center w-full h-full">
-                              <Plus className="w-5 h-5 text-slate-400" />
+                              <Plus className="w-5 h-5 text-slate-500" />
+                              <span className="mt-1 text-sm font-semibold text-slate-700">Add site photos</span>
+                              <span className="text-xs font-normal text-slate-400">PNG, JPG up to 10 MB</span>
                             </label>
                           </Button>
                         </>
@@ -5192,10 +5193,10 @@ export default function CreateSketchPlan() {
                 </Card>
 
                 {/* Plan-level Attachments (PDF/Excel) */}
-                <Card className="border-slate-200 shadow-sm col-span-1 md:col-span-2 lg:col-span-1 flex flex-col">
-                  <CardHeader className="bg-slate-50/50 py-2 border-b flex flex-row items-center justify-between">
-                    <CardTitle className="text-xs font-bold flex items-center gap-2">
-                      <Paperclip className="w-3.5 h-3.5 text-blue-500" /> Plan Attachments (PDF/Excel)
+                <Card className="border-slate-200/80 shadow-sm rounded-2xl overflow-hidden col-span-1 md:col-span-2 lg:col-span-1 flex flex-col">
+                  <CardHeader className="bg-white py-3 px-4 border-b flex flex-row items-center justify-between">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
+                      <Paperclip className="w-4 h-4 text-blue-500" /> Plan Attachments (PDF/Excel)
                     </CardTitle>
                     {!isSupplierReadOnly && (
                       <div className="flex gap-1">
@@ -5210,10 +5211,11 @@ export default function CreateSketchPlan() {
                       </div>
                     )}
                   </CardHeader>
-                  <CardContent className="p-3 flex-1 overflow-y-auto max-h-[220px]">
+                  <CardContent className="p-4 flex-1 overflow-y-auto max-h-[220px] min-h-[170px]">
                     {attachments.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center h-20 text-slate-400 text-[10px] border-2 border-dashed rounded">
-                        <p>No attachments uploaded</p>
+                      <div className="flex flex-col items-center justify-center h-[120px] text-slate-400 text-xs border-2 border-dashed rounded-xl">
+                        <Upload className="w-5 h-5 mb-1 text-slate-500" />
+                        <p className="text-sm font-semibold text-slate-700">No attachments uploaded</p>
                         <p>Click icons above to add PDF or Excel</p>
                       </div>
                     ) : (
@@ -5246,20 +5248,29 @@ export default function CreateSketchPlan() {
                 </Card>
 
                 {/* Sketch pad Section */}
-                <Card className="border-slate-200 shadow-sm flex flex-col">
-                  <CardHeader className="bg-slate-50/50 py-2 border-b">
-                    <CardTitle className="text-xs font-bold flex items-center gap-2">
-                      <Pencil className="w-3.5 h-3.5 text-indigo-500" /> Freehand Sketch pad
+                <Card className="border-slate-200/80 shadow-sm rounded-2xl overflow-hidden flex flex-col">
+                  <CardHeader className="bg-white py-3 px-4 border-b flex flex-row items-center justify-between">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
+                      <Pencil className="w-4 h-4 text-indigo-500" /> Freehand Sketch pad
                     </CardTitle>
+                    {/* Moved here from the old floating button; same handler */}
+                    <Button
+                      onClick={() => setIsCompact(!isCompact)}
+                      variant="outline"
+                      className={`h-9 rounded-lg px-3 text-xs font-semibold shadow-none ${isCompact ? 'bg-indigo-50 text-indigo-600 border-indigo-300' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                      title="Toggle Compact View"
+                    >
+                      Compact View
+                    </Button>
                   </CardHeader>
-                  <CardContent className="p-3 flex flex-col justify-between flex-1">
+                  <CardContent className="p-4 flex flex-col justify-between flex-1 min-h-[170px]">
                     <div className="flex items-center gap-3">
-                      <div className="bg-amber-100 p-2 rounded-full text-amber-600 shrink-0">
+                      <div className="bg-amber-100 p-2.5 rounded-full text-amber-600 shrink-0">
                         <Pencil className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-[10px] font-bold text-slate-700">Need specific visual notes?</p>
-                        <p className="text-[9px] text-slate-500">Draw once and attach it to any row or main plan photos.</p>
+                        <p className="text-sm font-bold text-slate-800">Need specific visual notes?</p>
+                        <p className="text-xs text-slate-500">Draw once and attach it to any row or main plan photos.</p>
                       </div>
                     </div>
                     <Dialog open={sketchDialogOpen} onOpenChange={setSketchDialogOpen}>
@@ -5271,7 +5282,7 @@ export default function CreateSketchPlan() {
                             lastSketchItemIdxRef.current = null;
                             lastSketchPlanImgIdxRef.current = null;
                           }
-                        }} size="sm" className="bg-slate-800 hover:bg-black text-white text-[10px] h-8 px-4 w-full mt-3" disabled={isLocked || isSupplierReadOnly}>Open Sketch Editor</Button>
+                        }} size="sm" className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold h-10 rounded-xl px-4 w-full mt-3" disabled={isLocked || isSupplierReadOnly}>Open Sketch Editor</Button>
                       </DialogTrigger>
                       <DialogContent className="max-w-[850px] w-[95vw] max-h-[95vh] h-[90vh] overflow-y-auto flex flex-col p-1 sm:p-4">
                         <DialogHeader className="px-2 sm:px-4">
@@ -5728,17 +5739,6 @@ export default function CreateSketchPlan() {
         )}
       </div>
 
-      {/* Floating Action Button - RESTORED */}
-      <div className="fixed right-6 bottom-24 z-[100] flex flex-col items-end gap-2 md:gap-3">
-        <Button
-          onClick={() => setIsCompact(!isCompact)}
-          variant="outline"
-          className={`h-8 px-3 text-xs font-semibold shadow-sm ${isCompact ? 'bg-indigo-50 text-indigo-600 border-indigo-300' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-          title="Toggle Compact View"
-        >
-          Compact View
-        </Button>
-      </div>
       {/* Category Mismatch Confirmation Dialog */}
       <Dialog open={showCategoryConfirm} onOpenChange={setShowCategoryConfirm}>
         <DialogContent className="sm:max-w-[425px] z-[300]">

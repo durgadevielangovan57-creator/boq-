@@ -86,21 +86,22 @@ rule("POST", "/api/product-approvals/bulk-delete", A("product_approvals", "delet
 rule("POST", "/api/boq-projects", A("create_project", "create"));
 rule("PUT", "/api/boq-projects/:id", A("create_project", "edit"));
 rule("DELETE", "/api/boq-projects/:id", A("create_project", "delete"));
-rule("POST", "/api/boq-versions", A("generate_bom", "create"));
-rule("PUT", "/api/boq-versions/:id", A("generate_bom", "edit"));
-rule("POST", "/api/boq-versions/:id/save-edits", A("generate_bom", "edit"));
-rule("POST", "/api/boq-versions/:id/sync-from-bom", A("generate_bom", "edit"));
-rule("PUT", "/api/boq-versions/:id/sync-project-value", A("generate_bom", "edit"));
-rule("POST", "/api/boq-versions/:id/category-order", A("generate_bom", "edit"));
-rule("POST", "/api/boq-versions/:id/template-snapshot", A("generate_bom", "edit"));
-rule("POST", "/api/boq-versions/:id/make-final", A("finalize_boq", "create"), A("finalize_boq", "approve"), A("finalize_boq", "edit"));
-rule("DELETE", "/api/boq-versions/:id", A("generate_bom", "delete"));
-rule("POST", "/api/boq-items", A("generate_bom", "create"));
-rule("POST", "/api/boq-items/batch", A("generate_bom", "create"));
-rule("POST", "/api/boq-items/refresh", A("generate_bom", "edit"));
-rule("POST", "/api/boq-items/reorder", A("generate_bom", "edit"));
-rule("PUT", "/api/boq-items/:id", A("generate_bom", "edit"));
-rule("DELETE", "/api/boq-items/:id", A("generate_bom", "delete"));
+rule("POST", "/api/boq-versions", A("generate_bom", "create"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("PUT", "/api/boq-versions/:id", A("generate_bom", "edit"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-versions/:id/save-edits", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-versions/:id/sync-from-bom", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("PUT", "/api/boq-versions/:id/sync-project-value", A("generate_bom", "edit"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-versions/:id/category-order", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-versions/:id/template-snapshot", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+// "Finalize directly" level = Approve tick on Finalize BOQ. Create/Edit only = needs approval first.
+rule("POST", "/api/boq-versions/:id/make-final", A("finalize_boq", "approve"));
+rule("DELETE", "/api/boq-versions/:id", A("generate_bom", "delete"), A("finalize_boq", "delete"));
+rule("POST", "/api/boq-items", A("generate_bom", "create"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-items/batch", A("generate_bom", "create"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-items/refresh", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("POST", "/api/boq-items/reorder", A("generate_bom", "edit"), A("finalize_boq", "create"), A("finalize_boq", "edit"));
+rule("PUT", "/api/boq-items/:id", A("generate_bom", "edit"), A("finalize_boq", "edit"));
+rule("DELETE", "/api/boq-items/:id", A("generate_bom", "delete"), A("finalize_boq", "delete"));
 rule("POST", "/api/boq-templates", A("generate_bom", "create"));
 rule("DELETE", "/api/boq-templates/:id", A("generate_bom", "delete"));
 rule("POST", "/api/bom-templates", A("generate_bom", "create"));
@@ -117,6 +118,10 @@ rule("POST", "/api/bom-rate-changes/:id/approve", A("bom_approvals", "approve"))
 rule("POST", "/api/bom-rate-changes/:id/reject", A("bom_approvals", "approve"));
 rule("POST", "/api/boq-manual-item-requests/:id/approve", A("bom_approvals", "approve"));
 rule("POST", "/api/boq-manual-item-requests/:id/reject", A("bom_approvals", "approve"));
+
+// ----- READ routes (GET): grant-only. A custom role with the View tick is let past the old
+// role list; a user without the tick is NEVER blocked here (reads behave as before).
+rule("GET", "/api/bom-approvals", A("bom_approvals", "view"));
 
 // ===== Purchase orders / delivery / PO requests =============================
 rule("POST", "/api/purchase-orders/generate", A("generate_po", "create"));
@@ -238,7 +243,8 @@ export function findRule(method: string, path: string): Rule | undefined {
 
 export async function accessGate(req: Request, res: Response, next: NextFunction) {
     try {
-        if (req.method === "GET" || req.method === "OPTIONS" || req.method === "HEAD") return next();
+        if (req.method === "OPTIONS" || req.method === "HEAD") return next();
+        const readOnly = req.method === "GET"; // GET rules only GRANT; they never block
         const path = (req.originalUrl || req.url).split("?")[0];
         const rule = findRule(req.method, path);
         if (!rule) return next();
@@ -260,6 +266,7 @@ export async function accessGate(req: Request, res: Response, next: NextFunction
             (req as any).__permGranted = true;
             return next();
         }
+        if (readOnly) return next(); // reads are never blocked by the gate
         return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
     } catch (e) {
         console.error("[accessGate] failed, using legacy behaviour:", e);

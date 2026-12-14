@@ -4,7 +4,8 @@ import { Layout } from "@/components/layout/Layout";
 import { SupplierLayout } from "@/components/layout/SupplierLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Trash2, Edit2, FileText, Calendar, MapPin, Layers, Lock, AlertCircle, Check, X, GitBranch, ChevronDown, Copy, ArrowUpDown, Star, Filter } from "lucide-react";
+import { Plus, Trash2, Calendar, Layers, Lock, AlertCircle, Check, X, ChevronDown, Copy, ArrowUpDown, Star, Filter, Search, Hash, RefreshCw, ExternalLink, MoreHorizontal, List, LayoutGrid, Droplets, Building2, Container, Hammer, Ruler, Zap } from "lucide-react";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 import apiFetch from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
@@ -59,12 +60,43 @@ function groupPlansByRoot(plans: any[]): PlanGroup[] {
   });
 }
 
-const VERSION_STATUS_COLOR: Record<string, string> = {
-  draft: "bg-yellow-100 text-yellow-700 border-yellow-200",
-  submitted: "bg-blue-100 text-blue-700 border-blue-200",
-  approved: "bg-green-100 text-green-700 border-green-200",
-  locked: "bg-slate-100 text-slate-600 border-slate-200",
+const VERSION_STATUS_STYLE: Record<string, { badge: string; dot: string }> = {
+  draft: { badge: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
+  submitted: { badge: "bg-blue-50 text-blue-700", dot: "bg-blue-500" },
+  approved: { badge: "bg-green-100 text-green-800", dot: "bg-green-600" },
+  locked: { badge: "bg-slate-100 text-slate-600", dot: "bg-slate-500" },
 };
+
+// V1 = light blue, V2 = light violet, etc. (cycles)
+const VERSION_BADGE_COLORS = [
+  "bg-blue-50 text-blue-600",
+  "bg-violet-100 text-violet-600",
+  "bg-sky-100 text-sky-700",
+  "bg-fuchsia-50 text-fuchsia-600",
+];
+const versionBadgeColor = (n: number) => VERSION_BADGE_COLORS[(Math.max(1, n) - 1) % VERSION_BADGE_COLORS.length];
+
+// Decorative per-plan icon tile (stable per plan root id)
+const PLAN_ICONS = [
+  { Icon: Droplets, tile: "bg-sky-50 text-sky-600" },
+  { Icon: Building2, tile: "bg-violet-100 text-violet-600" },
+  { Icon: Container, tile: "bg-emerald-50 text-emerald-600" },
+  { Icon: LayoutGrid, tile: "bg-orange-50 text-orange-500" },
+  { Icon: Hammer, tile: "bg-amber-50 text-amber-600" },
+  { Icon: Ruler, tile: "bg-rose-50 text-rose-500" },
+  { Icon: Zap, tile: "bg-yellow-50 text-yellow-600" },
+];
+function planIconFor(rootId: string) {
+  let h = 0;
+  for (let i = 0; i < rootId.length; i++) h = (h * 31 + rootId.charCodeAt(i)) >>> 0;
+  return PLAN_ICONS[h % PLAN_ICONS.length];
+}
+
+function formatPlanDate(value: any): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? "—" : format(d, "dd/MM/yyyy");
+}
 
 export default function SketchPlans() {
   const [plans, setPlans] = useState<any[]>([]);
@@ -92,6 +124,11 @@ export default function SketchPlans() {
   const [pinnedPlans, setPinnedPlans] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('sketch_pinned_plans') || '[]'); } catch { return []; }
   });
+
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(() => {
+    try { return localStorage.getItem('sketch_plans_view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+  });
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
 
   const togglePin = useCallback((rootId: string) => {
     setPinnedPlans(prev => {
@@ -372,133 +409,460 @@ export default function SketchPlans() {
 
   const LayoutComponent = isSupplier ? SupplierLayout : Layout;
 
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) + (dateFilter ? 1 : 0) + (sortBy !== 'date' ? 1 : 0) + (planSearch.trim() ? 1 : 0);
+  const clearAllFilters = () => {
+    setPlanSearch("");
+    setSortBy('date');
+    setStatusFilter('all');
+    setDateFilter('');
+  };
+  const changeViewMode = (mode: 'list' | 'grid') => {
+    setViewMode(mode);
+    try { localStorage.setItem('sketch_plans_view', mode); } catch { /* ignore */ }
+  };
+  const toggleExpanded = (rootId: string) =>
+    setExpandedRows(prev => ({ ...prev, [rootId]: !prev[rootId] }));
+
+  // ---- Render helpers (all handlers are the original ones) ----
+  const renderVersionControl = (group: PlanGroup, selectedId: string, selectedPlan: any) => {
+    const label = `V${selectedPlan?.version_number || 1}`;
+    if (group.versions.length > 1) {
+      return (
+        <Select
+          value={selectedId}
+          onValueChange={val => setSelectedVersions(prev => ({ ...prev, [group.rootId]: val }))}
+        >
+          <SelectTrigger
+            className={`h-7 w-[68px] rounded-full px-2.5 text-xs font-bold gap-1 border-0 shadow-none focus:ring-1 focus:ring-blue-300 ${versionBadgeColor(selectedPlan.version_number || 1)}`}
+            title="Switch version"
+          >
+            <SelectValue>{label}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {group.versions.map(v => (
+              <SelectItem key={v.id} value={v.id} className="text-xs">
+                V{v.version_number || 1} — {v.version_status === 'approved' ? '✅' : v.is_locked ? '🔒' : '📝'}
+                {v.version_status === 'approved' ? ' Approved' : v.is_locked ? ' Locked' : ' Draft'}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    }
+    return (
+      <span className={`inline-flex h-7 w-[68px] items-center justify-center rounded-full text-xs font-bold ${versionBadgeColor(selectedPlan?.version_number || 1)}`}>
+        {label}
+      </span>
+    );
+  };
+
+  const renderStatusBadge = (selectedPlan: any) => {
+    const key = selectedPlan.is_locked ? 'locked' : (selectedPlan.version_status || 'draft');
+    const style = VERSION_STATUS_STYLE[key] || VERSION_STATUS_STYLE.draft;
+    return (
+      <span className={`inline-flex h-7 w-[84px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold capitalize ${style.badge}`}>
+        <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+        {key}
+      </span>
+    );
+  };
+
+  const renderMeta = (selectedPlan: any) => (
+    <>
+      <span className="flex w-[116px] shrink-0 items-center gap-2 text-sm text-slate-700 whitespace-nowrap">
+        <Calendar className="h-4 w-4 shrink-0 text-slate-500" />
+        {formatPlanDate(selectedPlan.plan_date || selectedPlan.created_at)}
+      </span>
+      <span className="flex w-[150px] shrink-0 items-center gap-1.5 text-sm text-slate-700 whitespace-nowrap">
+        <Hash className="h-4 w-4 shrink-0 text-slate-400" />
+        <span className="truncate" title={selectedPlan.id}>{String(selectedPlan.id).split('-')[1] ?? selectedPlan.id}</span>
+      </span>
+    </>
+  );
+
+  const renderActions = (group: PlanGroup, selectedPlan: any, isGrid = false) => {
+    const isPinned = pinnedPlans.includes(group.rootId);
+    // Text labels collapse to icon-only on tablet widths to save room.
+    const labelCls = isGrid ? "" : "hidden xl:inline";
+    const btn = `h-9 gap-1.5 rounded-lg border-slate-200 bg-white ${isGrid ? "px-2.5" : "px-2.5 xl:px-3.5"} text-[13px] font-semibold text-slate-800 shadow-none hover:bg-slate-50`;
+    return (
+      <>
+        {!isSupplier && (
+          <Button
+            variant="outline"
+            className={`${btn} border-blue-200 text-blue-600 hover:bg-blue-50 hover:text-blue-700`}
+            onClick={() => handleCreateNewVersion(group)}
+            disabled={creatingVersion === group.rootId}
+            title="Create a new version of this plan (copies all items)"
+          >
+            <RefreshCw className={`h-4 w-4 ${creatingVersion === group.rootId ? 'animate-spin' : ''}`} />
+            <span className={labelCls}>{creatingVersion === group.rootId ? 'Creating...' : 'New Version'}</span>
+          </Button>
+        )}
+
+        {!isSupplier && (
+          <Button
+            variant="outline"
+            className={btn}
+            onClick={() => setCloneDialog({
+              isOpen: true,
+              sourceId: selectedPlan.id,
+              name: `${selectedPlan.name} (Clone)`,
+              projectId: selectedPlan.project_id || "none",
+              versions: group.versions
+            })}
+            title="Clone this plan as a new root plan"
+          >
+            <Copy className="h-4 w-4" />
+            <span className={labelCls}>Clone</span>
+          </Button>
+        )}
+
+        <Button
+          variant="outline"
+          className={`${btn} border-slate-300`}
+          onClick={() => setLocation(`/edit-sketch-plan/${selectedPlan.id}${isSupplier ? '?readOnly=true' : ''}`)}
+          title={isSupplier ? 'View plan' : 'Open plan'}
+        >
+          <ExternalLink className="h-4 w-4" />
+          <span className={labelCls}>{isSupplier ? 'View' : 'Open'}</span>
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-9 w-9 shrink-0 rounded-lg border-slate-200 bg-white text-slate-600 shadow-none hover:bg-slate-50"
+              title="More actions"
+              aria-label="More actions"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuItem onSelect={() => togglePin(group.rootId)} className="cursor-pointer">
+              <Star className={`mr-2 h-4 w-4 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
+              {isPinned ? 'Unpin plan' : 'Pin to top'}
+            </DropdownMenuItem>
+            {!isSupplier && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => deletePlan(selectedPlan.id)}
+                  className="cursor-pointer text-red-600 focus:bg-red-50 focus:text-red-600"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" /> Delete
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
+    );
+  };
+
+  const renderTitleBlock = (group: PlanGroup, selectedPlan: any, clamp: boolean, extra?: React.ReactNode) => {
+    const isPinned = pinnedPlans.includes(group.rootId);
+    const sub = [group.projectName, selectedPlan.location].filter(Boolean).join(" · ");
+    return (
+      <div className="min-w-0 flex-1">
+        <p
+          className={`flex items-center gap-1.5 text-[15px] font-bold leading-snug text-slate-900 ${clamp ? 'line-clamp-2' : 'truncate'}`}
+          title={group.name}
+        >
+          <span className={clamp ? 'line-clamp-2' : 'truncate'}>{group.name}</span>
+          {isPinned && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" aria-label="Pinned" />}
+        </p>
+        <p className="truncate text-sm text-slate-500" title={sub}>{sub}</p>
+        {extra}
+      </div>
+    );
+  };
+
+  const renderPlanRow = (group: PlanGroup) => {
+    const selectedId = selectedVersions[group.rootId] || group.versions[0]?.id;
+    const selectedPlan = group.versions.find(v => v.id === selectedId) || group.versions[0];
+    if (!selectedPlan) return null;
+    const { Icon, tile } = planIconFor(group.rootId);
+    const expanded = !!expandedRows[group.rootId];
+
+    return (
+      <div key={group.rootId} className="border-b border-slate-100 last:border-b-0">
+        <div className="flex min-h-[88px] items-center gap-3 px-4 py-3 md:gap-4 md:px-5">
+          <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tile}`}>
+            <Icon className="h-6 w-6" />
+          </div>
+
+          {renderTitleBlock(group, selectedPlan, true,
+            /* Tablet-landscape (lg..xl): date + ID tuck under the title to save width */
+            <div className="mt-0.5 hidden items-center gap-3 text-xs text-slate-500 lg:flex xl:hidden">
+              <span className="flex items-center gap-1"><Calendar className="h-3 w-3" />{formatPlanDate(selectedPlan.plan_date || selectedPlan.created_at)}</span>
+              <span className="flex min-w-0 items-center gap-1"><Hash className="h-3 w-3 shrink-0" /><span className="truncate">{String(selectedPlan.id).split('-')[1] ?? selectedPlan.id}</span></span>
+            </div>
+          )}
+
+          {/* Desktop (xl+): date + ID columns */}
+          <div className="hidden xl:flex shrink-0 items-center gap-4 border-l border-slate-200 pl-4">
+            {renderMeta(selectedPlan)}
+          </div>
+          {/* Desktop / tablet-landscape: badges + actions on the same row */}
+          <div className="hidden lg:flex shrink-0 items-center gap-3">
+            {renderVersionControl(group, selectedId, selectedPlan)}
+            {renderStatusBadge(selectedPlan)}
+          </div>
+          <div className="hidden lg:flex shrink-0 items-center gap-2">
+            {renderActions(group, selectedPlan)}
+          </div>
+
+          {/* Mobile: badges + expander */}
+          <div className="flex shrink-0 items-center gap-2 lg:hidden">
+            {renderStatusBadge(selectedPlan)}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 text-slate-500"
+              onClick={() => toggleExpanded(group.rootId)}
+              aria-expanded={expanded}
+              aria-label={expanded ? "Hide details" : "Show details"}
+            >
+              <ChevronDown className={`h-5 w-5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            </Button>
+          </div>
+        </div>
+
+        {expanded && (
+          <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 px-4 py-3 lg:hidden">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {renderMeta(selectedPlan)}
+              {renderVersionControl(group, selectedId, selectedPlan)}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {renderActions(group, selectedPlan, true)}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderPlanCard = (group: PlanGroup) => {
+    const selectedId = selectedVersions[group.rootId] || group.versions[0]?.id;
+    const selectedPlan = group.versions.find(v => v.id === selectedId) || group.versions[0];
+    if (!selectedPlan) return null;
+    const { Icon, tile } = planIconFor(group.rootId);
+    return (
+      <div key={group.rootId} className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+        <div className="flex items-start gap-3">
+          <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tile}`}>
+            <Icon className="h-6 w-6" />
+          </div>
+          {renderTitleBlock(group, selectedPlan, true)}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {renderMeta(selectedPlan)}
+        </div>
+        <div className="flex items-center gap-2">
+          {renderVersionControl(group, selectedId, selectedPlan)}
+          {renderStatusBadge(selectedPlan)}
+        </div>
+        <div className="flex flex-nowrap items-center gap-1.5 border-t border-slate-100 pt-3 [&>button]:px-2">
+          {renderActions(group, selectedPlan, true)}
+        </div>
+      </div>
+    );
+  };
+
+  const fieldShell = "h-10 rounded-xl border border-slate-200 bg-white shadow-none";
+
   return (
     <LayoutComponent
       {...(isSupplier ? { shopName: shopInfo.name, shopLocation: shopInfo.location, shopApproved: true } : {})}
     >
-      <div className={`space-y-6 ${isSupplier ? "p-4 md:p-8 max-w-7xl mx-auto" : "container mx-auto p-4 md:p-6 max-w-[1200px]"}`}>
+      <div className={`space-y-5 ${isSupplier ? "p-4 md:p-8 max-w-7xl mx-auto" : "w-full max-w-none"}`}>
         {!isSupplier && <BoqTabBar active="sketch" />}
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-3xl">📐</span>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">Sketch a Plan</h1>
-                <p className="text-muted-foreground">Capture and manage site requirements and sketches</p>
-              </div>
+
+        {/* ===== Heading + top actions ===== */}
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 shadow-sm ring-1 ring-blue-100">
+              <Layers className="h-7 w-7" />
             </div>
-            <div className="flex gap-2">
-              {isAdmin && pendingRequests.length > 0 && (
-                <Button variant="outline" className="relative flex items-center gap-2 border-amber-500 text-amber-600 hover:bg-amber-50" onClick={() => setShowRequestsDialog(true)}>
-                  <AlertCircle className="w-4 h-4" /> Edit Requests
-                  <Badge variant="secondary" className="bg-amber-100 text-amber-700 ml-1">{pendingRequests.length}</Badge>
-                </Button>
-              )}
-              {!isSupplier && (
-                <>
-                  <Button
-                    variant={showTasksMode ? "default" : "outline"}
-                    size="icon"
-                    onClick={() => setShowTasksMode(!showTasksMode)}
-                    className={`relative ${showTasksMode ? 'bg-indigo-600 text-white' : ''}`}
-                    title="Assigned Tasks"
-                  >
-                    <Check className="w-4 h-4" />
-                    {assignedTasks.filter(t => t.user_task_status !== 'completed').length > 0 && (
-                      <Badge className="absolute -top-2 -right-2 px-1.5 min-w-[20px] h-5 flex items-center justify-center bg-red-500 text-[10px]">{assignedTasks.filter(t => t.user_task_status !== 'completed').length}</Badge>
-                    )}
-                  </Button>
-                  <Button 
-                    variant="outline" 
-                    size="icon"
-                    onClick={() => setLocation("/sketch-templates")} 
-                    title="Manage Templates"
-                  >
-                    <Layers className="w-4 h-4" />
-                  </Button>
-                </>
-              )}
-              <Button 
-                size="icon"
-                onClick={() => setLocation("/create-sketch-plan")} 
-                className="bg-indigo-600 hover:bg-indigo-700 text-white"
-                title="Create New Plan"
-              >
-                <Plus className="w-4 h-4" />
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-900">Sketch Plans</h1>
+              <p className="text-sm text-slate-500">Manage and organize your plans efficiently</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
+            {isAdmin && pendingRequests.length > 0 && (
+              <Button variant="outline" className="relative h-10 gap-2 rounded-xl border-amber-400 text-amber-600 hover:bg-amber-50" onClick={() => setShowRequestsDialog(true)}>
+                <AlertCircle className="w-4 h-4" /> Edit Requests
+                <Badge variant="secondary" className="bg-amber-100 text-amber-700 ml-1">{pendingRequests.length}</Badge>
               </Button>
+            )}
+            {!isSupplier && (
+              <>
+                <Button
+                  variant={showTasksMode ? "default" : "outline"}
+                  size="icon"
+                  onClick={() => setShowTasksMode(!showTasksMode)}
+                  className={`relative h-10 w-10 rounded-xl shadow-none ${showTasksMode ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-600'}`}
+                  title="Assigned Tasks"
+                >
+                  <Check className="w-4 h-4" />
+                  {assignedTasks.filter(t => t.user_task_status !== 'completed').length > 0 && (
+                    <Badge className="absolute -top-2 -right-2 px-1.5 min-w-[20px] h-5 flex items-center justify-center bg-red-500 text-[10px]">{assignedTasks.filter(t => t.user_task_status !== 'completed').length}</Badge>
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setLocation("/sketch-templates")}
+                  className="h-10 w-10 rounded-xl border-slate-200 bg-white text-slate-600 shadow-none"
+                  title="Manage Templates"
+                >
+                  <Layers className="w-4 h-4" />
+                </Button>
+              </>
+            )}
+
+            <div className="relative flex-1 min-w-[200px] xl:w-[340px] xl:flex-none">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={planSearch}
+                onChange={(e) => setPlanSearch(e.target.value)}
+                placeholder="Search plans by name, location, project..."
+                className={`${fieldShell} w-full pl-10 pr-3 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-300`}
+              />
             </div>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className={`${fieldShell} gap-2 px-4 font-semibold text-slate-800 hover:bg-slate-50`}>
+                  <Filter className="h-4 w-4" />
+                  Filters
+                  {activeFilterCount > 0 && (
+                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">{activeFilterCount}</span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuCheckboxItem
+                  checked={statusFilter === 'pinned'}
+                  onCheckedChange={(c) => setStatusFilter(c ? 'pinned' : 'all')}
+                  disabled={pinnedPlans.length === 0 && statusFilter !== 'pinned'}
+                >
+                  Pinned only
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={clearAllFilters} className="cursor-pointer" disabled={activeFilterCount === 0}>
+                  <X className="mr-2 h-4 w-4" /> Clear all filters
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              onClick={() => setLocation("/create-sketch-plan")}
+              className="h-10 gap-2 rounded-xl bg-blue-600 px-5 font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700"
+              title="Create New Plan"
+            >
+              <Plus className="h-4 w-4" /> Create Plan
+            </Button>
           </div>
         </div>
 
-        <div className="sticky top-0 z-20 bg-white shadow-sm border-b border-slate-200 p-4 rounded-lg mb-4">
-          <div className="flex items-center gap-3">
-            <input
-              type="text"
-              value={planSearch}
-              onChange={(e) => setPlanSearch(e.target.value)}
-              placeholder="Search plans by name, location, project, or ID..."
-              className="w-full md:w-80 h-10 px-3 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400"
-            />
-            <div className="flex items-center gap-1.5">
-              <ArrowUpDown className="w-4 h-4 text-slate-400" />
-              <span className="text-xs text-slate-500 font-medium hidden sm:inline">Sort:</span>
+        {/* ===== Filter / sort toolbar ===== */}
+        <div className="rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <div className="flex items-center gap-2.5">
+              <ArrowUpDown className="h-4 w-4 text-slate-500" />
+              <span className="text-sm font-medium text-slate-600">Sort by:</span>
               <Select value={sortBy} onValueChange={(v: any) => setSortBy(v)}>
-                <SelectTrigger className="h-9 w-32 text-xs border-slate-200">
+                <SelectTrigger className={`${fieldShell} w-[170px] text-sm font-semibold text-slate-900`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="date" className="text-xs">Date (Newest)</SelectItem>
-                  <SelectItem value="date-oldest" className="text-xs">Date (Oldest)</SelectItem>
-                  <SelectItem value="name-asc" className="text-xs">Plan Name (A-Z)</SelectItem>
-                  <SelectItem value="name-desc" className="text-xs">Plan Name (Z-A)</SelectItem>
-                  <SelectItem value="project" className="text-xs">Project Name</SelectItem>
-                  <SelectItem value="client" className="text-xs">Client Name</SelectItem>
-                  <SelectItem value="location" className="text-xs">Location</SelectItem>
-                  <SelectItem value="status" className="text-xs">Status</SelectItem>
+                  <SelectItem value="date" className="text-sm">Date (Newest)</SelectItem>
+                  <SelectItem value="date-oldest" className="text-sm">Date (Oldest)</SelectItem>
+                  <SelectItem value="name-asc" className="text-sm">Plan Name (A-Z)</SelectItem>
+                  <SelectItem value="name-desc" className="text-sm">Plan Name (Z-A)</SelectItem>
+                  <SelectItem value="project" className="text-sm">Project Name</SelectItem>
+                  <SelectItem value="client" className="text-sm">Client Name</SelectItem>
+                  <SelectItem value="location" className="text-sm">Location</SelectItem>
+                  <SelectItem value="status" className="text-sm">Status</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Filter className="w-4 h-4 text-slate-400" />
-              <span className="text-xs text-slate-500 font-medium hidden sm:inline">Status:</span>
+            <span className="hidden h-8 w-px bg-slate-200 xl:block" />
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-medium text-slate-600">Status:</span>
               <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
-                <SelectTrigger className="h-9 w-[120px] text-xs border-slate-200">
+                <SelectTrigger className={`${fieldShell} w-[150px] text-sm font-semibold text-slate-900`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all" className="text-xs">All Statuses</SelectItem>
-                  <SelectItem value="draft" className="text-xs">📝 Draft</SelectItem>
-                  <SelectItem value="approved" className="text-xs">✅ Approved</SelectItem>
-                  <SelectItem value="locked" className="text-xs">🔒 Locked</SelectItem>
+                  <SelectItem value="all" className="text-sm">All Statuses</SelectItem>
+                  <SelectItem value="draft" className="text-sm">📝 Draft</SelectItem>
+                  <SelectItem value="approved" className="text-sm">✅ Approved</SelectItem>
+                  <SelectItem value="locked" className="text-sm">🔒 Locked</SelectItem>
                   {pinnedPlans.length > 0 && (
-                    <SelectItem value="pinned" className="text-xs text-amber-600 font-semibold">⭐ Pinned Only</SelectItem>
+                    <SelectItem value="pinned" className="text-sm text-amber-600 font-semibold">⭐ Pinned Only</SelectItem>
                   )}
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-slate-400" />
-              <input
-                type="date"
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
-                className="h-9 px-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400"
-              />
-              {dateFilter && (
-                <button
-                  onClick={() => setDateFilter('')}
-                  className="text-xs text-red-500 hover:text-red-700 font-medium"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            <span className="hidden h-8 w-px bg-slate-200 xl:block" />
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-medium text-slate-600">Date Range:</span>
+              <div className={`${fieldShell} flex items-center gap-2 px-3 focus-within:ring-2 focus-within:ring-blue-300`}>
+                <Calendar className="h-4 w-4 shrink-0 text-slate-600" />
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="h-full bg-transparent text-sm font-medium text-slate-800 focus:outline-none"
+                />
+                {dateFilter && (
+                  <button onClick={() => setDateFilter('')} className="text-slate-400 hover:text-red-600" title="Clear date" aria-label="Clear date">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="ml-auto flex items-center gap-1 rounded-xl bg-slate-50 p-1">
+              <button
+                onClick={() => changeViewMode('list')}
+                className={`flex h-9 w-11 items-center justify-center rounded-lg transition-colors ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                title="List view"
+                aria-label="List view"
+                aria-pressed={viewMode === 'list'}
+              >
+                <List className="h-[18px] w-[18px]" />
+              </button>
+              <button
+                onClick={() => changeViewMode('grid')}
+                className={`flex h-9 w-11 items-center justify-center rounded-lg transition-colors ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                title="Grid view"
+                aria-label="Grid view"
+                aria-pressed={viewMode === 'grid'}
+              >
+                <LayoutGrid className="h-[18px] w-[18px]" />
+              </button>
             </div>
           </div>
         </div>
 
-        <div className="space-y-4">
+        {/* ===== Content ===== */}
+        <div>
           {loading || loadingTasks ? (
             <div className="py-20 text-center text-muted-foreground italic">Loading...</div>
           ) : showTasksMode ? (
@@ -563,165 +927,15 @@ export default function SketchPlans() {
               )}
             </div>
           ) : filteredGroups.length === 0 ? (
-            <div className="py-20 border border-dashed rounded-xl text-center text-muted-foreground">No matching plans found.</div>
+            <div className="py-20 border border-dashed border-slate-300 rounded-2xl bg-white text-center text-muted-foreground">No matching plans found.</div>
+          ) : viewMode === 'grid' ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {filteredGroups.map(renderPlanCard)}
+            </div>
           ) : (
-            filteredGroups.map((group) => {
-              const selectedId = selectedVersions[group.rootId] || group.versions[0]?.id;
-              const selectedPlan = group.versions.find(v => v.id === selectedId) || group.versions[0];
-              if (!selectedPlan) return null;
-
-              const versionStatusColor = VERSION_STATUS_COLOR[selectedPlan.version_status || 'draft'] || VERSION_STATUS_COLOR.draft;
-
-              const isPinned = pinnedPlans.includes(group.rootId);
-
-              return (
-                <div key={group.rootId} className={`border rounded-xl shadow-sm overflow-hidden ${isPinned ? 'bg-amber-50/40 border-amber-200' : 'bg-white'}`}>
-                  {/* Header row with plan name & project */}
-                  <div className={`flex items-center justify-between px-4 py-3 border-b ${isPinned ? 'bg-amber-50' : 'bg-slate-50'}`}>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); togglePin(group.rootId); }}
-                        className={`flex-shrink-0 p-1 rounded-full transition-all hover:scale-110 ${isPinned ? 'text-amber-500 hover:text-amber-600' : 'text-slate-300 hover:text-amber-400'
-                          }`}
-                        title={isPinned ? 'Unpin plan' : 'Pin to top'}
-                      >
-                        <Star className={`w-4 h-4 ${isPinned ? 'fill-amber-400' : ''}`} />
-                      </button>
-                      <div className="min-w-0">
-                        <p className="text-base font-bold text-slate-900 truncate">{group.name}</p>
-                        <p className="text-[11px] text-indigo-600 font-semibold mt-0.5">{group.projectName}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {/* Version Selector */}
-                      {group.versions.length > 1 ? (
-                        <Select
-                          value={selectedId}
-                          onValueChange={val => setSelectedVersions(prev => ({ ...prev, [group.rootId]: val }))}
-                        >
-                          <SelectTrigger className="h-8 w-28 text-xs border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {group.versions.map(v => (
-                              <SelectItem key={v.id} value={v.id} className="text-xs">
-                                V{v.version_number || 1} — {v.version_status === 'approved' ? '✅' : v.is_locked ? '🔒' : '📝'}
-                                {v.version_status === 'approved' ? ' Approved' : v.is_locked ? ' Locked' : ' Draft'}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : (
-                        <span className="text-[11px] px-2 py-1 rounded-full bg-indigo-50 text-indigo-600 font-bold border border-indigo-100">
-                          V{selectedPlan?.version_number || 1}
-                        </span>
-                      )}
-
-                      {/* Status Badge */}
-                      <span className={`text-[10px] px-2 py-0.5 rounded border font-semibold ${versionStatusColor}`}>
-                        {selectedPlan.is_locked ? 'Locked' : (selectedPlan.version_status || 'Draft')}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Body row with details and actions */}
-                  <div className="flex items-center justify-between px-4 py-3 gap-3">
-                    <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
-                      {selectedPlan.location && (
-                        <span className="flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">
-                          <MapPin className="w-2.5 h-2.5" /> {selectedPlan.location}
-                        </span>
-                      )}
-                      {selectedPlan.plan_date && (
-                        <span className="flex items-center gap-1 px-1.5 py-0.5 bg-cyan-50 text-cyan-700 rounded border border-cyan-100">
-                          <Calendar className="w-2.5 h-2.5" />
-                          {format(new Date(selectedPlan.plan_date), 'dd/MM/yyyy')}
-                        </span>
-                      )}
-                      <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px]">
-                        ID: {selectedPlan.id.split('-')[1]}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {/* New Version Button — admin only */}
-                      {!isSupplier && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-[11px] gap-1 text-violet-600 border-violet-200 hover:bg-violet-50"
-                          onClick={() => handleCreateNewVersion(group)}
-                          disabled={creatingVersion === group.rootId}
-                          title="Create a new version of this plan (copies all items)"
-                        >
-                          <GitBranch className="w-3 h-3" />
-                          {creatingVersion === group.rootId ? 'Creating...' : 'New Version'}
-                        </Button>
-                      )}
-
-                      {!isSupplier && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-[11px] gap-1 text-amber-600 border-amber-200 hover:bg-amber-50"
-                          onClick={() => setCloneDialog({
-                            isOpen: true,
-                            sourceId: selectedPlan.id,
-                            name: `${selectedPlan.name} (Clone)`,
-                            projectId: selectedPlan.project_id || "none",
-                            versions: group.versions
-                          })}
-                          title="Clone this plan as a new root plan"
-                        >
-                          <Copy className="w-3 h-3" />
-                          Clone
-                        </Button>
-                      )}
-
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-[11px]"
-                        onClick={() => setLocation(`/edit-sketch-plan/${selectedPlan.id}${isSupplier ? '?readOnly=true' : ''}`)}
-                      >
-                        {isSupplier ? 'View' : 'Open'}
-                      </Button>
-
-                      {!isSupplier && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-[11px] text-red-500 hover:text-red-600"
-                          onClick={() => deletePlan(selectedPlan.id)}
-                        >
-                          Delete
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Version tabs strip if >1 versions */}
-                  {group.versions.length > 1 && (
-                    <div className="flex items-center gap-1 px-4 pb-2 border-t bg-slate-50/50 pt-2 overflow-x-auto">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase mr-1 shrink-0">Versions:</span>
-                      {[...group.versions].reverse().map(v => (
-                        <button
-                          key={v.id}
-                          onClick={() => setSelectedVersions(prev => ({ ...prev, [group.rootId]: v.id }))}
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold border transition-all whitespace-nowrap ${v.id === selectedId
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-white text-slate-500 border-slate-200 hover:bg-indigo-50 hover:text-indigo-600'
-                            }`}
-                        >
-                          V{v.version_number || 1}
-                          {v.is_locked ? ' 🔒' : v.version_status === 'approved' ? ' ✅' : ''}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
+            <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+              {filteredGroups.map(renderPlanRow)}
+            </div>
           )}
         </div>
       </div>

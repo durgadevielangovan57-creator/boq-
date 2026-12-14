@@ -30,6 +30,7 @@ import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_noti
 import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget_tracker";
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
+import { registerMaterialSamePriceRoutes } from "./material_same_price_requests";
 import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
@@ -113,6 +114,8 @@ export async function registerRoutes(
   await registerPoChangeHistoryRoutes(app);
   await registerPoBudgetTrackerRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
+  // Same-price confirmation requests (isolated, additive; intercepts approve/reject ONLY for source=same_price rows)
+  await registerMaterialSamePriceRoutes(app);
   // Vendor-wise rate update via shareable link (isolated, additive; proposals only, rates change only on internal approval)
   await registerVendorRateRequestRoutes(app);
   await registerZohoBooksRoutes(app);

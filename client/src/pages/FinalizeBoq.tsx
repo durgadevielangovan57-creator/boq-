@@ -36,6 +36,7 @@ import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 import { computeBoq } from "@/lib/boqCalc";
 import { useAuth } from "@/lib/auth-context";
+import { useAccess } from "@/lib/access";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Pagination,
@@ -953,6 +954,14 @@ export default function FinalizeBoq() {
   const search = useSearch();
   const { toast } = useToast();
   const { user } = useAuth();
+  // Custom roles (Roles & Permissions page):
+  //  - WITHOUT "Approve" on Finalize BOQ  -> works like the finance team: submits for approval and
+  //    can download only after an approver has approved it.
+  //  - WITH "Approve" on BOM Approvals     -> can approve those submissions.
+  // Users without a custom role (admin, finance_team, ...) are unchanged.
+  const access = useAccess();
+  const needsBoqApproval = access.restricted && !access.can("finalize_boq", "approve");
+  const canApproveBoqSubmissions = access.restricted && access.can("bom_approvals", "approve");
 
   // ── Finalize BOQ: standalone "Approvals" icon + dialog (NEW, isolated) ──
   // Mirrors the icon + dialog pattern already on Generate BOM. The dialog
@@ -963,7 +972,7 @@ export default function FinalizeBoq() {
   // and doesn't read or write any of the existing Finalize BOQ state.
   const [boqApprovalsQuickCount, setBoqApprovalsQuickCount] = useState(0);
   const [boqApprovalsQuickOpen, setBoqApprovalsQuickOpen] = useState(false);
-  const canSeeBoqApprovalsQuickList = user?.role === 'admin' || user?.role === 'software_team';
+  const canSeeBoqApprovalsQuickList = user?.role === 'admin' || user?.role === 'software_team' || canApproveBoqSubmissions;
 
   const fetchBoqApprovalsQuickCount = useCallback(async () => {
     if (!canSeeBoqApprovalsQuickList) return;
@@ -997,7 +1006,11 @@ export default function FinalizeBoq() {
   const didInitialUrlRestoreRef = useRef(false);
   const pendingRestoreBomVersionIdRef = useRef<string | null>(null);
   const pendingRestoreBoqVersionIdRef = useRef<string | null>(null);
-  const isFinanceTeam = user?.role === "finance_team";
+  const isFinanceTeam = user?.role === "finance_team" || needsBoqApproval; // "needs approval" level
+  // A version may be downloaded by "needs approval" users once it is APPROVED and either came through
+  // the finance submission flow OR was locked + approved directly by an admin.
+  const isApprovedForDownload = (v: any) =>
+    v?.status === "approved" && (v?.is_boq_submission === true || v?.is_locked === true);
   const dragControls = useDragControls();
   const [templates, setTemplates] = useState<BOQTemplate[]>([]);
   const [isSaveTemplateDialogOpen, setIsSaveTemplateDialogOpen] = useState(false);
@@ -4425,7 +4438,7 @@ export default function FinalizeBoq() {
   };
 
   const handleDownloadExcel = () => {
-    if (isFinanceTeam && !(activeVersion?.is_boq_submission === true && activeVersion?.status === "approved")) {
+    if (isFinanceTeam && !isApprovedForDownload(activeVersion)) {
       toast({ title: "Not Approved", description: "You cannot download the Excel until it has been submitted and approved.", variant: "destructive" });
       return;
     }
@@ -4777,7 +4790,7 @@ export default function FinalizeBoq() {
   };
 
   const handleDownloadPdfOpenDialog = () => {
-    if (isFinanceTeam && !(activeVersion?.is_boq_submission === true && activeVersion?.status === "approved")) {
+    if (isFinanceTeam && !isApprovedForDownload(activeVersion)) {
       toast({ title: "Not Approved", description: "You cannot download the PDF until it has been submitted and approved.", variant: "destructive" });
       return;
     }
@@ -8879,14 +8892,14 @@ export default function FinalizeBoq() {
                   <Button
                     onClick={handleDownloadExcel}
                     variant="outline"
-                    disabled={boqItems.length === 0 || (isFinanceTeam && !(activeVersion?.is_boq_submission === true && activeVersion?.status === 'approved'))}
+                    disabled={boqItems.length === 0 || (isFinanceTeam && !isApprovedForDownload(activeVersion))}
                   >
                     Download as Excel
                   </Button>
                   <Button
                     onClick={handleDownloadPdfOpenDialog}
                     variant="outline"
-                    disabled={boqItems.length === 0 || (isFinanceTeam && !(activeVersion?.is_boq_submission === true && activeVersion?.status === 'approved'))}
+                    disabled={boqItems.length === 0 || (isFinanceTeam && !isApprovedForDownload(activeVersion))}
                   >
                     Download as PDF
                   </Button>

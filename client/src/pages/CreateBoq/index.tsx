@@ -64,6 +64,7 @@ import { BomExcelMaterialMapping } from './components/BomExcelMaterialMapping';
 import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
 import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
 import BoqTabBar from "@/components/BoqTabBar";
+import { ExpiredPriceMaterialsButton } from "@/components/ExpiredPriceMaterialsButton";
 import ProjectDocumentsDialog from "@/components/ProjectDocumentsDialog";
 
 
@@ -4492,6 +4493,8 @@ export default function CreateBom() {
                           </div>
                           {isBomItemsOpen && (
                             <div className="flex items-center gap-4">
+                              {/* Old-pricing materials of this BOM (new, isolated feature) */}
+                              <ExpiredPriceMaterialsButton boqItems={boqItems} />
                               <IconActionButton
                                 icon={Rows3}
                                 label={isCompactView ? "Exit compact view" : "Compact view"}

@@ -5037,6 +5037,11 @@ export default function AdminDashboard() {
                                           From BOM
                                         </Badge>
                                       )}
+                                      {request.source === 'same_price' && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300" title="Price is unchanged - only needs confirmation">
+                                          Same Price
+                                        </span>
+                                      )}
                                       {request.requestType === 'shop_rate_change' && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 border border-indigo-300">
                                           <Store className="h-3 w-3" /> Shop & Rate Change

@@ -1,11 +1,11 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Loader2, FileSpreadsheet, Upload, Undo2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Loader2, FileSpreadsheet, Upload, Undo2, AlertTriangle, CheckCircle2, SlidersHorizontal } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
-import { parseBoqWorkbook, toBatchItem, ImportRow, ParsedWorkbook } from "../excelBoqImport";
+import { readWorkbookGrids, parseGrids, suggestMapping, describeColumns, toBatchItem, ImportRow, ParsedWorkbook, SheetGrid, SheetOptions, SheetMapping } from "../excelBoqImport";
 
 // Brand-new, self-contained dialog. It only ever:
 //   * POSTs to the existing /api/boq-items/batch (same as "Import Approved Proposals")
@@ -38,6 +38,12 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
     const [parsing, setParsing] = useState(false);
     const [saving, setSaving] = useState(false);
     const [undoing, setUndoing] = useState(false);
+    // Column mapping (for Excel files that are laid out differently)
+    const [grids, setGrids] = useState<SheetGrid[]>([]);
+    const [sheetOpts, setSheetOpts] = useState<Record<string, SheetOptions>>({});
+    const [showMap, setShowMap] = useState(false);
+    const [mapSheet, setMapSheet] = useState("");
+    const [draft, setDraft] = useState<SheetMapping | null>(null);
 
     // What was already imported into THIS version (for duplicate protection + undo)
     const imported = useMemo(() => {
@@ -56,32 +62,58 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
         return { keys, latest: latest ? { id: latest[0], ...latest[1] } : null };
     }, [boqItems]);
 
-    const reset = () => { setParsed(null); setRows([]); setSheetOn({}); if (fileRef.current) fileRef.current.value = ""; };
+    const reset = () => { setParsed(null); setRows([]); setSheetOn({}); setGrids([]); setSheetOpts({}); setShowMap(false); setMapSheet(""); setDraft(null); if (fileRef.current) fileRef.current.value = ""; };
+
+    const applyParsed = (p: ParsedWorkbook) => {
+        const marked = p.rows.map((r) =>
+            imported.keys.has(r.importKey)
+                ? { ...r, include: false, issues: [...r.issues, "Already imported"] }
+                : r,
+        );
+        setParsed(p);
+        setRows(marked);
+        setSheetOn(Object.fromEntries(Array.from(new Set(marked.map((r) => r.sheet))).map((sh) => [sh, true])));
+    };
 
     const handleFile = async (file?: File) => {
         if (!file) return;
         setParsing(true);
         try {
-            const p = await parseBoqWorkbook(file);
+            const g = await readWorkbookGrids(file);
+            const p = parseGrids(file.name, g);
+            setGrids(g);
+            setSheetOpts({});
+            setMapSheet("");
+            applyParsed(p);
             if (!p.rows.length) {
-                toast({ title: "Nothing to import", description: "No item rows were found. Expected columns: Sl No, Description, Qty, Unit and Rate (or Supply / Labour).", variant: "destructive" });
-                reset();
-                return;
+                toast({ title: "Columns not recognised", description: "No item rows were found automatically. Pick the Description, Qty, Unit and Rate columns below with \"Map columns\".", variant: "destructive" });
+                setShowMap(true);
+            } else {
+                setShowMap(false);
             }
-            const marked = p.rows.map((r) =>
-                imported.keys.has(r.importKey)
-                    ? { ...r, include: false, issues: [...r.issues, "Already imported"] }
-                    : r,
-            );
-            setParsed(p);
-            setRows(marked);
-            setSheetOn(Object.fromEntries(Array.from(new Set(marked.map((r) => r.sheet))).map((s) => [s, true])));
         } catch (e: any) {
             toast({ title: "Could not read file", description: e?.message || "Invalid Excel file.", variant: "destructive" });
         } finally {
             setParsing(false);
         }
     };
+
+    // Re-read the workbook with new per-sheet options (mapping / rate includes labour / section headings)
+    const applyOptions = (sheet: string, change: Partial<SheetOptions>) => {
+        if (!parsed) return;
+        const next = { ...sheetOpts, [sheet]: { ...(sheetOpts[sheet] || {}), ...change } };
+        setSheetOpts(next);
+        applyParsed(parseGrids(parsed.fileName, grids, next));
+    };
+
+    useEffect(() => {
+        if (!showMap || !grids.length) return;
+        const name = mapSheet || grids[0].name;
+        if (name !== mapSheet) { setMapSheet(name); return; }
+        const g = grids.find((x) => x.name === name)?.grid || [];
+        setDraft(sheetOpts[name]?.mapping || suggestMapping(g) || { headerRow: 1, sl: -1, desc: -1, item: -1, unit: -1, qty: -1, supply: -1, labour: -1 });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showMap, mapSheet, grids]);
 
     const patch = (key: string, fn: (r: ImportRow) => ImportRow) => setRows((prev) => prev.map((r) => (r.key === key ? fn(r) : r)));
 
@@ -155,6 +187,28 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
         }
     };
 
+    const mapGrid = grids.find((g) => g.name === mapSheet)?.grid || [];
+    const mapCols = draft ? describeColumns(mapGrid, draft.headerRow) : [];
+    const mapOpt = sheetOpts[mapSheet] || {};
+    const mapInfo = parsed?.info?.[mapSheet];
+    const labourKnown = mapOpt.mapping ? mapOpt.mapping.labour >= 0 : !!mapInfo?.hasLabour;
+    const anyLabourHint = !!parsed && Object.values(parsed.info || {}).some((i) => i.hasLabour && i.mode !== "standard" && !i.rateIncludesLabour);
+    const autoLabourSheets = parsed ? Object.entries(parsed.info || {}).filter(([sh, i]) => i.autoIncludesLabour && sheetOpts[sh]?.rateIncludesLabour === undefined).map(([sh]) => sh) : [];
+
+    const colPick = (label: string, key: keyof SheetMapping, optional: boolean) => (
+        <label className="text-xs space-y-1 block">
+            <span className="font-semibold text-slate-700">{label}</span>
+            <select
+                className="w-full border rounded px-2 py-1.5 bg-white text-slate-800 text-xs"
+                value={draft ? draft[key] : -1}
+                onChange={(e) => draft && setDraft({ ...draft, [key]: Number(e.target.value) })}
+            >
+                <option value={-1}>{optional ? "— none —" : "— choose —"}</option>
+                {mapCols.map((c) => <option key={c.index} value={c.index}>{c.label}</option>)}
+            </select>
+        </label>
+    );
+
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!saving && !undoing) { onOpenChange(o); if (!o) reset(); } }}>
             <DialogContent className="max-w-6xl max-h-[92vh] p-0 overflow-hidden flex flex-col">
@@ -174,6 +228,11 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
                             {parsed ? "Choose another file" : "Choose Excel file"}
                         </Button>
                         {parsed && <span className="text-sm text-slate-600">{parsed.fileName}</span>}
+                        {parsed && (
+                            <Button variant="outline" className="border-violet-200 text-violet-700 hover:bg-violet-50" onClick={() => setShowMap((v) => !v)} disabled={saving}>
+                                <SlidersHorizontal className="h-4 w-4 mr-2" /> Map columns
+                            </Button>
+                        )}
                         {imported.latest && (
                             <Button variant="outline" className="ml-auto text-red-600 border-red-200 hover:bg-red-50" onClick={undoLast} disabled={undoing || saving}>
                                 {undoing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Undo2 className="h-4 w-4 mr-2" />}
@@ -181,6 +240,108 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
                             </Button>
                         )}
                     </div>
+
+                    {parsed && showMap && (
+                        <div className="border border-violet-200 rounded-lg p-4 bg-violet-50/40 space-y-3">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <div className="font-bold text-sm text-slate-800">Map columns</div>
+                                <select
+                                    className="border rounded px-2 py-1 text-xs bg-white"
+                                    value={mapSheet}
+                                    onChange={(e) => setMapSheet(e.target.value)}
+                                >
+                                    {grids.map((g) => <option key={g.name} value={g.name}>{g.name}</option>)}
+                                </select>
+                                <span className="text-xs text-slate-500">
+                                    {mapInfo ? (mapInfo.mode === "standard" ? "Read automatically (standard layout)" : mapInfo.mode === "flexible" ? "Read automatically (different headings)" : "Using your column choices") : "Not recognised — choose the columns"}
+                                </span>
+                            </div>
+
+                            {draft && (
+                                <>
+                                    <div className="border rounded overflow-auto max-h-44 bg-white">
+                                        <table className="text-[11px] w-full">
+                                            <thead className="bg-slate-50 sticky top-0">
+                                                <tr>
+                                                    <th className="px-1.5 py-1 text-left text-slate-400 w-8">Row</th>
+                                                    {mapCols.slice(0, 10).map((c) => <th key={c.index} className="px-1.5 py-1 text-left text-slate-500">{c.label.split(" ")[0]}</th>)}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {mapGrid.slice(0, 12).map((r, i) => (
+                                                    <tr key={i} className={`border-t ${i + 1 === draft.headerRow ? "bg-amber-50" : ""}`}>
+                                                        <td className="px-1.5 py-0.5 text-slate-400">{i + 1}</td>
+                                                        {mapCols.slice(0, 10).map((c) => (
+                                                            <td key={c.index} className="px-1.5 py-0.5 max-w-[150px] truncate" title={String((r || [])[c.index] ?? "")}>{String((r || [])[c.index] ?? "")}</td>
+                                                        ))}
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div className="grid gap-3 md:grid-cols-4">
+                                        <label className="text-xs space-y-1 block">
+                                            <span className="font-semibold text-slate-700">Last heading row (items start below it)</span>
+                                            <input
+                                                type="number" min={0} max={200}
+                                                className="w-full border rounded px-2 py-1.5 bg-white text-slate-800 text-xs"
+                                                value={draft.headerRow}
+                                                onChange={(e) => setDraft({ ...draft, headerRow: Math.max(0, Number(e.target.value) || 0) })}
+                                            />
+                                        </label>
+                                        {colPick("Sl No (optional)", "sl", true)}
+                                        {colPick("Description", "desc", false)}
+                                        {colPick("Item name (optional)", "item", true)}
+                                        {colPick("Qty", "qty", false)}
+                                        {colPick("Unit (optional)", "unit", true)}
+                                        {colPick("Supply / Rate", "supply", false)}
+                                        {colPick("Labour / Erection (optional)", "labour", true)}
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button
+                                            size="sm"
+                                            className="bg-violet-600 hover:bg-violet-700 text-white"
+                                            disabled={draft.desc < 0 || draft.qty < 0 || draft.supply < 0}
+                                            onClick={() => applyOptions(mapSheet, { mapping: draft })}
+                                        >
+                                            Apply columns
+                                        </Button>
+                                        <Button size="sm" variant="outline" onClick={() => { applyOptions(mapSheet, { mapping: undefined }); setDraft(suggestMapping(mapGrid) || { headerRow: 1, sl: -1, desc: -1, item: -1, unit: -1, qty: -1, supply: -1, labour: -1 }); }}>
+                                            Back to automatic
+                                        </Button>
+                                    </div>
+                                </>
+                            )}
+
+                            <div className="space-y-1.5 pt-1 border-t border-violet-100">
+                                <label className={`flex items-start gap-2 text-xs ${labourKnown ? "cursor-pointer" : "opacity-50"}`}>
+                                    <Checkbox
+                                        className="mt-0.5"
+                                        checked={!!(mapOpt.rateIncludesLabour ?? mapInfo?.rateIncludesLabour)}
+                                        disabled={!labourKnown}
+                                        onCheckedChange={(v) => applyOptions(mapSheet, { rateIncludesLabour: !!v })}
+                                    />
+                                    <span>
+                                        <span className="font-semibold text-slate-800">Supply rate already includes Labour / Erection.</span>{" "}
+                                        Imports supply = rate − labour, so supply + labour equals the Excel rate (no double counting).
+                                    </span>
+                                </label>
+                                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                                    <Checkbox
+                                        className="mt-0.5"
+                                        checked={mapOpt.textSections ?? (!!mapInfo && mapInfo.mode !== "standard")}
+                                        onCheckedChange={(v) => applyOptions(mapSheet, { textSections: !!v })}
+                                    />
+                                    <span>
+                                        <span className="font-semibold text-slate-800">Text-only rows are section headings.</span>{" "}
+                                        Rows like “CPVC PIPES” with no quantity or rate become the category of the items below them (no A, B, C needed).
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+                    )}
 
                     {!parsed && <p className="text-sm text-slate-500">Choose the quotation / priced BOQ workbook. Only sheets that look like item lists are read; summary, makes and cable-schedule sheets are skipped.</p>}
 
@@ -209,6 +370,26 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
                                     );
                                 })}
                             </div>
+
+                            {autoLabourSheets.length > 0 && (
+                                <p className="text-xs text-emerald-700 flex items-start gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                                    <span>
+                                        In {autoLabourSheets.join(", ")} the Supply rate is a formula that already includes the Labour / Erection cell, so labour is not added again
+                                        (supply = rate − labour). You can change this in <b>Map columns</b>.
+                                    </span>
+                                </p>
+                            )}
+
+                            {anyLabourHint && !showMap && (
+                                <p className="text-xs text-amber-700 flex items-start gap-1.5">
+                                    <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                                    <span>
+                                        A Labour / Erection column was found. If the Supply rate already includes it (for example <b>=250+Labour</b>), open <b>Map columns</b> and tick
+                                        “Supply rate already includes Labour / Erection” so it is not counted twice.
+                                    </span>
+                                </p>
+                            )}
 
                             {parsed.skippedSheets.length > 0 && (
                                 <p className="text-xs text-slate-500">Skipped sheets: {parsed.skippedSheets.map((s) => s.sheet).join(", ")}</p>

@@ -16,6 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Store } from 'lucide-react';
 import { MaterialShopMappingDialog, MappingRow } from '@/components/MaterialShopMappingDialog';
 import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHistory';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
 interface AllMaterialsSplitViewProps {
   materials: any[]; localShops: any[]; categories: string[];
@@ -29,7 +30,29 @@ interface AllMaterialsSplitViewProps {
   canEditDelete: boolean; userRole: string;
 }
 
-export function AllMaterialsSplitView({ materials, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole }: AllMaterialsSplitViewProps) {
+export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole }: AllMaterialsSplitViewProps) {
+  // Shop filter (additive): narrows the list that the parent already filtered by search / category / subcategory.
+  const [shopFilter, setShopFilter] = useState<string>('all');
+  const shopOptions = useMemo(() => {
+    const nameById = new Map<string, string>();
+    for (const sh of localShops || []) nameById.set(String(sh.id), sh.name);
+    const counts = new Map<string, number>();
+    for (const m of materialsAll) {
+      const id = String(m.shopId || m.shop_id || '');
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const opts = Array.from(counts.entries())
+      .map(([id, n]) => ({ value: id || '__none__', label: id ? (nameById.get(id) || 'Unknown shop') : 'Unassigned', sublabel: String(n) }))
+      .sort((a, b) => (a.value === '__none__' ? 1 : b.value === '__none__' ? -1 : a.label.localeCompare(b.label)));
+    return [{ value: 'all', label: 'All Shops', sublabel: String(materialsAll.length) }, ...opts];
+  }, [materialsAll, localShops]);
+  const materials = useMemo(() => {
+    if (shopFilter === 'all') return materialsAll;
+    return materialsAll.filter((m: any) => {
+      const id = String(m.shopId || m.shop_id || '');
+      return shopFilter === '__none__' ? !id : id === shopFilter;
+    });
+  }, [materialsAll, shopFilter]);
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | string | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -55,6 +78,7 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
   const PAGE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE);
   useEffect(() => { setVisibleCount(PAGE); }, [materialSearch, materialCategoryFilter, materialSubcategoryFilter]);
+  useEffect(() => { setVisibleCount(PAGE); }, [shopFilter]);
   const visibleMaterials = useMemo(() => materials.slice(0, visibleCount), [materials, visibleCount]);
   const shopNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -95,23 +119,47 @@ export function AllMaterialsSplitView({ materials, localShops, categories, getSu
               </Button>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <Select value={materialCategoryFilter} onValueChange={(val) => { setMaterialCategoryFilter(val); setMaterialSubcategoryFilter('all'); }}>
-              <SelectTrigger className="h-8 text-xs bg-slate-50/50"><SelectValue placeholder="Category" /></SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Categories</SelectItem>
-                <SelectItem value="uncategorized" className="text-red-500">Uncategorized</SelectItem>
-                {categories?.map((cat) => (<SelectItem key={cat} value={cat}>{cat}</SelectItem>))}
-              </SelectContent>
-            </Select>
-            <Select value={materialSubcategoryFilter} onValueChange={setMaterialSubcategoryFilter} disabled={materialCategoryFilter === 'all'}>
-              <SelectTrigger className="h-8 text-xs bg-slate-50/50"><SelectValue placeholder="Subcategory" /></SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Subcategories</SelectItem>
-                <SelectItem value="uncategorized" className="text-red-500">Uncategorized</SelectItem>
-                {materialCategoryFilter !== 'all' && materialCategoryFilter !== 'uncategorized' && getSubCategoriesForCategory(materialCategoryFilter).map((sub: any) => (<SelectItem key={sub.id || sub.name} value={sub.name}>{sub.name}</SelectItem>))}
-              </SelectContent>
-            </Select>
+          <div className={`grid gap-2 ${selectedMaterial ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            <SearchableSelect
+              value={materialCategoryFilter}
+              onValueChange={(val) => { setMaterialCategoryFilter(val); setMaterialSubcategoryFilter('all'); }}
+              options={[
+                { value: 'all', label: 'All Categories' },
+                { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
+                ...(categories || []).map((cat: any) => ({ value: cat, label: cat })),
+              ]}
+              placeholder="Category"
+              searchPlaceholder="Search category..."
+              emptyText="No category found."
+              className="h-8 text-xs bg-slate-50/50"
+            />
+            <SearchableSelect
+              value={materialSubcategoryFilter}
+              onValueChange={setMaterialSubcategoryFilter}
+              disabled={materialCategoryFilter === 'all'}
+              options={[
+                { value: 'all', label: 'All Subcategories' },
+                { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
+                ...(materialCategoryFilter !== 'all' && materialCategoryFilter !== 'uncategorized'
+                  ? getSubCategoriesForCategory(materialCategoryFilter).map((sub: any) => ({ value: sub.name, label: sub.name }))
+                  : []),
+              ]}
+              placeholder="Subcategory"
+              searchPlaceholder="Search subcategory..."
+              emptyText="No subcategory found."
+              className="h-8 text-xs bg-slate-50/50"
+            />
+            <div className={selectedMaterial ? 'col-span-2' : ''}>
+              <SearchableSelect
+                value={shopFilter}
+                onValueChange={setShopFilter}
+                options={shopOptions}
+                placeholder="All Shops"
+                searchPlaceholder="Search shop..."
+                emptyText="No shop found."
+                className="h-8 text-xs bg-slate-50/50"
+              />
+            </div>
           </div>
         </div>
         <ScrollArea className="flex-1">

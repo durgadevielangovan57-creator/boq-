@@ -457,7 +457,12 @@ export default function MaterialSubmissionApproval() {
                             BOM EXCEL
                           </Badge>
                         )}
-                        {submission.source !== "generate_bom" && !submission.boq_item_id && submission.previous_material_id && (
+                        {submission.source === "same_price" && (
+                          <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 text-[10px] px-1.5 py-0">
+                            SAME PRICE
+                          </Badge>
+                        )}
+                        {submission.source !== "generate_bom" && submission.source !== "same_price" && !submission.boq_item_id && submission.previous_material_id && (
                           <Badge variant="outline" className="border-teal-300 bg-teal-50 text-teal-700 text-[10px] px-1.5 py-0">
                             SHOP MAPPING
                           </Badge>
