@@ -4,7 +4,7 @@ import { Layout } from "@/components/layout/Layout";
 import { SupplierLayout } from "@/components/layout/SupplierLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Trash2, Calendar, Layers, Lock, AlertCircle, Check, X, ChevronDown, Copy, ArrowUpDown, Star, Filter, Search, Hash, RefreshCw, ExternalLink, MoreHorizontal, List, LayoutGrid, Droplets, Building2, Container, Hammer, Ruler, Zap } from "lucide-react";
+import { Plus, Trash2, Calendar, Layers, Lock, AlertCircle, Check, X, ChevronDown, Copy, ArrowUpDown, Star, Filter, Search, RefreshCw, FilePlus2, ExternalLink, MoreHorizontal, List, LayoutGrid, Droplets, Building2, Container, Hammer, Ruler, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 import apiFetch from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -474,10 +474,6 @@ export default function SketchPlans() {
         <Calendar className="h-4 w-4 shrink-0 text-slate-500" />
         {formatPlanDate(selectedPlan.plan_date || selectedPlan.created_at)}
       </span>
-      <span className="flex w-[150px] shrink-0 items-center gap-1.5 text-sm text-slate-700 whitespace-nowrap">
-        <Hash className="h-4 w-4 shrink-0 text-slate-400" />
-        <span className="truncate" title={selectedPlan.id}>{String(selectedPlan.id).split('-')[1] ?? selectedPlan.id}</span>
-      </span>
     </>
   );
 
@@ -486,25 +482,30 @@ export default function SketchPlans() {
     // Text labels collapse to icon-only on tablet widths to save room.
     const labelCls = isGrid ? "" : "hidden xl:inline";
     const btn = `h-9 gap-1.5 rounded-lg border-slate-200 bg-white ${isGrid ? "px-2.5" : "px-2.5 xl:px-3.5"} text-[13px] font-semibold text-slate-800 shadow-none hover:bg-slate-50`;
+    // List view: New Version and Clone are compact icon buttons (the tooltip names them)
+    const iconBtn = "h-9 w-9 shrink-0 p-0";
     return (
       <>
         {!isSupplier && (
           <Button
             variant="outline"
-            className={`${btn} border-blue-200 text-blue-600 hover:bg-blue-50 hover:text-blue-700`}
+            className={`${btn} ${isGrid ? "" : iconBtn} border-blue-200 text-blue-600 hover:bg-blue-50 hover:text-blue-700`}
             onClick={() => handleCreateNewVersion(group)}
             disabled={creatingVersion === group.rootId}
-            title="Create a new version of this plan (copies all items)"
+            title="New Version — create a new version of this plan (copies all items)"
+            aria-label="New Version"
           >
-            <RefreshCw className={`h-4 w-4 ${creatingVersion === group.rootId ? 'animate-spin' : ''}`} />
-            <span className={labelCls}>{creatingVersion === group.rootId ? 'Creating...' : 'New Version'}</span>
+            {creatingVersion === group.rootId
+              ? <RefreshCw className="h-4 w-4 animate-spin" />
+              : <FilePlus2 className="h-4 w-4" />}
+            {isGrid && <span>{creatingVersion === group.rootId ? 'Creating...' : 'New Version'}</span>}
           </Button>
         )}
 
         {!isSupplier && (
           <Button
             variant="outline"
-            className={btn}
+            className={`${btn} ${isGrid ? "" : iconBtn}`}
             onClick={() => setCloneDialog({
               isOpen: true,
               sourceId: selectedPlan.id,
@@ -512,10 +513,11 @@ export default function SketchPlans() {
               projectId: selectedPlan.project_id || "none",
               versions: group.versions
             })}
-            title="Clone this plan as a new root plan"
+            title="Clone — copy this plan as a new root plan"
+            aria-label="Clone"
           >
             <Copy className="h-4 w-4" />
-            <span className={labelCls}>Clone</span>
+            {isGrid && <span>Clone</span>}
           </Button>
         )}
 
@@ -590,29 +592,30 @@ export default function SketchPlans() {
 
     return (
       <div key={group.rootId} className="border-b border-slate-100 last:border-b-0">
-        <div className="flex min-h-[88px] items-center gap-3 px-4 py-3 md:gap-4 md:px-5">
-          <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tile}`}>
-            <Icon className="h-6 w-6" />
+        <div className="flex min-h-[64px] items-center gap-3 px-4 py-2 md:gap-4 md:px-5">
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tile}`}>
+            <Icon className="h-5 w-5" />
           </div>
 
-          {renderTitleBlock(group, selectedPlan, true,
-            /* Tablet-landscape (lg..xl): date + ID tuck under the title to save width */
-            <div className="mt-0.5 hidden items-center gap-3 text-xs text-slate-500 lg:flex xl:hidden">
-              <span className="flex items-center gap-1"><Calendar className="h-3 w-3" />{formatPlanDate(selectedPlan.plan_date || selectedPlan.created_at)}</span>
-              <span className="flex min-w-0 items-center gap-1"><Hash className="h-3 w-3 shrink-0" /><span className="truncate">{String(selectedPlan.id).split('-')[1] ?? selectedPlan.id}</span></span>
-            </div>
-          )}
+          <div className="min-w-0 flex-[2]">
+            {renderTitleBlock(group, selectedPlan, true,
+              /* Tablet-landscape (lg..xl): date tucks under the title to save width */
+              <div className="mt-0.5 hidden items-center gap-3 text-xs text-slate-500 lg:flex xl:hidden">
+                <span className="flex items-center gap-1"><Calendar className="h-3 w-3" />{formatPlanDate(selectedPlan.plan_date || selectedPlan.created_at)}</span>
+              </div>
+            )}
+          </div>
 
-          {/* Desktop (xl+): date + ID columns */}
-          <div className="hidden xl:flex shrink-0 items-center gap-4 border-l border-slate-200 pl-4">
+          {/* Desktop (xl+): date column */}
+          <div className="hidden xl:flex flex-1 min-w-[150px] items-center gap-4 border-l border-slate-200 pl-4">
             {renderMeta(selectedPlan)}
           </div>
           {/* Desktop / tablet-landscape: badges + actions on the same row */}
-          <div className="hidden lg:flex shrink-0 items-center gap-3">
+          <div className="hidden lg:flex flex-1 min-w-[164px] items-center gap-3">
             {renderVersionControl(group, selectedId, selectedPlan)}
             {renderStatusBadge(selectedPlan)}
           </div>
-          <div className="hidden lg:flex shrink-0 items-center gap-2">
+          <div className="hidden lg:flex shrink-0 items-center justify-end gap-2 lg:w-[168px] xl:w-[224px]">
             {renderActions(group, selectedPlan)}
           </div>
 
@@ -728,17 +731,6 @@ export default function SketchPlans() {
               </>
             )}
 
-            <div className="relative flex-1 min-w-[200px] xl:w-[340px] xl:flex-none">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={planSearch}
-                onChange={(e) => setPlanSearch(e.target.value)}
-                placeholder="Search plans by name, location, project..."
-                className={`${fieldShell} w-full pl-10 pr-3 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-300`}
-              />
-            </div>
-
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" className={`${fieldShell} gap-2 px-4 font-semibold text-slate-800 hover:bg-slate-50`}>
@@ -778,6 +770,16 @@ export default function SketchPlans() {
         {/* ===== Filter / sort toolbar ===== */}
         <div className="rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-sm">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <div className="relative w-full sm:w-[300px]">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={planSearch}
+                onChange={(e) => setPlanSearch(e.target.value)}
+                placeholder="Search plans by name, location, project..."
+                className={`${fieldShell} w-full pl-10 pr-3 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-300`}
+              />
+            </div>
             <div className="flex items-center gap-2.5">
               <ArrowUpDown className="h-4 w-4 text-slate-500" />
               <span className="text-sm font-medium text-slate-600">Sort by:</span>
@@ -934,6 +936,18 @@ export default function SketchPlans() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+              <div className="hidden lg:flex items-center gap-3 md:gap-4 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 md:px-5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="w-10 shrink-0" />
+                <div className="min-w-0 flex-[2]">Plan · Project · Location</div>
+                <div className="hidden xl:flex flex-1 min-w-[150px] items-center gap-4 border-l border-transparent pl-4">
+                  <span className="w-[116px]">Date</span>
+                </div>
+                <div className="flex flex-1 min-w-[164px] items-center gap-3">
+                  <span className="w-[68px] text-center">Version</span>
+                  <span className="w-[84px] text-center">Status</span>
+                </div>
+                <div className="shrink-0 text-right lg:w-[168px] xl:w-[224px]">Actions</div>
+              </div>
               {filteredGroups.map(renderPlanRow)}
             </div>
           )}

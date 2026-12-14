@@ -108,6 +108,30 @@ export async function registerZohoBooksRoutes(app: Express) {
     registerZohoDescriptionBackfillRoutes(app);
     // Edit-after-sync for direct POs (changes are pushed to the SAME Zoho PO, never a new one).
     registerSyncedPoEditRoutes(app);
+    // Zoho Books status of every PO (read only) - lets the PO list show e.g. "Rejected".
+    app.get(
+        "/api/zoho-books/purchase-orders/zoho-statuses",
+        authMiddleware,
+        requireRole("admin", "software_team", "purchase_team"),
+        async (_req: Request, res: Response) => {
+            try {
+                const statuses: Record<string, string> = {};
+                for (let page = 1; page <= 10; page++) {
+                    const r = await zohoApiRequest(`/purchaseorders?per_page=200&page=${page}`);
+                    if (!r.ok) break;
+                    for (const z of r.data?.purchaseorders || []) {
+                        if (z?.purchaseorder_id) statuses[String(z.purchaseorder_id)] = String(z.status || "");
+                    }
+                    if (!r.data?.page_context?.has_more_page) break;
+                }
+                res.json({ statuses });
+            } catch (err: any) {
+                console.error("[zoho-statuses] error:", err?.message || err);
+                // Non-critical: the list simply shows no Zoho status.
+                res.json({ statuses: {} });
+            }
+        }
+    );
     const updateInFlight = new Set<string>();
 
     /**
@@ -767,6 +791,8 @@ export async function registerZohoBooksRoutes(app: Express) {
                 // of its line_item_ids to the matching new line, so Zoho UPDATES those lines
                 // instead of adding new ones. Lines omitted from the update are removed by
                 // Zoho (deleted items); lines with no match are added (new items).
+                let resubmitRejectedPo = false;
+                let existingZohoPoDate: string | null = null;
                 if (isUpdate) {
                     const zres = await zohoApiRequest(`/purchaseorders/${encodeURIComponent(updateTargetZohoId!)}`);
                     if (!zres.ok || !zres.data?.purchaseorder) {
@@ -777,8 +803,12 @@ export async function registerZohoBooksRoutes(app: Express) {
                         );
                         return res.status(502).json({ message: errorMessage });
                     }
+                    existingZohoPoDate = String(zres.data.purchaseorder.date || "").slice(0, 10) || null;
                     const zohoStatus = String(zres.data.purchaseorder.status || "").toLowerCase();
-                    if (zohoStatus && !ZOHO_EDITABLE_PO_STATUSES.includes(zohoStatus)) {
+                    // A "rejected" PO stays the same PO in Zoho Books: it is edited and then
+                    // resubmitted for approval (see resubmitRejectedPo below). No new PO is created.
+                    if (zohoStatus === "rejected") resubmitRejectedPo = true;
+                    if (zohoStatus && zohoStatus !== "rejected" && !ZOHO_EDITABLE_PO_STATUSES.includes(zohoStatus)) {
                         const errorMessage = `The Purchase Order in Zoho Books is "${zres.data.purchaseorder.status}" and can no longer be edited there, so these changes could not be synced. No new Purchase Order was created.`;
                         await query(
                             `UPDATE purchase_orders SET zoho_sync_status = CASE WHEN COALESCE(zoho_update_pending, false) THEN zoho_sync_status ELSE 'failed' END, zoho_sync_error = $1, updated_at = NOW() WHERE id = $2`,
@@ -864,6 +894,25 @@ export async function registerZohoBooksRoutes(app: Express) {
                 };
                 if (po.delivery_date) {
                     payload.delivery_date = new Date(po.delivery_date).toISOString().slice(0, 10);
+                }
+                // Zoho Books requires the delivery date to be AFTER the PO date. Check it here
+                // so the user gets a clear, actionable message instead of Zoho's raw error.
+                if (payload.delivery_date && payload.delivery_date <= payload.date && isUpdate && existingZohoPoDate) {
+                    // Updating an existing Zoho PO (e.g. a revision dated later than the original,
+                    // whose goods may already be delivered): keep the PO date Zoho already has,
+                    // and only send the delivery date if it is valid against that date. Otherwise
+                    // leave Zoho's own delivery date untouched. Nothing is created.
+                    payload.date = existingZohoPoDate;
+                    if (payload.delivery_date <= existingZohoPoDate) delete payload.delivery_date;
+                    safeLog(id, "delivery date not after PO date: kept Zoho's existing PO date", { date: payload.date, deliveryDateSent: !!payload.delivery_date });
+                }
+                if (payload.delivery_date && payload.delivery_date <= payload.date) {
+                    const errorMessage = `The delivery date (${payload.delivery_date}) must be after the Purchase Order date (${payload.date}). Please change the delivery date on this PO, then retry the Zoho sync.`;
+                    await query(
+                        `UPDATE purchase_orders SET zoho_sync_status = CASE WHEN COALESCE(zoho_update_pending, false) THEN zoho_sync_status ELSE 'failed' END, zoho_sync_error = $1, updated_at = NOW() WHERE id = $2`,
+                        [errorMessage, id]
+                    );
+                    return res.status(422).json({ message: errorMessage });
                 }
                 if (po.shipping_address) {
                     payload.notes = `Shipping Address: ${po.shipping_address}`;
@@ -1021,6 +1070,20 @@ export async function registerZohoBooksRoutes(app: Express) {
 
                 const zohoPurchaseOrderId = createRes.data.purchaseorder.purchaseorder_id;
 
+                // The PO was "rejected" in Zoho Books and has just been corrected: submit the
+                // same PO for approval again. Best-effort - the edit itself is already saved.
+                let resubmittedForApproval: boolean | undefined;
+                if (resubmitRejectedPo) {
+                    try {
+                        const sub = await zohoApiRequest(`/purchaseorders/${encodeURIComponent(zohoPurchaseOrderId)}/submit`, { method: "POST" });
+                        resubmittedForApproval = !!sub.ok;
+                        safeLog(id, "resubmitted rejected Zoho PO for approval", { ok: sub.ok, message: sub.data?.message });
+                    } catch (subErr: any) {
+                        resubmittedForApproval = false;
+                        safeLog(id, "resubmit of rejected Zoho PO failed", { reason: subErr?.message });
+                    }
+                }
+
                 if (updateMode) {
                     await query(
                         `UPDATE purchase_orders
@@ -1034,6 +1097,7 @@ export async function registerZohoBooksRoutes(app: Express) {
                         zohoSyncStatus: "synced",
                         zohoSyncedAt: new Date().toISOString(),
                         updated: true,
+                        ...(resubmittedForApproval !== undefined ? { resubmittedForApproval } : {}),
                     });
                 }
 

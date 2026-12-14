@@ -65,6 +65,7 @@ import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
 import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
 import BoqTabBar from "@/components/BoqTabBar";
 import { ExpiredPriceMaterialsButton } from "@/components/ExpiredPriceMaterialsButton";
+import { AdminBomClassificationButton } from "@/components/AdminBomClassificationButton";
 import ProjectDocumentsDialog from "@/components/ProjectDocumentsDialog";
 
 
@@ -4495,6 +4496,8 @@ export default function CreateBom() {
                             <div className="flex items-center gap-4">
                               {/* Old-pricing materials of this BOM (new, isolated feature) */}
                               <ExpiredPriceMaterialsButton boqItems={boqItems} />
+                              {/* Admin-only: change category/subcategory of products & materials (new, isolated feature) */}
+                              <AdminBomClassificationButton isAdmin={user?.role === 'admin'} boqItems={boqItems} onItemsPatched={(fn) => setBoqItems(fn)} />
                               <IconActionButton
                                 icon={Rows3}
                                 label={isCompactView ? "Exit compact view" : "Compact view"}

@@ -103,3 +103,27 @@ export function useProductClassification(tableData: any): Info {
         subcategory: clean(tableData && (tableData.subcategory_name || tableData.subcategory)) || (found ? found.subcategory : ""),
     };
 }
+// ---- Admin "Change Category / Subcategory" (additive) ----
+// Updates the in-memory lookups above after an admin saved new values, so the badges on the
+// open BOM change immediately without re-downloading the full materials / products lists.
+// Only used by the admin dialog; nothing else calls it.
+export function patchClassification(
+    materialIds: string[],
+    productIds: string[],
+    category: string,
+    subcategory: string,
+) {
+    const info: Info = { category: clean(category), subcategory: clean(subcategory) };
+    if (materialIds.length) {
+        const next = { ...infoById };
+        materialIds.forEach((id) => { next[id] = { ...info }; });
+        infoById = next;
+        listeners.forEach((l) => l());
+    }
+    if (productIds.length) {
+        const next = { ...productInfoById };
+        productIds.forEach((id) => { next[id] = { ...info }; });
+        productInfoById = next;
+        productListeners.forEach((l) => l());
+    }
+}

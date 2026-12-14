@@ -36,6 +36,7 @@ import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
 import { registerProjectDocumentsRoutes } from "./project_documents_routes";
 import { registerBomMaterialMappingRoutes } from "./bom_material_mapping_routes";
+import { registerAdminBomClassificationRoutes } from "./admin_bom_classification_routes";
 import { registerRichTextRoutes } from "./rich_text_routes";
 import { registerAccessRolesRoutes } from "./access_roles_routes";
 import { accessGate } from "./access_gate";
@@ -127,6 +128,8 @@ export async function registerRoutes(
 
   // Bulk material → shop mapping (isolated, additive; reuses material_submissions, no new tables)
   await registerBomMaterialMappingRoutes(app);
+  // Admin-only: change category/subcategory of BOM products & materials (isolated, additive)
+  await registerAdminBomClassificationRoutes(app);
   await registerRichTextRoutes(app);
   await registerAccessRolesRoutes(app);
 

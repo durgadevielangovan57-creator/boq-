@@ -478,7 +478,9 @@ export default function PurchaseOrders() {
                     success: true,
                     message: data.alreadySynced
                         ? "This Purchase Order was already synced to Zoho Books."
-                        : "Purchase Order successfully moved to Zoho Books.",
+                        : data.updated
+                            ? `Purchase Order changes were updated in Zoho Books${data.resubmittedForApproval === true ? " and the Purchase Order was resubmitted for approval" : data.resubmittedForApproval === false ? ", but it could not be resubmitted for approval - please submit it from Zoho Books" : ""}. No new Purchase Order was created.`
+                            : "Purchase Order successfully moved to Zoho Books.",
                     zohoPurchaseOrderId: data.zohoPurchaseOrderId,
                     syncedAt: data.zohoSyncedAt,
                 });
@@ -999,6 +1001,38 @@ export default function PurchaseOrders() {
         }
     };
 
+    // Zoho Books status per synced PO (e.g. "rejected"), shown next to the PO status.
+    const [zohoStatuses, setZohoStatuses] = useState<Record<string, string>>({});
+    const zohoSyncedKey = purchaseOrders
+        .filter((p) => p.zoho_sync_status === "synced" && p.zoho_purchase_order_id)
+        .map((p) => p.zoho_purchase_order_id)
+        .join(",");
+    useEffect(() => {
+        if (!zohoSyncedKey) return;
+        let cancelled = false;
+        apiFetch("/api/zoho-books/purchase-orders/zoho-statuses")
+            .then((r) => (r.ok ? r.json() : { statuses: {} }))
+            .then((d) => { if (!cancelled) setZohoStatuses(d?.statuses || {}); })
+            .catch(() => { /* non-critical */ });
+        return () => { cancelled = true; };
+    }, [zohoSyncedKey]);
+    const getZohoStatusBadge = (po: PurchaseOrder) => {
+        const st = po.zoho_purchase_order_id ? zohoStatuses[po.zoho_purchase_order_id] : undefined;
+        if (!st) return null;
+        const rejected = st.toLowerCase() === "rejected";
+        return (
+            <div className="mt-1">
+                <Badge
+                    variant="outline"
+                    title={rejected ? "Rejected in Zoho Books - edit this PO to fix and resubmit it for approval" : `Zoho Books status: ${st}`}
+                    className={rejected ? "bg-red-50 text-red-600 border-red-200" : "bg-gray-50 text-gray-600 border-gray-200"}
+                >
+                    Zoho: {st.replace(/_/g, " ")}
+                </Badge>
+            </div>
+        );
+    };
+
     const getStatusBadge = (status: string) => {
         switch (status.toLowerCase()) {
             case "draft":
@@ -1481,12 +1515,13 @@ export default function PurchaseOrders() {
                                                             <TableCell className="text-right font-bold text-green-700">
                                                                 ₹{parseFloat(mainPo!.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                                             </TableCell>
-                                                            <TableCell>{getStatusBadge(mainPo!.status)}</TableCell>
+                                                            <TableCell>{getStatusBadge(mainPo!.status)}{getZohoStatusBadge(mainPo!)}</TableCell>
                                                             <TableCell className="text-xs text-muted-foreground">
                                                                 {new Date(mainPo!.created_at).toLocaleDateString()}
                                                             </TableCell>
                                                             <TableCell className="text-right">
                                                                 <div className="flex items-center justify-end gap-1">
+                                                                    {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
                                                                     {user?.role !== 'purchase_team' && (
                                                                         <Button
                                                                             variant="ghost"
@@ -1526,6 +1561,7 @@ export default function PurchaseOrders() {
                                                                             <Edit className="h-4 w-4" />
                                                                         </Button>
                                                                     )}
+                                                                    {!(mainPo!.source === 'manual' && ['draft', 'rejected'].includes(mainPo!.status?.toLowerCase())) && !isSyncedEditable(mainPo!) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
                                                                     <Button
                                                                         variant="ghost"
                                                                         size="sm"
@@ -1645,124 +1681,129 @@ export default function PurchaseOrders() {
                                                                 <TableCell className="text-right text-sm font-medium text-slate-600">
                                                                     ₹{parseFloat(subPo.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                                                 </TableCell>
-                                                                <TableCell>{getStatusBadge(subPo.status)}</TableCell>
+                                                                <TableCell>{getStatusBadge(subPo.status)}{getZohoStatusBadge(subPo)}</TableCell>
                                                                 <TableCell className="text-xs text-muted-foreground">
                                                                     {new Date(subPo.created_at).toLocaleDateString()}
                                                                 </TableCell>
                                                                 <TableCell className="text-right">
-                                                                    {user?.role !== 'purchase_team' && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-7 w-7 p-0 text-red-400 hover:text-red-700"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                setDeletingPo(subPo);
-                                                                            }}
-                                                                        >
-                                                                            <Trash2 className="h-3.5 w-3.5" />
-                                                                        </Button>
-                                                                    )}
-                                                                    {subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase()) && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-7 w-7 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : subPo.project_id;
-                                                                                setLocation(returnProj ? `/purchase-orders/edit/${subPo.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${subPo.id}`);
-                                                                            }}
-                                                                            title="Edit Purchase Order"
-                                                                        >
-                                                                            <Edit className="h-3.5 w-3.5" />
-                                                                        </Button>
-                                                                    )}
-                                                                    {isSyncedEditable(subPo) && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-7 w-7 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                            onClick={(e) => { e.stopPropagation(); openSyncedEdit(subPo); }}
-                                                                            title="Edit Purchase Order"
-                                                                        >
-                                                                            <Edit className="h-3.5 w-3.5" />
-                                                                        </Button>
-                                                                    )}
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-7 w-7 p-0 text-indigo-500 hover:text-indigo-700"
-                                                                        onClick={(e) => handleMoveToDeliveryTracker(subPo, e)}
-                                                                        disabled={movingPoId === subPo.id}
-                                                                        title="Send to Delivery Tracker"
-                                                                    >
-                                                                        {movingPoId === subPo.id ? (
-                                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                        ) : (
-                                                                            <Truck className="h-3.5 w-3.5" />
+                                                                    <div className="flex items-center justify-end gap-1">
+                                                                        {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
+                                                                        {user?.role !== 'purchase_team' && (
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-red-400 hover:text-red-700"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    setDeletingPo(subPo);
+                                                                                }}
+                                                                            >
+                                                                                <Trash2 className="h-3.5 w-3.5" />
+                                                                            </Button>
                                                                         )}
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-7 w-7 p-0 text-blue-500 hover:text-blue-700"
-                                                                        onClick={(e) => handleDownloadPdfOpenDialog(subPo, e)}
-                                                                        disabled={user?.role === 'purchase_team' && subPo.status !== 'approved'}
-                                                                    >
-                                                                        <FileDown className="h-3.5 w-3.5" />
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-7 w-7 p-0 text-green-500 hover:text-green-700"
-                                                                        onClick={(e) => handleDownloadExcel(subPo, e)}
-                                                                        disabled={(user?.role === 'purchase_team' && subPo.status !== 'approved') || downloadingExcelId === subPo.id}
-                                                                        title="Download Excel"
-                                                                    >
-                                                                        {downloadingExcelId === subPo.id ? (
-                                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                        ) : (
-                                                                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                                                                        {subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase()) && (
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : subPo.project_id;
+                                                                                    setLocation(returnProj ? `/purchase-orders/edit/${subPo.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${subPo.id}`);
+                                                                                }}
+                                                                                title="Edit Purchase Order"
+                                                                            >
+                                                                                <Edit className="h-3.5 w-3.5" />
+                                                                            </Button>
                                                                         )}
-                                                                    </Button>
-                                                                    {subPo.zoho_sync_status === "synced" ? (
+                                                                        {isSyncedEditable(subPo) && (
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                onClick={(e) => { e.stopPropagation(); openSyncedEdit(subPo); }}
+                                                                                title="Edit Purchase Order"
+                                                                            >
+                                                                                <Edit className="h-3.5 w-3.5" />
+                                                                            </Button>
+                                                                        )}
+                                                                        {!(subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase())) && !isSyncedEditable(subPo) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
                                                                         <Button
                                                                             variant="ghost"
                                                                             size="sm"
-                                                                            className="h-7 w-7 p-0 text-emerald-500 hover:text-emerald-600 hover:bg-emerald-50"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                setZohoResultPo({
-                                                                                    po: subPo,
-                                                                                    success: true,
-                                                                                    message: "Purchase Order successfully moved to Zoho Books.",
-                                                                                    zohoPurchaseOrderId: subPo.zoho_purchase_order_id!,
-                                                                                    syncedAt: subPo.zoho_synced_at!
-                                                                                });
-                                                                            }}
-                                                                            title="View Zoho Books Sync Details"
+                                                                            className="h-8 w-8 p-0 text-indigo-500 hover:text-indigo-700"
+                                                                            onClick={(e) => handleMoveToDeliveryTracker(subPo, e)}
+                                                                            disabled={movingPoId === subPo.id}
+                                                                            title="Send to Delivery Tracker"
                                                                         >
-                                                                            <CheckCircle2 className="h-3.5 w-3.5" />
-                                                                        </Button>
-                                                                    ) : (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className={`h-7 w-7 p-0 ${subPo.zoho_sync_status === "failed" ? "text-red-500 hover:text-red-700" : "text-orange-500 hover:text-orange-700"}`}
-                                                                            onClick={(e) => openZohoConfirm(subPo, e)}
-                                                                            disabled={zohoSyncingId === subPo.id || !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())}
-                                                                            title={!['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
-                                                                        >
-                                                                            {zohoSyncingId === subPo.id ? (
+                                                                            {movingPoId === subPo.id ? (
                                                                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                            ) : subPo.zoho_sync_status === "failed" ? (
-                                                                                <AlertCircle className="h-3.5 w-3.5" />
                                                                             ) : (
-                                                                                <UploadCloud className="h-3.5 w-3.5" />
+                                                                                <Truck className="h-3.5 w-3.5" />
                                                                             )}
                                                                         </Button>
-                                                                    )}
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            className="h-8 w-8 p-0 text-blue-500 hover:text-blue-700"
+                                                                            onClick={(e) => handleDownloadPdfOpenDialog(subPo, e)}
+                                                                            disabled={user?.role === 'purchase_team' && subPo.status !== 'approved'}
+                                                                        >
+                                                                            <FileDown className="h-3.5 w-3.5" />
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            className="h-8 w-8 p-0 text-green-500 hover:text-green-700"
+                                                                            onClick={(e) => handleDownloadExcel(subPo, e)}
+                                                                            disabled={(user?.role === 'purchase_team' && subPo.status !== 'approved') || downloadingExcelId === subPo.id}
+                                                                            title="Download Excel"
+                                                                        >
+                                                                            {downloadingExcelId === subPo.id ? (
+                                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                            ) : (
+                                                                                <FileSpreadsheet className="h-3.5 w-3.5" />
+                                                                            )}
+                                                                        </Button>
+                                                                        {subPo.zoho_sync_status === "synced" ? (
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-emerald-500 hover:text-emerald-600 hover:bg-emerald-50"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    setZohoResultPo({
+                                                                                        po: subPo,
+                                                                                        success: true,
+                                                                                        message: "Purchase Order successfully moved to Zoho Books.",
+                                                                                        zohoPurchaseOrderId: subPo.zoho_purchase_order_id!,
+                                                                                        syncedAt: subPo.zoho_synced_at!
+                                                                                    });
+                                                                                }}
+                                                                                title="View Zoho Books Sync Details"
+                                                                            >
+                                                                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                                                            </Button>
+                                                                        ) : (
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className={`h-8 w-8 p-0 ${subPo.zoho_sync_status === "failed" ? "text-red-500 hover:text-red-700" : "text-orange-500 hover:text-orange-700"}`}
+                                                                                onClick={(e) => openZohoConfirm(subPo, e)}
+                                                                                disabled={zohoSyncingId === subPo.id || !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())}
+                                                                                title={!['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                            >
+                                                                                {zohoSyncingId === subPo.id ? (
+                                                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                                ) : subPo.zoho_sync_status === "failed" ? (
+                                                                                    <AlertCircle className="h-3.5 w-3.5" />
+                                                                                ) : (
+                                                                                    <UploadCloud className="h-3.5 w-3.5" />
+                                                                                )}
+                                                                            </Button>
+                                                                        )}
+                                                                        <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />
+                                                                    </div>
                                                                 </TableCell>
                                                             </TableRow>
                                                         ))}

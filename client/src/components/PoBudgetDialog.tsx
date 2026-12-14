@@ -58,6 +58,7 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
     const [loadingReport, setLoadingReport] = useState(false);
     const [error, setError] = useState("");
     const [overOnly, setOverOnly] = useState(false);
+    const [itemSearch, setItemSearch] = useState("");
 
     const [activity, setActivity] = useState<any[]>([]);
     const [loadingActivity, setLoadingActivity] = useState(false);
@@ -119,9 +120,20 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
     const pct = s?.utilisationPct ?? 0;
     const barColor = pct > 100 ? "bg-red-500" : pct >= 90 ? "bg-amber-500" : "bg-green-500";
     const lines = useMemo(
-        () => (report?.lines || []).filter((l: any) => !overOnly || l.status === "over" || l.status === "unbudgeted"),
-        [report, overOnly]
+        () => {
+            const q = itemSearch.trim().toLowerCase();
+            return (report?.lines || [])
+                .filter((l: any) => !overOnly || l.status === "over" || l.status === "unbudgeted")
+                .filter((l: any) => !q || [l.item, l.description, l.vendor].some((v: any) => String(v || "").toLowerCase().includes(q)));
+        },
+        [report, overOnly, itemSearch]
     );
+    const visiblePos = useMemo(() => {
+        const q = itemSearch.trim().toLowerCase();
+        return (report?.pos || []).filter(
+            (p: any) => !q || [p.poNumber, p.vendor, p.status].some((v: any) => String(v || "").toLowerCase().includes(q))
+        );
+    }, [report, itemSearch]);
 
     const filteredActivity = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -194,10 +206,12 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                             <div className="rounded-lg border p-3">
                                                 <div className="text-xs text-muted-foreground">Budget</div>
                                                 <div className="text-xl font-semibold">{inr(s.totalBudget)}</div>
+                                                {s.totalBudgetWithTax != null && <div className="text-xs text-muted-foreground">Incl. GST: {inr(s.totalBudgetWithTax)}</div>}
                                             </div>
                                             <div className="rounded-lg border p-3">
                                                 <div className="text-xs text-muted-foreground">Utilised (live POs)</div>
                                                 <div className="text-xl font-semibold">{inr(s.committed)}</div>
+                                                {s.committedWithTax != null && <div className="text-xs text-muted-foreground">Incl. GST: {inr(s.committedWithTax)}</div>}
                                                 <div className="text-xs text-muted-foreground">{s.utilisationPct != null ? `${s.utilisationPct}% of budget` : "-"}</div>
                                             </div>
                                             <div className={`rounded-lg border p-3 ${s.overBudget ? "border-red-300 bg-red-50" : ""}`}>
@@ -234,6 +248,13 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                             )}
                                         </div>
 
+                                        <Input
+                                            value={itemSearch}
+                                            onChange={(e) => setItemSearch(e.target.value)}
+                                            placeholder="Search items, vendors or POs..."
+                                            className="max-w-md"
+                                        />
+
                                         <div className="flex items-center gap-2">
                                             <Checkbox id="over-only" checked={overOnly} onCheckedChange={(c) => setOverOnly(c === true)} />
                                             <Label htmlFor="over-only" className="text-sm cursor-pointer">Show only items over budget / not in budget</Label>
@@ -266,9 +287,9 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                                                 </TableCell>
                                                                 <TableCell className="text-sm">{l.vendor || "-"}</TableCell>
                                                                 <TableCell className="text-right">{qty(l.budgetQty)} {l.unit || ""}</TableCell>
-                                                                <TableCell className="text-right">{inr(l.budgetAmount)}</TableCell>
+                                                                <TableCell className="text-right">{inr(l.budgetAmount)}{l.budgetAmountWithTax != null && l.budgetAmountWithTax > 0 && <div className="text-[11px] text-muted-foreground">Incl. GST {inr(l.budgetAmountWithTax)}</div>}</TableCell>
                                                                 <TableCell className={`text-right ${l.usedQty > l.budgetQty + 0.0005 ? "text-red-700 font-medium" : ""}`}>{qty(l.usedQty)}</TableCell>
-                                                                <TableCell className="text-right">{inr(l.usedAmount)}</TableCell>
+                                                                <TableCell className="text-right">{inr(l.usedAmount)}{l.usedAmountWithTax != null && l.usedAmountWithTax > 0 && <div className="text-[11px] text-muted-foreground">Incl. GST {inr(l.usedAmountWithTax)}</div>}</TableCell>
                                                                 <TableCell className={`text-right font-medium ${l.variance > 0.5 ? "text-red-700" : l.variance < -0.5 && l.status !== "not_ordered" ? "text-green-700" : ""}`}>
                                                                     {l.status === "not_ordered" ? "-" : `${l.variance > 0 ? "+" : ""}${inr(l.variance)}`}
                                                                     {l.status === "over" && (Math.abs(l.qtyEffect) > 0.5 || Math.abs(l.rateEffect) > 0.5) && (
@@ -299,13 +320,13 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                                         </TableRow>
                                                     </TableHeader>
                                                     <TableBody>
-                                                        {report.pos.map((p: any) => (
+                                                        {visiblePos.map((p: any) => (
                                                             <TableRow key={p.id}>
                                                                 <TableCell className="font-medium">{p.poNumber}</TableCell>
                                                                 <TableCell>{p.vendor || "-"}</TableCell>
                                                                 <TableCell><Badge variant="outline" className="capitalize">{String(p.status || "").replace(/_/g, " ")}</Badge></TableCell>
                                                                 <TableCell className="text-right">{p.itemCount}</TableCell>
-                                                                <TableCell className="text-right">{inr(p.amount)}</TableCell>
+                                                                <TableCell className="text-right">{inr(p.amount)}{p.amountWithTax != null && <div className="text-[11px] text-muted-foreground">Incl. GST {inr(p.amountWithTax)}</div>}</TableCell>
                                                             </TableRow>
                                                         ))}
                                                     </TableBody>

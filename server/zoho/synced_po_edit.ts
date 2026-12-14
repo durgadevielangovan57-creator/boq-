@@ -257,7 +257,8 @@ export function registerSyncedPoEditRoutes(app: Express) {
                 });
             }
             const zohoStatus = norm(zres.data.purchaseorder.status);
-            if (zohoStatus && !ZOHO_EDITABLE_PO_STATUSES.includes(zohoStatus)) {
+            // "rejected" POs may be edited; the Zoho sync then resubmits the same PO for approval.
+            if (zohoStatus && zohoStatus !== "rejected" && !ZOHO_EDITABLE_PO_STATUSES.includes(zohoStatus)) {
                 return res.status(409).json({
                     message: `This Purchase Order is "${zres.data.purchaseorder.status}" in Zoho Books and can no longer be edited, so it cannot be changed here. Nothing was changed.`,
                 });

@@ -437,6 +437,23 @@ async function buildBudgetReport(projectId: string, versionId: string) {
     const isDeferred = (p: any) => isDeferredNo(p.po_number);
     const isLive = (p: any) => !isDeferred(p) && !["revised", "rejected"].includes(String(p.status || "").toLowerCase());
     const livePos = all.filter(isLive);
+    // Direct / manual POs of the project (no BOQ version) are real spend too, so they count
+    // against the budget: items matching a budget line use it, the rest show as "unbudgeted".
+    const directLive = await query(
+        `SELECT po.*, COALESCE(po.vendor_name, po.vendor_id) AS vendor_name_x
+           FROM purchase_orders po
+          WHERE po.project_id::text = $1 AND (po.version_id IS NULL OR po.version_id::text = '')
+            AND COALESCE(to_jsonb(po)->>'source','') = 'manual'
+            AND LOWER(COALESCE(po.status,'')) NOT IN ('revised','rejected')
+            AND po.po_number NOT LIKE '%-Deferred%'`,
+        [projectId]
+    );
+    for (const d of directLive.rows) {
+        if (!family.has(String(d.id))) {
+            all.push(d);
+            livePos.push(d);
+        }
+    }
     const deferredPos = all.filter((p) => isDeferred(p) && !["revised", "rejected"].includes(String(p.status || "").toLowerCase()));
 
     const liveItems = await itemsOfPos(livePos.map((p) => String(p.id)));
@@ -450,6 +467,34 @@ async function buildBudgetReport(projectId: string, versionId: string) {
     const usedMap = new Map(used.map((u) => [u.key, u]));
     const budMap = new Map<string, any>(budget.lines.map((l: any) => [l.item_key, l]));
 
+    // GST-inclusive figures (shown next to the before-tax ones; the budget comparison itself
+    // stays before tax). Used side: each live item's own GST %. Budget side: the GST % that
+    // the version's root POs carry for the same material.
+    const gstFactor = (r: any) => 1 + num(r.gst_percentage) / 100;
+    const usedTaxMap = new Map<string, number>();
+    for (const i of liveItems as any[]) {
+        const k = itemKey(i);
+        usedTaxMap.set(k, (usedTaxMap.get(k) || 0) + num(i.qty) * num(i.rate) * gstFactor(i));
+    }
+    const rootItemsForTax = await itemsOfPos(roots.map((p: any) => String(p.id)));
+    const budTaxAgg = new Map<string, { amt: number; tax: number }>();
+    for (const i of rootItemsForTax as any[]) {
+        const k = itemKey(i);
+        const a = num(i.original_qty ?? i.qty) * num(i.rate);
+        const cur = budTaxAgg.get(k) || { amt: 0, tax: 0 };
+        cur.amt += a;
+        cur.tax += a * gstFactor(i);
+        budTaxAgg.set(k, cur);
+    }
+    const budgetTaxFactor = (k: string): number => {
+        const b = budTaxAgg.get(k);
+        if (b && b.amt > 0) return b.tax / b.amt;
+        const u = usedMap.get(k);
+        const ut = usedTaxMap.get(k);
+        if (u && ut && u.amount > 0) return ut / u.amount;
+        return 1;
+    };
+
     const lines: any[] = [];
     for (const [k, b] of Array.from(budMap.entries())) {
         const u = usedMap.get(k);
@@ -462,6 +507,8 @@ async function buildBudgetReport(projectId: string, versionId: string) {
         lines.push({
             key: k, item: b.item_name, description: b.description, unit: b.unit, vendor: b.vendor_name,
             budgetQty: bq, budgetRate: br, budgetAmount: ba,
+            budgetAmountWithTax: r2(ba * budgetTaxFactor(k)),
+            usedAmountWithTax: r2(usedTaxMap.get(k) || 0),
             usedQty: uq, usedRate: u ? r2(ur) : 0, usedAmount: ua,
             variance, qtyEffect: u ? qtyEffect : 0, rateEffect: u ? rateEffect : 0,
             utilisationPct: ba > 0 ? r2((ua / ba) * 100) : null,
@@ -473,6 +520,8 @@ async function buildBudgetReport(projectId: string, versionId: string) {
         lines.push({
             key: k, item: u.item, description: u.description, unit: u.unit, vendor: u.vendor,
             budgetQty: 0, budgetRate: 0, budgetAmount: 0,
+            budgetAmountWithTax: 0,
+            usedAmountWithTax: r2(usedTaxMap.get(k) || 0),
             usedQty: u.qty, usedRate: r2(u.rate), usedAmount: u.amount,
             variance: u.amount, qtyEffect: u.amount, rateEffect: 0, utilisationPct: null, status: "unbudgeted",
         });
@@ -491,6 +540,7 @@ async function buildBudgetReport(projectId: string, versionId: string) {
         return {
             id: p.id, poNumber: p.po_number, vendor: p.vendor_name_x, status: p.status,
             amount: r2(its.reduce((s: number, i: any) => s + num(i.amount), 0)), itemCount: its.length,
+            amountWithTax: r2(its.reduce((s: number, i: any) => s + num(i.amount) * gstFactor(i), 0)),
         };
     });
     const deferredAmount = r2(defItems.reduce((s: number, i: any) => s + num(i.amount), 0));
@@ -517,6 +567,8 @@ async function buildBudgetReport(projectId: string, versionId: string) {
         },
         summary: {
             totalBudget, committed,
+            totalBudgetWithTax: r2(lines.reduce((s, l) => s + (l.budgetAmountWithTax || 0), 0)),
+            committedWithTax: r2(lines.reduce((s, l) => s + (l.usedAmountWithTax || 0), 0)),
             remaining: r2(totalBudget - committed),
             utilisationPct: totalBudget > 0 ? r2((committed / totalBudget) * 100) : null,
             overage, savings,
@@ -525,8 +577,9 @@ async function buildBudgetReport(projectId: string, versionId: string) {
             qtyOverage: r2(overageLines.reduce((s, l) => s + Math.max(0, l.qtyEffect), 0)),
             rateOverage: r2(overageLines.reduce((s, l) => s + Math.max(0, l.rateEffect), 0)),
             deferredAmount,
-            directPoAmount: r2(num(direct.rows[0]?.amt)),
-            directPoCount: Number(direct.rows[0]?.cnt || 0),
+            // Direct POs are now counted in the budget above, so nothing is left "not counted".
+            directPoAmount: 0,
+            directPoCount: 0,
         },
         lines,
         pos: perPo.sort((a, b) => b.amount - a.amount),
