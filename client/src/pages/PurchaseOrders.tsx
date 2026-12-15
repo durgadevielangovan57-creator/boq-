@@ -44,6 +44,7 @@ import {
     Merge,
     Edit,
     Pin,
+    Receipt,
 } from "lucide-react";
 import {
     Table,
@@ -79,6 +80,9 @@ import { PoBudgetDialog } from "@/components/PoBudgetDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import ProcurementTabBar from "@/components/ProcurementTabBar";
+import PoSplitView, { type SplitPoItem } from "@/components/PoSplitView";
+import { PanelLeft } from "lucide-react";
+import { ZohoBillsPanel, PoBillingDrawer } from "@/components/ZohoBillsPanel";
 import MergePoItemsDialog from "@/components/MergePoItemsDialog";
 
 interface PurchaseOrder {
@@ -127,6 +131,20 @@ export default function PurchaseOrders() {
         return params.get("projectId") || "";
     });
     const [projectSearch, setProjectSearch] = useState<string>("");
+    // "Bills" tab = vendor bills fetched (read-only) from Zoho Books; "po" is the existing page.
+    const [poView, setPoView] = useState<"po" | "bills">("po");
+    // Optional Zoho-style split view (list left, PO details right). Off by default; remembered per browser.
+    const [splitView, setSplitView] = useState<boolean>(() => {
+        try { return localStorage.getItem("po_split_view") === "1"; } catch { return false; }
+    });
+    const [splitPoId, setSplitPoId] = useState<string | null>(null);
+    const toggleSplitView = () => {
+        setSplitView((prev) => {
+            const next = !prev;
+            try { localStorage.setItem("po_split_view", next ? "1" : "0"); } catch { /* ignore */ }
+            return next;
+        });
+    };
 
     // Pinned + recently opened projects (stored per user in this browser)
     const projectPrefsKey = (user as any)?.id || "anon";
@@ -396,6 +414,8 @@ export default function PurchaseOrders() {
     };
 
     // ===== Move to Zoho Books (additive; does not affect Annexure flow) =====
+    // Side panel with the Zoho bills of a PO (every version of an annexure is listed in it)
+    const [billPos, setBillPos] = useState<{ id: string; number: string }[] | null>(null);
     const [zohoSyncingId, setZohoSyncingId] = useState<string | null>(null);
     const [zohoConfirmPo, setZohoConfirmPo] = useState<PurchaseOrder | null>(null);
     const [zohoResultPo, setZohoResultPo] = useState<{
@@ -1225,6 +1245,7 @@ export default function PurchaseOrders() {
                                 }
                             }}
                             className="h-9 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
+                            title="Direct PO – only for materials that are not in the project budget or that exceed it"
                         >
                             <Plus className="h-4 w-4" />
                             Create Purchase Order
@@ -1258,565 +1279,650 @@ export default function PurchaseOrders() {
                     </div>
                 </div>
 
-                {showProjectList && (
-                    <Card className="border-slate-200 shadow-sm">
-                        <CardHeader className="pb-3">
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                                <div>
-                                    <h2 className="text-xl font-semibold">Select a Project</h2>
-                                    <p className="text-muted-foreground">View Annexures grouped by project.</p>
-                                </div>
-                                <Button variant="outline" size="sm" onClick={() => { setSelectedProjectId("all"); setProjectFilter("all"); }} className="h-9">
-                                    View All Annexures
-                                </Button>
-                            </div>
-                            <div className="mt-4 relative max-w-md">
-                                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                                <Input
-                                    placeholder="Search projects..."
-                                    className="pl-9 h-9"
-                                    value={projectSearch}
-                                    onChange={(e) => setProjectSearch(e.target.value)}
-                                />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            {projectListItems.length === 0 ? (
-                                <div className="py-12 text-center text-sm text-muted-foreground">
-                                    {projects.length === 0 ? "No projects available." : !hasProjectsWithPOs ? "No projects with Annexures yet." : "No matching projects found."}
-                                </div>
-                            ) : (
-                                <div className="space-y-2">
-                                    {projectListItems.map((project) => (
-                                        <div key={project.id} className="relative">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleSelectProject(project.id)}
-                                                className="w-full rounded-lg border border-slate-200 bg-white p-4 pl-12 text-left shadow-sm transition hover:border-primary/80 hover:bg-slate-50"
-                                            >
-                                                <div className="flex items-center justify-between gap-4">
-                                                    <div className="min-w-0">
-                                                        <p className="text-sm font-semibold text-slate-900 truncate">{project.name}</p>
-                                                        <p className="text-xs text-muted-foreground mt-1">
-                                                            {projectPOTotals[project.id] || 0} Annexure{(projectPOTotals[project.id] || 0) === 1 ? "" : "s"}
-                                                        </p>
-                                                    </div>
-                                                    <ChevronRight className="h-4 w-4 text-slate-400" />
-                                                </div>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                aria-label={pinnedProjectIds.includes(project.id) ? "Unpin project" : "Pin project"}
-                                                title={pinnedProjectIds.includes(project.id) ? "Unpin" : "Pin to top"}
-                                                onClick={() => togglePinProject(project.id)}
-                                                className="absolute left-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 hover:bg-slate-100"
-                                            >
-                                                <Pin className={`h-4 w-4 ${pinnedProjectIds.includes(project.id) ? "fill-primary text-primary" : "text-slate-400"}`} />
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
+                <div className="flex items-center gap-1 border-b">
+                    {([["po", "Purchase Orders"], ["bills", "Bills"]] as const).map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            onClick={() => setPoView(key)}
+                            className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors ${poView === key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                    {poView === "po" && (
+                        <div className="ml-auto pb-1">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={splitView ? "default" : "outline"}
+                                onClick={toggleSplitView}
+                                className="h-8 gap-1.5"
+                                title="Show the list on the left and the selected annexure on the right"
+                            >
+                                <PanelLeft className="h-4 w-4" />
+                                Split view
+                            </Button>
+                        </div>
+                    )}
+                </div>
+
+                {poView === "bills" && (
+                    <ZohoBillsPanel
+                        initialProjectId={selectedProjectId && selectedProjectId !== "all" ? undefined : selectedProjectId}
+                        projectId={selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : undefined}
+                        projects={projects.map((pr) => ({ id: pr.id, name: pr.name }))}
+                    />
                 )}
 
-                {(!showProjectList || (selectedProjectId as string) === "all") && (
-                    <Card className="border-slate-200 shadow-sm">
-                        <CardHeader className="pb-3">
-                            <div className="flex flex-wrap gap-4 items-center justify-between">
-                                <div className="flex flex-1 min-w-[300px] gap-2">
-                                    <div className="relative flex-1">
-                                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                                        <Input
-                                            placeholder="Search by Annexure No., project, vendor, or material..."
-                                            className="pl-9 h-9"
-                                            value={searchQuery}
-                                            onChange={(e) => {
-                                                setSearchQuery(e.target.value);
-                                                sessionStorage.setItem("po_search_query", e.target.value);
-                                            }}
-                                        />
+                {poView === "po" && (<>
+                    {showProjectList && (
+                        <Card className="border-slate-200 shadow-sm">
+                            <CardHeader className="pb-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                                    <div>
+                                        <h2 className="text-xl font-semibold">Select a Project</h2>
+                                        <p className="text-muted-foreground">View Annexures grouped by project.</p>
                                     </div>
-                                    <Select value={statusFilter} onValueChange={setStatusFilter}>
-                                        <SelectTrigger className="w-[180px] h-9">
-                                            <Filter className="h-4 w-4 mr-2" />
-                                            <SelectValue placeholder="Status" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="all">All Statuses</SelectItem>
-                                            <SelectItem value="draft">Draft</SelectItem>
-                                            <SelectItem value="pending_approval">Pending Approval</SelectItem>
-                                            <SelectItem value="approved">Approved</SelectItem>
-                                            <SelectItem value="ordered">Ordered</SelectItem>
-                                            <SelectItem value="delivered">Delivered</SelectItem>
-                                            <SelectItem value="rejected">Rejected</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                    <Select value={projectFilter} onValueChange={setProjectFilter}>
-                                        <SelectTrigger className="w-[200px] h-9">
-                                            <Building2 className="h-4 w-4 mr-2" />
-                                            <SelectValue placeholder="Project" />
-                                        </SelectTrigger>
-                                        <SelectContent className="max-h-[300px] overflow-y-auto">
-                                            <SelectItem value="all">All Projects</SelectItem>
-                                            {projects.map((p) => (
-                                                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    {selectedPoIds.size > 0 && (
-                                        <>
-                                            <Button
-                                                onClick={handleBulkDownloadExcel}
-                                                size="icon"
-                                                className="h-9 w-9 ml-2 relative bg-green-600 hover:bg-green-700 text-white"
-                                                disabled={isBulkExportingExcel}
-                                                title={`Download Excel (${selectedPoIds.size})`}
-                                            >
-                                                {isBulkExportingExcel ? (
-                                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                                ) : (
-                                                    <FileSpreadsheet className="h-4 w-4" />
-                                                )}
-                                                <span className="absolute -top-1.5 -right-1.5 bg-white text-green-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-green-600">
-                                                    {selectedPoIds.size}
-                                                </span>
-                                            </Button>
-                                            <Button
-                                                onClick={() => setShowBulkMoveDialog(true)}
-                                                size="icon"
-                                                className="h-9 w-9 ml-2 relative bg-indigo-600 hover:bg-indigo-700 text-white"
-                                                disabled={isMovingBulk}
-                                                title={`Move to Delivery (${selectedPoIds.size})`}
-                                            >
-                                                <Truck className="h-4 w-4" />
-                                                <span className="absolute -top-1.5 -right-1.5 bg-white text-indigo-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-indigo-600">
-                                                    {selectedPoIds.size}
-                                                </span>
-                                            </Button>
-                                            {selectedPoIds.size >= 2 && (
-                                                <Button
-                                                    onClick={() => setShowMergeDialog(true)}
-                                                    size="icon"
-                                                    className="h-9 w-9 ml-2 relative bg-purple-600 hover:bg-purple-700 text-white"
-                                                    title={`Merge items into one PO (${selectedPoIds.size})`}
-                                                >
-                                                    <Merge className="h-4 w-4" />
-                                                    <span className="absolute -top-1.5 -right-1.5 bg-white text-purple-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-purple-600">
-                                                        {selectedPoIds.size}
-                                                    </span>
-                                                </Button>
-                                            )}
-                                            {user?.role !== 'purchase_team' && (
-                                                <Button
-                                                    variant="destructive"
-                                                    onClick={() => setShowBulkDeleteDialog(true)}
-                                                    size="icon"
-                                                    className="h-9 w-9 ml-2 relative"
-                                                    title={`Delete Selected (${selectedPoIds.size})`}
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                    <span className="absolute -top-1.5 -right-1.5 bg-white text-red-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-red-600">
-                                                        {selectedPoIds.size}
-                                                    </span>
-                                                </Button>
-                                            )}
-                                        </>
-                                    )}
+                                    <Button variant="outline" size="sm" onClick={() => { setSelectedProjectId("all"); setProjectFilter("all"); }} className="h-9">
+                                        View All Annexures
+                                    </Button>
                                 </div>
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="rounded-md border border-slate-200 overflow-hidden">
-                                <Table>
-                                    <TableHeader className="bg-slate-50">
-                                        <TableRow>
-                                            <TableHead className="w-12 text-center border-r">
-                                                <input
-                                                    type="checkbox"
-                                                    className="w-4 h-4 rounded border-gray-300 align-middle"
-                                                    checked={filteredPOs.length > 0 && selectedPoIds.size === filteredPOs.length}
-                                                    onChange={toggleSelectAll}
-                                                />
-                                            </TableHead>
-                                            <TableHead className="w-6"></TableHead>
-                                            <TableHead className="font-bold">Annexure No.</TableHead>
-                                            <TableHead className="font-bold">Project</TableHead>
-                                            <TableHead className="font-bold">Version</TableHead>
-                                            <TableHead className="font-bold">Vendor</TableHead>
-                                            <TableHead className="font-bold text-right">Amount</TableHead>
-                                            <TableHead className="font-bold">Status</TableHead>
-                                            <TableHead className="font-bold">Date</TableHead>
-                                            <TableHead className="text-right">Actions</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {sortedGroupBases.length === 0 ? (
-                                            <TableRow>
-                                                <TableCell colSpan={10} className="text-center py-10 text-muted-foreground">
-                                                    No Annexures found.
-                                                </TableCell>
-                                            </TableRow>
-                                        ) : (
-                                            sortedGroupBases.map((base) => {
-                                                const group = groupedPOs[base];
-                                                let mainPo = group.find(p => p.po_number === base || p.po_number.endsWith("-R0"));
-                                                if (!mainPo) {
-                                                    mainPo = [...group].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
-                                                }
+                                <div className="mt-4 relative max-w-md">
+                                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                    <Input
+                                        placeholder="Search projects..."
+                                        className="pl-9 h-9"
+                                        value={projectSearch}
+                                        onChange={(e) => setProjectSearch(e.target.value)}
+                                    />
+                                </div>
+                            </CardHeader>
+                            <CardContent>
+                                {projectListItems.length === 0 ? (
+                                    <div className="py-12 text-center text-sm text-muted-foreground">
+                                        {projects.length === 0 ? "No projects available." : !hasProjectsWithPOs ? "No projects with Annexures yet." : "No matching projects found."}
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {projectListItems.map((project) => (
+                                            <div key={project.id} className="relative">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectProject(project.id)}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white p-4 pl-12 text-left shadow-sm transition hover:border-primary/80 hover:bg-slate-50"
+                                                >
+                                                    <div className="flex items-center justify-between gap-4">
+                                                        <div className="min-w-0">
+                                                            <p className="text-sm font-semibold text-slate-900 truncate">{project.name}</p>
+                                                            <p className="text-xs text-muted-foreground mt-1">
+                                                                {projectPOTotals[project.id] || 0} Annexure{(projectPOTotals[project.id] || 0) === 1 ? "" : "s"}
+                                                            </p>
+                                                        </div>
+                                                        <ChevronRight className="h-4 w-4 text-slate-400" />
+                                                    </div>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-label={pinnedProjectIds.includes(project.id) ? "Unpin project" : "Pin project"}
+                                                    title={pinnedProjectIds.includes(project.id) ? "Unpin" : "Pin to top"}
+                                                    onClick={() => togglePinProject(project.id)}
+                                                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 hover:bg-slate-100"
+                                                >
+                                                    <Pin className={`h-4 w-4 ${pinnedProjectIds.includes(project.id) ? "fill-primary text-primary" : "text-slate-400"}`} />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    )}
 
-                                                const subPos = group.filter(p => p.id !== mainPo!.id).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-                                                const isExpanded = expandedGroups.has(base);
-                                                const hasMultiple = group.length > 1;
+                    {(!showProjectList || (selectedProjectId as string) === "all") && (
+                        <Card className="border-slate-200 shadow-sm">
+                            <CardHeader className="pb-3">
+                                <div className="flex flex-wrap gap-4 items-center justify-between">
+                                    <div className="flex flex-1 min-w-[300px] gap-2">
+                                        <div className="relative flex-1">
+                                            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                            <Input
+                                                placeholder="Search by Annexure No., project, vendor, or material..."
+                                                className="pl-9 h-9"
+                                                value={searchQuery}
+                                                onChange={(e) => {
+                                                    setSearchQuery(e.target.value);
+                                                    sessionStorage.setItem("po_search_query", e.target.value);
+                                                }}
+                                            />
+                                        </div>
+                                        <Select value={statusFilter} onValueChange={setStatusFilter}>
+                                            <SelectTrigger className="w-[180px] h-9">
+                                                <Filter className="h-4 w-4 mr-2" />
+                                                <SelectValue placeholder="Status" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="all">All Statuses</SelectItem>
+                                                <SelectItem value="draft">Draft</SelectItem>
+                                                <SelectItem value="pending_approval">Pending Approval</SelectItem>
+                                                <SelectItem value="approved">Approved</SelectItem>
+                                                <SelectItem value="ordered">Ordered</SelectItem>
+                                                <SelectItem value="delivered">Delivered</SelectItem>
+                                                <SelectItem value="rejected">Rejected</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <Select value={projectFilter} onValueChange={setProjectFilter}>
+                                            <SelectTrigger className="w-[200px] h-9">
+                                                <Building2 className="h-4 w-4 mr-2" />
+                                                <SelectValue placeholder="Project" />
+                                            </SelectTrigger>
+                                            <SelectContent className="max-h-[300px] overflow-y-auto">
+                                                <SelectItem value="all">All Projects</SelectItem>
+                                                {projects.map((p) => (
+                                                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        {selectedPoIds.size > 0 && (
+                                            <>
+                                                <Button
+                                                    onClick={handleBulkDownloadExcel}
+                                                    size="icon"
+                                                    className="h-9 w-9 ml-2 relative bg-green-600 hover:bg-green-700 text-white"
+                                                    disabled={isBulkExportingExcel}
+                                                    title={`Download Excel (${selectedPoIds.size})`}
+                                                >
+                                                    {isBulkExportingExcel ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                                    ) : (
+                                                        <FileSpreadsheet className="h-4 w-4" />
+                                                    )}
+                                                    <span className="absolute -top-1.5 -right-1.5 bg-white text-green-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-green-600">
+                                                        {selectedPoIds.size}
+                                                    </span>
+                                                </Button>
+                                                <Button
+                                                    onClick={() => setShowBulkMoveDialog(true)}
+                                                    size="icon"
+                                                    className="h-9 w-9 ml-2 relative bg-indigo-600 hover:bg-indigo-700 text-white"
+                                                    disabled={isMovingBulk}
+                                                    title={`Move to Delivery (${selectedPoIds.size})`}
+                                                >
+                                                    <Truck className="h-4 w-4" />
+                                                    <span className="absolute -top-1.5 -right-1.5 bg-white text-indigo-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-indigo-600">
+                                                        {selectedPoIds.size}
+                                                    </span>
+                                                </Button>
+                                                {selectedPoIds.size >= 2 && (
+                                                    <Button
+                                                        onClick={() => setShowMergeDialog(true)}
+                                                        size="icon"
+                                                        className="h-9 w-9 ml-2 relative bg-purple-600 hover:bg-purple-700 text-white"
+                                                        title={`Merge items into one PO (${selectedPoIds.size})`}
+                                                    >
+                                                        <Merge className="h-4 w-4" />
+                                                        <span className="absolute -top-1.5 -right-1.5 bg-white text-purple-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-purple-600">
+                                                            {selectedPoIds.size}
+                                                        </span>
+                                                    </Button>
+                                                )}
+                                                {user?.role !== 'purchase_team' && (
+                                                    <Button
+                                                        variant="destructive"
+                                                        onClick={() => setShowBulkDeleteDialog(true)}
+                                                        size="icon"
+                                                        className="h-9 w-9 ml-2 relative"
+                                                        title={`Delete Selected (${selectedPoIds.size})`}
+                                                    >
+                                                        <Trash2 className="h-4 w-4" />
+                                                        <span className="absolute -top-1.5 -right-1.5 bg-white text-red-700 text-[10px] font-bold rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-red-600">
+                                                            {selectedPoIds.size}
+                                                        </span>
+                                                    </Button>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent>
+                                {splitView ? (
+                                    <PoSplitView
+                                        items={sortedGroupBases.map((base): SplitPoItem => {
+                                            const group = groupedPOs[base];
+                                            let main = group.find(p => p.po_number === base || p.po_number.endsWith("-R0"));
+                                            if (!main) {
+                                                main = [...group].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
+                                            }
+                                            return {
+                                                id: main.id,
+                                                po_number: main.po_number,
+                                                status: main.status,
+                                                total_amount: main.total_amount,
+                                                created_at: main.created_at,
+                                                vendor_name: main.vendor_name,
+                                                project_name: main.project_name,
+                                                merged_from: main.merged_from,
+                                                groupIds: group.map(p => p.id),
+                                                revisionCount: group.length - 1,
+                                            };
+                                        })}
+                                        selectedId={splitPoId}
+                                        onSelect={setSplitPoId}
+                                        onChanged={fetchData}
+                                        renderStatus={getStatusBadge}
+                                        showProject={projectFilter === "all"}
+                                    />
+                                ) : (
+                                    <div className="rounded-md border border-slate-200 overflow-hidden">
+                                        <Table>
+                                            <TableHeader className="bg-slate-50">
+                                                <TableRow>
+                                                    <TableHead className="w-12 text-center border-r">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="w-4 h-4 rounded border-gray-300 align-middle"
+                                                            checked={filteredPOs.length > 0 && selectedPoIds.size === filteredPOs.length}
+                                                            onChange={toggleSelectAll}
+                                                        />
+                                                    </TableHead>
+                                                    <TableHead className="w-6"></TableHead>
+                                                    <TableHead className="font-bold">Annexure No.</TableHead>
+                                                    <TableHead className="font-bold">Project</TableHead>
+                                                    <TableHead className="font-bold">Version</TableHead>
+                                                    <TableHead className="font-bold">Vendor</TableHead>
+                                                    <TableHead className="font-bold text-right">Amount</TableHead>
+                                                    <TableHead className="font-bold">Status</TableHead>
+                                                    <TableHead className="font-bold">Date</TableHead>
+                                                    <TableHead className="text-right">Actions</TableHead>
+                                                </TableRow>
+                                            </TableHeader>
+                                            <TableBody>
+                                                {sortedGroupBases.length === 0 ? (
+                                                    <TableRow>
+                                                        <TableCell colSpan={10} className="text-center py-10 text-muted-foreground">
+                                                            No Annexures found.
+                                                        </TableCell>
+                                                    </TableRow>
+                                                ) : (
+                                                    sortedGroupBases.map((base) => {
+                                                        const group = groupedPOs[base];
+                                                        let mainPo = group.find(p => p.po_number === base || p.po_number.endsWith("-R0"));
+                                                        if (!mainPo) {
+                                                            mainPo = [...group].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
+                                                        }
 
-                                                return (
-                                                    <React.Fragment key={mainPo!.id}>
-                                                        <TableRow className={`cursor-pointer group ${mainPo!.merged_from ? "bg-purple-50/70 hover:bg-purple-100/60 border-l-4 border-l-purple-500" : "hover:bg-slate-50/50"}`} onClick={() => setLocation(`/purchase-orders/${mainPo!.id}`)}>
-                                                            <TableCell className="text-center border-r" onClick={(e) => e.stopPropagation()}>
-                                                                <input
-                                                                    type="checkbox"
-                                                                    className="w-4 h-4 rounded border-gray-300 align-middle"
-                                                                    checked={selectedPoIds.has(mainPo!.id)}
-                                                                    onChange={(e) => toggleSelectPo(mainPo!.id, e)}
-                                                                />
-                                                            </TableCell>
-                                                            <TableCell className="p-0 text-center" onClick={(e) => { e.stopPropagation(); if (hasMultiple) toggleGroup(base, e); }}>
-                                                                {hasMultiple && (
-                                                                    <Button variant="ghost" size="sm" className="h-6 w-6 p-0 hover:bg-slate-100">
-                                                                        <ChevronRight className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
-                                                                    </Button>
-                                                                )}
-                                                            </TableCell>
-                                                            <TableCell className="font-bold text-primary flex items-center gap-2">
-                                                                {mainPo!.po_number}
-                                                                {mainPo!.merged_from && (
-                                                                    <Badge className="text-[10px] h-4 px-1.5 bg-purple-600 hover:bg-purple-600 text-white" title={`Merged from: ${mainPo!.merged_from}`}>
-                                                                        <Merge className="h-3 w-3 mr-0.5" />Merged
-                                                                    </Badge>
-                                                                )}
-                                                                {hasMultiple && <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{group.length}</Badge>}
-                                                            </TableCell>
-                                                            <TableCell className="font-medium">{mainPo!.project_name || "N/A"}</TableCell>
-                                                            <TableCell>
-                                                                {mainPo!.version_number !== null && mainPo!.version_number !== undefined ? (
-                                                                    <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 font-bold">
-                                                                        V{mainPo!.version_number}
-                                                                    </Badge>
-                                                                ) : mainPo!.source === 'manual' ? (
-                                                                    <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 text-xs">
-                                                                        Direct PO
-                                                                    </Badge>
-                                                                ) : (
-                                                                    <span className="text-muted-foreground italic text-xs">N/A</span>
-                                                                )}
-                                                            </TableCell>
-                                                            <TableCell>{mainPo!.vendor_name || "N/A"}</TableCell>
-                                                            <TableCell className="text-right font-bold text-green-700">
-                                                                ₹{parseFloat(mainPo!.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                                            </TableCell>
-                                                            <TableCell>{getStatusBadge(mainPo!.status)}{getZohoStatusBadge(mainPo!)}</TableCell>
-                                                            <TableCell className="text-xs text-muted-foreground">
-                                                                {new Date(mainPo!.created_at).toLocaleDateString()}
-                                                            </TableCell>
-                                                            <TableCell className="text-right">
-                                                                <div className="flex items-center justify-end gap-1">
-                                                                    {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
-                                                                    {user?.role !== 'purchase_team' && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                setDeletingPo(mainPo!);
-                                                                            }}
-                                                                        >
-                                                                            <Trash2 className="h-4 w-4" />
-                                                                        </Button>
-                                                                    )}
-                                                                    {mainPo!.source === 'manual' && ['draft', 'rejected'].includes(mainPo!.status?.toLowerCase()) && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : mainPo!.project_id;
-                                                                                setLocation(returnProj ? `/purchase-orders/edit/${mainPo!.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${mainPo!.id}`);
-                                                                            }}
-                                                                            title="Edit Purchase Order"
-                                                                        >
-                                                                            <Edit className="h-4 w-4" />
-                                                                        </Button>
-                                                                    )}
-                                                                    {isSyncedEditable(mainPo!) && (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                            onClick={(e) => { e.stopPropagation(); openSyncedEdit(mainPo!); }}
-                                                                            title="Edit Purchase Order"
-                                                                        >
-                                                                            <Edit className="h-4 w-4" />
-                                                                        </Button>
-                                                                    )}
-                                                                    {!(mainPo!.source === 'manual' && ['draft', 'rejected'].includes(mainPo!.status?.toLowerCase())) && !isSyncedEditable(mainPo!) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-8 w-8 p-0 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50"
-                                                                        onClick={(e) => handleMoveToDeliveryTracker(mainPo!, e)}
-                                                                        disabled={movingPoId === mainPo!.id}
-                                                                        title="Send to Delivery Tracker"
-                                                                    >
-                                                                        {movingPoId === mainPo!.id ? (
-                                                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                                                        ) : (
-                                                                            <Truck className="h-4 w-4" />
+                                                        const subPos = group.filter(p => p.id !== mainPo!.id).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+                                                        const isExpanded = expandedGroups.has(base);
+                                                        const hasMultiple = group.length > 1;
+
+                                                        return (
+                                                            <React.Fragment key={mainPo!.id}>
+                                                                <TableRow className={`cursor-pointer group ${mainPo!.merged_from ? "bg-purple-50/70 hover:bg-purple-100/60 border-l-4 border-l-purple-500" : "hover:bg-slate-50/50"}`} onClick={() => setLocation(`/purchase-orders/${mainPo!.id}`)}>
+                                                                    <TableCell className="text-center border-r" onClick={(e) => e.stopPropagation()}>
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            className="w-4 h-4 rounded border-gray-300 align-middle"
+                                                                            checked={selectedPoIds.has(mainPo!.id)}
+                                                                            onChange={(e) => toggleSelectPo(mainPo!.id, e)}
+                                                                        />
+                                                                    </TableCell>
+                                                                    <TableCell className="p-0 text-center" onClick={(e) => { e.stopPropagation(); if (hasMultiple) toggleGroup(base, e); }}>
+                                                                        {hasMultiple && (
+                                                                            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 hover:bg-slate-100">
+                                                                                <ChevronRight className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+                                                                            </Button>
                                                                         )}
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
-                                                                        onClick={(e) => handleDownloadPdfOpenDialog(mainPo!, e)}
-                                                                        disabled={user?.role === 'purchase_team' && mainPo!.status !== 'approved'}
-                                                                    >
-                                                                        <FileDown className="h-4 w-4" />
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-8 w-8 p-0 text-green-600 hover:text-green-800 hover:bg-green-50"
-                                                                        onClick={(e) => handleDownloadExcel(mainPo!, e)}
-                                                                        disabled={(user?.role === 'purchase_team' && mainPo!.status !== 'approved') || downloadingExcelId === mainPo!.id}
-                                                                        title="Download Excel"
-                                                                    >
-                                                                        {downloadingExcelId === mainPo!.id ? (
-                                                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                                                        ) : (
-                                                                            <FileSpreadsheet className="h-4 w-4" />
-                                                                        )}
-                                                                    </Button>
-                                                                    {mainPo!.zoho_sync_status === "synced" ? (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                setZohoResultPo({
-                                                                                    po: mainPo!,
-                                                                                    success: true,
-                                                                                    message: "Purchase Order successfully moved to Zoho Books.",
-                                                                                    zohoPurchaseOrderId: mainPo!.zoho_purchase_order_id!,
-                                                                                    syncedAt: mainPo!.zoho_synced_at!
-                                                                                });
-                                                                            }}
-                                                                            title="View Zoho Books Sync Details"
-                                                                        >
-                                                                            <CheckCircle2 className="h-4 w-4" />
-                                                                        </Button>
-                                                                    ) : (
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className={`h-8 w-8 p-0 ${mainPo!.zoho_sync_status === "failed" ? "text-red-600 hover:text-red-800 hover:bg-red-50" : "text-orange-600 hover:text-orange-800 hover:bg-orange-50"}`}
-                                                                            onClick={(e) => openZohoConfirm(mainPo!, e)}
-                                                                            disabled={zohoSyncingId === mainPo!.id || !['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase())}
-                                                                            title={!['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : mainPo!.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
-                                                                        >
-                                                                            {zohoSyncingId === mainPo!.id ? (
-                                                                                <Loader2 className="h-4 w-4 animate-spin" />
-                                                                            ) : mainPo!.zoho_sync_status === "failed" ? (
-                                                                                <AlertCircle className="h-4 w-4" />
-                                                                            ) : (
-                                                                                <UploadCloud className="h-4 w-4" />
-                                                                            )}
-                                                                        </Button>
-                                                                    )}
-                                                                    <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                                                                        <ChevronRight className="h-4 w-4" />
-                                                                    </Button>
-                                                                </div>
-                                                            </TableCell>
-                                                        </TableRow>
-
-                                                        {isExpanded && subPos.map((subPo) => (
-                                                            <TableRow key={subPo.id} className={`cursor-pointer border-l-4 ${subPo.merged_from ? "bg-purple-50/70 hover:bg-purple-100/60 border-l-purple-500" : "bg-slate-50/50 hover:bg-slate-100/50 border-l-slate-200"}`} onClick={() => setLocation(`/purchase-orders/${subPo.id}`)}>
-                                                                <TableCell className="text-center border-r" onClick={(e) => e.stopPropagation()}>
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        className="w-4 h-4 rounded border-gray-300 align-middle ml-2"
-                                                                        checked={selectedPoIds.has(subPo.id)}
-                                                                        onChange={(e) => toggleSelectPo(subPo.id, e)}
-                                                                    />
-                                                                </TableCell>
-                                                                <TableCell></TableCell>
-                                                                <TableCell className="pl-8 text-sm text-slate-600 font-medium italic">
-                                                                    <div className="flex items-center gap-2">
-                                                                        <span className="w-2 h-2 rounded-full bg-slate-200"></span>
-                                                                        {subPo.po_number}
-                                                                        {subPo.merged_from && (
-                                                                            <Badge className="text-[10px] h-4 px-1.5 bg-purple-600 hover:bg-purple-600 text-white not-italic" title={`Merged from: ${subPo.merged_from}`}>
+                                                                    </TableCell>
+                                                                    <TableCell className="font-bold text-primary flex items-center gap-2">
+                                                                        {mainPo!.po_number}
+                                                                        {mainPo!.merged_from && (
+                                                                            <Badge className="text-[10px] h-4 px-1.5 bg-purple-600 hover:bg-purple-600 text-white" title={`Merged from: ${mainPo!.merged_from}`}>
                                                                                 <Merge className="h-3 w-3 mr-0.5" />Merged
                                                                             </Badge>
                                                                         )}
-                                                                    </div>
-                                                                </TableCell>
-                                                                <TableCell className="text-sm text-slate-500">{subPo.project_name || "N/A"}</TableCell>
-                                                                <TableCell>
-                                                                    {subPo.version_number !== null && subPo.version_number !== undefined ? (
-                                                                        <Badge variant="outline" className="bg-blue-50/50 text-blue-600 border-blue-100 text-[10px] h-5">
-                                                                            V{subPo.version_number}
-                                                                        </Badge>
-                                                                    ) : subPo.source === 'manual' ? (
-                                                                        <Badge variant="outline" className="bg-purple-50/50 text-purple-600 border-purple-100 text-[10px] h-5">
-                                                                            Direct PO
-                                                                        </Badge>
-                                                                    ) : "-"}
-                                                                </TableCell>
-                                                                <TableCell className="text-sm text-slate-500">{subPo.vendor_name || "N/A"}</TableCell>
-                                                                <TableCell className="text-right text-sm font-medium text-slate-600">
-                                                                    ₹{parseFloat(subPo.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                                                </TableCell>
-                                                                <TableCell>{getStatusBadge(subPo.status)}{getZohoStatusBadge(subPo)}</TableCell>
-                                                                <TableCell className="text-xs text-muted-foreground">
-                                                                    {new Date(subPo.created_at).toLocaleDateString()}
-                                                                </TableCell>
-                                                                <TableCell className="text-right">
-                                                                    <div className="flex items-center justify-end gap-1">
-                                                                        {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
-                                                                        {user?.role !== 'purchase_team' && (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                className="h-8 w-8 p-0 text-red-400 hover:text-red-700"
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    setDeletingPo(subPo);
-                                                                                }}
-                                                                            >
-                                                                                <Trash2 className="h-3.5 w-3.5" />
-                                                                            </Button>
-                                                                        )}
-                                                                        {subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase()) && (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : subPo.project_id;
-                                                                                    setLocation(returnProj ? `/purchase-orders/edit/${subPo.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${subPo.id}`);
-                                                                                }}
-                                                                                title="Edit Purchase Order"
-                                                                            >
-                                                                                <Edit className="h-3.5 w-3.5" />
-                                                                            </Button>
-                                                                        )}
-                                                                        {isSyncedEditable(subPo) && (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
-                                                                                onClick={(e) => { e.stopPropagation(); openSyncedEdit(subPo); }}
-                                                                                title="Edit Purchase Order"
-                                                                            >
-                                                                                <Edit className="h-3.5 w-3.5" />
-                                                                            </Button>
-                                                                        )}
-                                                                        {!(subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase())) && !isSyncedEditable(subPo) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-indigo-500 hover:text-indigo-700"
-                                                                            onClick={(e) => handleMoveToDeliveryTracker(subPo, e)}
-                                                                            disabled={movingPoId === subPo.id}
-                                                                            title="Send to Delivery Tracker"
-                                                                        >
-                                                                            {movingPoId === subPo.id ? (
-                                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                            ) : (
-                                                                                <Truck className="h-3.5 w-3.5" />
-                                                                            )}
-                                                                        </Button>
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-blue-500 hover:text-blue-700"
-                                                                            onClick={(e) => handleDownloadPdfOpenDialog(subPo, e)}
-                                                                            disabled={user?.role === 'purchase_team' && subPo.status !== 'approved'}
-                                                                        >
-                                                                            <FileDown className="h-3.5 w-3.5" />
-                                                                        </Button>
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            className="h-8 w-8 p-0 text-green-500 hover:text-green-700"
-                                                                            onClick={(e) => handleDownloadExcel(subPo, e)}
-                                                                            disabled={(user?.role === 'purchase_team' && subPo.status !== 'approved') || downloadingExcelId === subPo.id}
-                                                                            title="Download Excel"
-                                                                        >
-                                                                            {downloadingExcelId === subPo.id ? (
-                                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                            ) : (
-                                                                                <FileSpreadsheet className="h-3.5 w-3.5" />
-                                                                            )}
-                                                                        </Button>
-                                                                        {subPo.zoho_sync_status === "synced" ? (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                className="h-8 w-8 p-0 text-emerald-500 hover:text-emerald-600 hover:bg-emerald-50"
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    setZohoResultPo({
-                                                                                        po: subPo,
-                                                                                        success: true,
-                                                                                        message: "Purchase Order successfully moved to Zoho Books.",
-                                                                                        zohoPurchaseOrderId: subPo.zoho_purchase_order_id!,
-                                                                                        syncedAt: subPo.zoho_synced_at!
-                                                                                    });
-                                                                                }}
-                                                                                title="View Zoho Books Sync Details"
-                                                                            >
-                                                                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                                                            </Button>
+                                                                        {hasMultiple && <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{group.length}</Badge>}
+                                                                    </TableCell>
+                                                                    <TableCell className="font-medium">{mainPo!.project_name || "N/A"}</TableCell>
+                                                                    <TableCell>
+                                                                        {mainPo!.version_number !== null && mainPo!.version_number !== undefined ? (
+                                                                            <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 font-bold">
+                                                                                V{mainPo!.version_number}
+                                                                            </Badge>
+                                                                        ) : mainPo!.source === 'manual' ? (
+                                                                            <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 text-xs">
+                                                                                Direct PO
+                                                                            </Badge>
                                                                         ) : (
+                                                                            <span className="text-muted-foreground italic text-xs">N/A</span>
+                                                                        )}
+                                                                    </TableCell>
+                                                                    <TableCell>{mainPo!.vendor_name || "N/A"}</TableCell>
+                                                                    <TableCell className="text-right font-bold text-green-700">
+                                                                        ₹{parseFloat(mainPo!.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                                    </TableCell>
+                                                                    <TableCell>{getStatusBadge(mainPo!.status)}{getZohoStatusBadge(mainPo!)}</TableCell>
+                                                                    <TableCell className="text-xs text-muted-foreground">
+                                                                        {new Date(mainPo!.created_at).toLocaleDateString()}
+                                                                    </TableCell>
+                                                                    <TableCell className="text-right">
+                                                                        <div className="flex items-center justify-end gap-1">
+                                                                            {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
+                                                                            {user?.role !== 'purchase_team' && (
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setDeletingPo(mainPo!);
+                                                                                    }}
+                                                                                >
+                                                                                    <Trash2 className="h-4 w-4" />
+                                                                                </Button>
+                                                                            )}
+                                                                            {mainPo!.source === 'manual' && ['draft', 'rejected'].includes(mainPo!.status?.toLowerCase()) && (
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : mainPo!.project_id;
+                                                                                        setLocation(returnProj ? `/purchase-orders/edit/${mainPo!.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${mainPo!.id}`);
+                                                                                    }}
+                                                                                    title="Edit Purchase Order"
+                                                                                >
+                                                                                    <Edit className="h-4 w-4" />
+                                                                                </Button>
+                                                                            )}
+                                                                            {isSyncedEditable(mainPo!) && (
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                    onClick={(e) => { e.stopPropagation(); openSyncedEdit(mainPo!); }}
+                                                                                    title="Edit Purchase Order"
+                                                                                >
+                                                                                    <Edit className="h-4 w-4" />
+                                                                                </Button>
+                                                                            )}
+                                                                            {!(mainPo!.source === 'manual' && ['draft', 'rejected'].includes(mainPo!.status?.toLowerCase())) && !isSyncedEditable(mainPo!) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
                                                                             <Button
                                                                                 variant="ghost"
                                                                                 size="sm"
-                                                                                className={`h-8 w-8 p-0 ${subPo.zoho_sync_status === "failed" ? "text-red-500 hover:text-red-700" : "text-orange-500 hover:text-orange-700"}`}
-                                                                                onClick={(e) => openZohoConfirm(subPo, e)}
-                                                                                disabled={zohoSyncingId === subPo.id || !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())}
-                                                                                title={!['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                                className="h-8 w-8 p-0 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50"
+                                                                                onClick={(e) => handleMoveToDeliveryTracker(mainPo!, e)}
+                                                                                disabled={movingPoId === mainPo!.id}
+                                                                                title="Send to Delivery Tracker"
                                                                             >
-                                                                                {zohoSyncingId === subPo.id ? (
-                                                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                                ) : subPo.zoho_sync_status === "failed" ? (
-                                                                                    <AlertCircle className="h-3.5 w-3.5" />
+                                                                                {movingPoId === mainPo!.id ? (
+                                                                                    <Loader2 className="h-4 w-4 animate-spin" />
                                                                                 ) : (
-                                                                                    <UploadCloud className="h-3.5 w-3.5" />
+                                                                                    <Truck className="h-4 w-4" />
                                                                                 )}
                                                                             </Button>
-                                                                        )}
-                                                                        <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />
-                                                                    </div>
-                                                                </TableCell>
-                                                            </TableRow>
-                                                        ))}
-                                                    </React.Fragment>
-                                                );
-                                            })
-                                        )}
-                                    </TableBody>
-                                </Table>
-                            </div>
-                        </CardContent>
-                    </Card>
-                )}
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                                                                                onClick={(e) => handleDownloadPdfOpenDialog(mainPo!, e)}
+                                                                                disabled={user?.role === 'purchase_team' && mainPo!.status !== 'approved'}
+                                                                            >
+                                                                                <FileDown className="h-4 w-4" />
+                                                                            </Button>
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-green-600 hover:text-green-800 hover:bg-green-50"
+                                                                                onClick={(e) => handleDownloadExcel(mainPo!, e)}
+                                                                                disabled={(user?.role === 'purchase_team' && mainPo!.status !== 'approved') || downloadingExcelId === mainPo!.id}
+                                                                                title="Download Excel"
+                                                                            >
+                                                                                {downloadingExcelId === mainPo!.id ? (
+                                                                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                                                                ) : (
+                                                                                    <FileSpreadsheet className="h-4 w-4" />
+                                                                                )}
+                                                                            </Button>
+                                                                            {mainPo!.zoho_sync_status === "synced" ? (
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setZohoResultPo({
+                                                                                            po: mainPo!,
+                                                                                            success: true,
+                                                                                            message: "Purchase Order successfully moved to Zoho Books.",
+                                                                                            zohoPurchaseOrderId: mainPo!.zoho_purchase_order_id!,
+                                                                                            syncedAt: mainPo!.zoho_synced_at!
+                                                                                        });
+                                                                                    }}
+                                                                                    title="View Zoho Books Sync Details"
+                                                                                >
+                                                                                    <CheckCircle2 className="h-4 w-4" />
+                                                                                </Button>
+                                                                            ) : (
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className={`h-8 w-8 p-0 ${mainPo!.zoho_sync_status === "failed" ? "text-red-600 hover:text-red-800 hover:bg-red-50" : "text-orange-600 hover:text-orange-800 hover:bg-orange-50"}`}
+                                                                                    onClick={(e) => openZohoConfirm(mainPo!, e)}
+                                                                                    disabled={zohoSyncingId === mainPo!.id || !['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase())}
+                                                                                    title={!['approved', 'ordered', 'delivered'].includes(mainPo!.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : mainPo!.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                                >
+                                                                                    {zohoSyncingId === mainPo!.id ? (
+                                                                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                                                                    ) : mainPo!.zoho_sync_status === "failed" ? (
+                                                                                        <AlertCircle className="h-4 w-4" />
+                                                                                    ) : (
+                                                                                        <UploadCloud className="h-4 w-4" />
+                                                                                    )}
+                                                                                </Button>
+                                                                            )}
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-8 w-8 p-0 text-sky-600 hover:text-sky-800 hover:bg-sky-50"
+                                                                                title="Zoho bills for this PO"
+                                                                                onClick={(e) => { e.stopPropagation(); setBillPos(group.map((g) => ({ id: g.id, number: g.po_number }))); }}
+                                                                            >
+                                                                                <Receipt className="h-4 w-4" />
+                                                                            </Button>
+                                                                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                                                                                <ChevronRight className="h-4 w-4" />
+                                                                            </Button>
+                                                                        </div>
+                                                                    </TableCell>
+                                                                </TableRow>
+
+                                                                {isExpanded && subPos.map((subPo) => (
+                                                                    <TableRow key={subPo.id} className={`cursor-pointer border-l-4 ${subPo.merged_from ? "bg-purple-50/70 hover:bg-purple-100/60 border-l-purple-500" : "bg-slate-50/50 hover:bg-slate-100/50 border-l-slate-200"}`} onClick={() => setLocation(`/purchase-orders/${subPo.id}`)}>
+                                                                        <TableCell className="text-center border-r" onClick={(e) => e.stopPropagation()}>
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                className="w-4 h-4 rounded border-gray-300 align-middle ml-2"
+                                                                                checked={selectedPoIds.has(subPo.id)}
+                                                                                onChange={(e) => toggleSelectPo(subPo.id, e)}
+                                                                            />
+                                                                        </TableCell>
+                                                                        <TableCell></TableCell>
+                                                                        <TableCell className="pl-8 text-sm text-slate-600 font-medium italic">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <span className="w-2 h-2 rounded-full bg-slate-200"></span>
+                                                                                {subPo.po_number}
+                                                                                {subPo.merged_from && (
+                                                                                    <Badge className="text-[10px] h-4 px-1.5 bg-purple-600 hover:bg-purple-600 text-white not-italic" title={`Merged from: ${subPo.merged_from}`}>
+                                                                                        <Merge className="h-3 w-3 mr-0.5" />Merged
+                                                                                    </Badge>
+                                                                                )}
+                                                                            </div>
+                                                                        </TableCell>
+                                                                        <TableCell className="text-sm text-slate-500">{subPo.project_name || "N/A"}</TableCell>
+                                                                        <TableCell>
+                                                                            {subPo.version_number !== null && subPo.version_number !== undefined ? (
+                                                                                <Badge variant="outline" className="bg-blue-50/50 text-blue-600 border-blue-100 text-[10px] h-5">
+                                                                                    V{subPo.version_number}
+                                                                                </Badge>
+                                                                            ) : subPo.source === 'manual' ? (
+                                                                                <Badge variant="outline" className="bg-purple-50/50 text-purple-600 border-purple-100 text-[10px] h-5">
+                                                                                    Direct PO
+                                                                                </Badge>
+                                                                            ) : "-"}
+                                                                        </TableCell>
+                                                                        <TableCell className="text-sm text-slate-500">{subPo.vendor_name || "N/A"}</TableCell>
+                                                                        <TableCell className="text-right text-sm font-medium text-slate-600">
+                                                                            ₹{parseFloat(subPo.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                                        </TableCell>
+                                                                        <TableCell>{getStatusBadge(subPo.status)}{getZohoStatusBadge(subPo)}</TableCell>
+                                                                        <TableCell className="text-xs text-muted-foreground">
+                                                                            {new Date(subPo.created_at).toLocaleDateString()}
+                                                                        </TableCell>
+                                                                        <TableCell className="text-right">
+                                                                            <div className="flex items-center justify-end gap-1">
+                                                                                {user?.role === 'purchase_team' && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
+                                                                                {user?.role !== 'purchase_team' && (
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className="h-8 w-8 p-0 text-red-400 hover:text-red-700"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            setDeletingPo(subPo);
+                                                                                        }}
+                                                                                    >
+                                                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                                                    </Button>
+                                                                                )}
+                                                                                {subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase()) && (
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            const returnProj = (selectedProjectId && selectedProjectId !== "all") ? selectedProjectId : subPo.project_id;
+                                                                                            setLocation(returnProj ? `/purchase-orders/edit/${subPo.id}?returnProjectId=${returnProj}` : `/purchase-orders/edit/${subPo.id}`);
+                                                                                        }}
+                                                                                        title="Edit Purchase Order"
+                                                                                    >
+                                                                                        <Edit className="h-3.5 w-3.5" />
+                                                                                    </Button>
+                                                                                )}
+                                                                                {isSyncedEditable(subPo) && (
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className="h-8 w-8 p-0 text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                                                                        onClick={(e) => { e.stopPropagation(); openSyncedEdit(subPo); }}
+                                                                                        title="Edit Purchase Order"
+                                                                                    >
+                                                                                        <Edit className="h-3.5 w-3.5" />
+                                                                                    </Button>
+                                                                                )}
+                                                                                {!(subPo.source === 'manual' && ['draft', 'rejected'].includes(subPo.status?.toLowerCase())) && !isSyncedEditable(subPo) && <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />}
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-indigo-500 hover:text-indigo-700"
+                                                                                    onClick={(e) => handleMoveToDeliveryTracker(subPo, e)}
+                                                                                    disabled={movingPoId === subPo.id}
+                                                                                    title="Send to Delivery Tracker"
+                                                                                >
+                                                                                    {movingPoId === subPo.id ? (
+                                                                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                                    ) : (
+                                                                                        <Truck className="h-3.5 w-3.5" />
+                                                                                    )}
+                                                                                </Button>
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-blue-500 hover:text-blue-700"
+                                                                                    onClick={(e) => handleDownloadPdfOpenDialog(subPo, e)}
+                                                                                    disabled={user?.role === 'purchase_team' && subPo.status !== 'approved'}
+                                                                                >
+                                                                                    <FileDown className="h-3.5 w-3.5" />
+                                                                                </Button>
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-green-500 hover:text-green-700"
+                                                                                    onClick={(e) => handleDownloadExcel(subPo, e)}
+                                                                                    disabled={(user?.role === 'purchase_team' && subPo.status !== 'approved') || downloadingExcelId === subPo.id}
+                                                                                    title="Download Excel"
+                                                                                >
+                                                                                    {downloadingExcelId === subPo.id ? (
+                                                                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                                    ) : (
+                                                                                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                                                                                    )}
+                                                                                </Button>
+                                                                                <Button
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    className="h-8 w-8 p-0 text-sky-500 hover:text-sky-700 hover:bg-sky-50"
+                                                                                    title="Zoho bills for this PO"
+                                                                                    onClick={(e) => { e.stopPropagation(); setBillPos([{ id: subPo.id, number: subPo.po_number }]); }}
+                                                                                >
+                                                                                    <Receipt className="h-3.5 w-3.5" />
+                                                                                </Button>
+                                                                                {subPo.zoho_sync_status === "synced" ? (
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className="h-8 w-8 p-0 text-emerald-500 hover:text-emerald-600 hover:bg-emerald-50"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            setZohoResultPo({
+                                                                                                po: subPo,
+                                                                                                success: true,
+                                                                                                message: "Purchase Order successfully moved to Zoho Books.",
+                                                                                                zohoPurchaseOrderId: subPo.zoho_purchase_order_id!,
+                                                                                                syncedAt: subPo.zoho_synced_at!
+                                                                                            });
+                                                                                        }}
+                                                                                        title="View Zoho Books Sync Details"
+                                                                                    >
+                                                                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                                                                    </Button>
+                                                                                ) : (
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className={`h-8 w-8 p-0 ${subPo.zoho_sync_status === "failed" ? "text-red-500 hover:text-red-700" : "text-orange-500 hover:text-orange-700"}`}
+                                                                                        onClick={(e) => openZohoConfirm(subPo, e)}
+                                                                                        disabled={zohoSyncingId === subPo.id || !['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase())}
+                                                                                        title={!['approved', 'ordered', 'delivered'].includes(subPo.status?.toLowerCase()) ? "Awaiting Admin approval - sync is available once the PO is approved" : subPo.zoho_sync_status === "failed" ? "Retry Zoho Sync" : "Move to Zoho Books"}
+                                                                                    >
+                                                                                        {zohoSyncingId === subPo.id ? (
+                                                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                                        ) : subPo.zoho_sync_status === "failed" ? (
+                                                                                            <AlertCircle className="h-3.5 w-3.5" />
+                                                                                        ) : (
+                                                                                            <UploadCloud className="h-3.5 w-3.5" />
+                                                                                        )}
+                                                                                    </Button>
+                                                                                )}
+                                                                                <span className="inline-block h-8 w-8 shrink-0" aria-hidden="true" />
+                                                                            </div>
+                                                                        </TableCell>
+                                                                    </TableRow>
+                                                                ))}
+                                                            </React.Fragment>
+                                                        );
+                                                    })
+                                                )}
+                                            </TableBody>
+                                        </Table>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    )}
+                </>)}
             </div>
 
             {/* Delete Confirmation Dialog */}
@@ -2348,6 +2454,7 @@ export default function PurchaseOrders() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+            <PoBillingDrawer pos={billPos} onClose={() => setBillPos(null)} />
         </Layout>
     );
 }

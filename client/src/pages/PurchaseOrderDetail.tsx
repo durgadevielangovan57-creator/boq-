@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useDeferredValue } from "react";
+import { useEffect, useState, useMemo, useDeferredValue, type ReactNode } from "react";
 import { useParams, useLocation } from "wouter";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -66,6 +66,7 @@ import {
 } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import apiFetch from "@/lib/api";
+import { DirectPoApprovalNotice } from "@/components/DirectPoApprovalNotice";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import html2pdf from "html2pdf.js";
@@ -113,6 +114,10 @@ interface PurchaseOrder {
     zoho_purchase_order_id?: string | null;
     zoho_update_pending?: boolean | null;
     zoho_sync_error?: string | null;
+    // Direct PO justification (set when a direct PO is created / edited)
+    direct_po_reason?: string | null;
+    direct_po_budget_status?: string | null;
+    direct_po_flags?: any;
 }
 
 interface PurchaseOrderItem {
@@ -310,9 +315,32 @@ function AddMaterialDialog({ open, onOpenChange, materials, isLoading, onSelect 
     );
 }
 
-export default function PurchaseOrderDetail() {
-    const { id } = useParams();
+// When shown inside the Purchase Orders "Split view" the page is embedded in a pane
+// (no outer Layout, no "Back to List"). Opened as a normal route it renders exactly as before.
+function PoShell({ embedded, children }: { embedded?: boolean; children: ReactNode }) {
+    return embedded ? <>{children}</> : <Layout>{children}</Layout>;
+}
+
+export default function PurchaseOrderDetail({
+    poId,
+    embedded = false,
+    onNavigate,
+    onChanged,
+}: {
+    poId?: string;
+    embedded?: boolean;
+    onNavigate?: (id: string) => void;
+    onChanged?: () => void;
+    params?: any; // passed by the router when used as a route
+} = {}) {
+    const { id: routeId } = useParams();
+    const id = poId ?? routeId;
     const [, setLocation] = useLocation();
+    // Open another PO: inside the split view switch the pane, otherwise go to its page
+    const goToPo = (pid: string) => {
+        if (embedded && onNavigate) onNavigate(pid);
+        else setLocation(`/purchase-orders/${pid}`);
+    };
     const { toast } = useToast();
     const { user } = useAuth();
     const [po, setPo] = useState<PurchaseOrder | null>(null);
@@ -755,6 +783,7 @@ export default function PurchaseOrderDetail() {
                 toast({ title: "Approved", description: "Annexure has been approved. It can now be synced to Zoho Books." });
                 setShowApproveConfirm(false);
                 fetchPODetail();
+                onChanged?.();
             } else {
                 const err = await res.json().catch(() => ({}));
                 toast({ title: "Error", description: err.message || "Failed to process approval", variant: "destructive" });
@@ -801,6 +830,7 @@ export default function PurchaseOrderDetail() {
                 });
                 setShowApprovalDialog(false);
                 fetchPODetail();
+                onChanged?.();
             } else {
                 const err = await res.json().catch(() => ({}));
                 toast({ title: "Error", description: err.message || "Failed to process approval", variant: "destructive" });
@@ -1160,7 +1190,8 @@ export default function PurchaseOrderDetail() {
                 toast({ title: "Success", description: "PO Revised successfully." });
                 setIsReviseMode(false);
                 setShowReviseDialog(false);
-                setLocation(`/purchase-orders/${data.newPo.id}`);
+                onChanged?.();
+                goToPo(data.newPo.id);
             } else {
                 const errData = await res.json().catch(() => ({}));
                 toast({ title: "Cannot revise PO", description: errData.message || "Failed to revise PO", variant: "destructive" });
@@ -1195,23 +1226,23 @@ export default function PurchaseOrderDetail() {
 
     if (loading) {
         return (
-            <Layout>
+            <PoShell embedded={embedded}>
                 <div className="flex flex-col items-center justify-center min-h-[60vh]">
                     <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
                     <p className="text-muted-foreground">Loading PO details...</p>
                 </div>
-            </Layout>
+            </PoShell>
         );
     }
 
     if (!po) {
         return (
-            <Layout>
+            <PoShell embedded={embedded}>
                 <div className="text-center py-10">
                     <h2 className="text-xl font-bold">Annexure not found.</h2>
-                    <Button variant="link" onClick={() => setLocation("/purchase-orders")}>Go back to list</Button>
+                    {!embedded && <Button variant="link" onClick={() => setLocation("/purchase-orders")}>Go back to list</Button>}
                 </div>
-            </Layout>
+            </PoShell>
         );
     }
 
@@ -1245,7 +1276,7 @@ export default function PurchaseOrderDetail() {
     const displayedSubtotal = baseSubtotal;
 
     return (
-        <Layout>
+        <PoShell embedded={embedded}>
             <style dangerouslySetInnerHTML={{
                 __html: `
                 @media print {
@@ -1329,13 +1360,15 @@ export default function PurchaseOrderDetail() {
                 {/* Actions Header */}
                 <div className="flex justify-between items-start gap-4 no-print max-w-[1000px] mx-auto w-full">
                     <div className="space-y-1 shrink-0">
-                        <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => {
-                            if (mode === "approval") setLocation(returnTo || "/po-approvals");
-                            else if (mode === "delivery") setLocation(`/delivery-tracker?projectId=${po?.project_id}`);
-                            else setLocation(`/purchase-orders?projectId=${po?.project_id}`);
-                        }}>
-                            <ChevronLeft className="h-4 w-4 mr-1" /> Back to List
-                        </Button>
+                        {!embedded && (
+                            <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => {
+                                if (mode === "approval") setLocation(returnTo || "/po-approvals");
+                                else if (mode === "delivery") setLocation(`/delivery-tracker?projectId=${po?.project_id}`);
+                                else setLocation(`/purchase-orders?projectId=${po?.project_id}`);
+                            }}>
+                                <ChevronLeft className="h-4 w-4 mr-1" /> Back to List
+                            </Button>
+                        )}
                         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-3">
                             Annexure Detail
                             {getStatusBadge(po.status)}
@@ -1487,7 +1520,7 @@ export default function PurchaseOrderDetail() {
                         <Button size="sm" variant="outline" className="text-blue-700 border-blue-300 hover:bg-blue-100" onClick={() => {
                             if (relatedPos.length > 0) {
                                 // Find the latest one (sorted by created_at DESC in backend)
-                                setLocation(`/purchase-orders/${relatedPos[0].id}`);
+                                goToPo(relatedPos[0].id);
                             } else {
                                 toast({
                                     title: "No other versions found",
@@ -1650,6 +1683,13 @@ export default function PurchaseOrderDetail() {
                                     )}
                                 </div>
                             </div>
+
+                            {/* Direct PO: loud marker + the reason the requester gave (admin must see this) */}
+                            {po?.source === "manual" && (
+                                <div className="mb-6 no-print">
+                                    <DirectPoApprovalNotice info={{ directReason: po.direct_po_reason, directStatus: po.direct_po_budget_status, directFlags: po.direct_po_flags }} />
+                                </div>
+                            )}
 
                             {/* Approval Comments / Revision Reason */}
                             {po?.approval_comments && !(mode === "approval" && po.status === "pending_approval" && (po.source !== "manual" || user?.role === "admin")) && (
@@ -2009,7 +2049,7 @@ export default function PurchaseOrderDetail() {
                                     <div
                                         key={rpo.id}
                                         className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-lg hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group"
-                                        onClick={() => setLocation(`/purchase-orders/${rpo.id}`)}
+                                        onClick={() => goToPo(rpo.id)}
                                     >
                                         <div>
                                             <div className="font-bold text-slate-800 group-hover:text-blue-600 transition-colors">{rpo.po_number}</div>
@@ -2201,6 +2241,6 @@ export default function PurchaseOrderDetail() {
                     </DialogContent>
                 </Dialog>
             </div>
-        </Layout>
+        </PoShell>
     );
 }

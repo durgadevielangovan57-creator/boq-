@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { query } from "./db/client";
 import { authMiddleware, requireRole } from "./middleware";
 import { isManualPoEditable } from "./manual_po_workflow";
+import { checkDirectPoAgainstBudget, type DirectPoCheck } from "./po_budget_tracker";
 
 /**
  * =====================================================================
@@ -57,6 +58,17 @@ async function ensureManualPoSchema() {
         await query(
             `ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS tax_amount DECIMAL(15,2) DEFAULT 0`
         );
+        // Direct-PO justification (additive): why a direct PO was needed although the project has
+        // generated POs, and how its items compared with the BOQ budget when it was saved.
+        await query(
+            `ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS direct_po_reason TEXT`
+        );
+        await query(
+            `ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS direct_po_budget_status TEXT`
+        );
+        await query(
+            `ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS direct_po_flags JSONB`
+        );
         console.log("[manual-po-routes] Manual PO schema columns verified/created");
     } catch (err: any) {
         console.warn(
@@ -66,8 +78,111 @@ async function ensureManualPoSchema() {
     }
 }
 
+/**
+ * Direct POs are only for what the generated POs do NOT cover:
+ *   - a material that is not in the project's BOQ budget            -> allowed
+ *   - a material whose quantity / amount exceeds the budget          -> allowed, reason required
+ *   - a material the generated POs still cover within budget         -> not allowed (use the
+ *     generated PO). An Admin may override, but must give a reason.
+ * Fails OPEN on an unexpected error so a tracking problem can never stop PO creation.
+ */
+async function evaluateDirectPo(
+    req: Request,
+    projectId: string,
+    items: any[],
+    excludePoId?: string | null
+): Promise<{ check: DirectPoCheck | null; reason: string; error?: { code: number; body: any } }> {
+    const reason = String(req.body?.directPoReason ?? "").trim();
+    let check: DirectPoCheck | null = null;
+    try {
+        check = await checkDirectPoAgainstBudget(projectId, items, excludePoId);
+    } catch (e: any) {
+        console.warn("[manual-po-routes] direct PO budget check skipped:", e?.message || e);
+        return { check: null, reason };
+    }
+    const isAdmin = String((req as any).user?.role) === "admin";
+    const covered = check.items.filter((i) => i.status === "within_budget").map((i) => i.item);
+
+    if (check.overall === "within_budget") {
+        if (!isAdmin) {
+            return {
+                check, reason,
+                error: {
+                    code: 409,
+                    body: {
+                        code: "DIRECT_PO_WITHIN_BUDGET",
+                        message:
+                            `A direct PO can only be created for materials that are not in this project's budget or that exceed it. ` +
+                            `Already covered by the generated POs: ${covered.join(", ")}. Please use the generated PO for these, or remove them from this PO.`,
+                        check,
+                    },
+                },
+            };
+        }
+        if (!reason) {
+            return {
+                check, reason,
+                error: {
+                    code: 400,
+                    body: {
+                        code: "DIRECT_PO_REASON_REQUIRED",
+                        message: `These items are already covered by the generated POs (${covered.join(", ")}). Enter the reason for raising a direct PO anyway.`,
+                        check,
+                    },
+                },
+            };
+        }
+    } else if (check.reasonRequired && !reason) {
+        return {
+            check, reason,
+            error: {
+                code: 400,
+                body: {
+                    code: "DIRECT_PO_REASON_REQUIRED",
+                    message:
+                        check.overall === "over_budget"
+                            ? "Some items exceed the project budget. Please enter the reason for this direct PO."
+                            : "Please enter the reason for raising this direct PO (these items are not in the project's generated POs).",
+                    check,
+                },
+            },
+        };
+    }
+    return { check, reason };
+}
+
+async function saveDirectPoJustification(poId: string, check: DirectPoCheck | null, reason: string) {
+    try {
+        await query(
+            `UPDATE purchase_orders
+                SET direct_po_reason = $1, direct_po_budget_status = $2, direct_po_flags = $3::jsonb
+              WHERE id = $4`,
+            [reason || null, check ? check.overall : null, check ? JSON.stringify(check.items) : null, poId]
+        );
+    } catch (e: any) {
+        console.warn("[manual-po-routes] could not save direct PO justification:", e?.message || e);
+    }
+}
+
 export async function registerManualPoRoutes(app: Express) {
     await ensureManualPoSchema();
+
+    // POST /api/manual-purchase-orders/budget-check - Live check of proposed direct PO items against the BOQ budget
+    app.post(
+        "/api/manual-purchase-orders/budget-check",
+        authMiddleware,
+        async (req: Request, res: Response) => {
+            try {
+                const { projectId, items, excludePoId } = req.body || {};
+                if (!projectId) return res.json({ check: null });
+                const check = await checkDirectPoAgainstBudget(String(projectId), Array.isArray(items) ? items : [], excludePoId ? String(excludePoId) : null);
+                res.json({ check, isAdmin: String((req as any).user?.role) === "admin" });
+            } catch (err) {
+                console.error("POST /api/manual-purchase-orders/budget-check error:", err);
+                res.status(500).json({ message: "Failed to check budget" });
+            }
+        }
+    );
 
     // GET /api/manual-purchase-orders/next-number - Generate next PO number
     app.get(
@@ -324,6 +439,12 @@ export async function registerManualPoRoutes(app: Express) {
                     });
                 }
 
+                // Direct POs are only for items outside / over the generated-PO budget.
+                const directEval = await evaluateDirectPo(req, String(projectId), items);
+                if (directEval.error) {
+                    return res.status(directEval.error.code).json(directEval.error.body);
+                }
+
                 // Calculate totals
                 let subtotal = 0;
                 let totalTax = 0;
@@ -392,6 +513,7 @@ export async function registerManualPoRoutes(app: Express) {
                 );
 
                 const poId = poResult.rows[0].id;
+                await saveDirectPoJustification(String(poId), directEval.check, directEval.reason);
 
                 // Insert PO items
                 for (const item of processedItems) {
@@ -487,6 +609,12 @@ export async function registerManualPoRoutes(app: Express) {
                     });
                 }
 
+                // Direct POs are only for items outside / over the generated-PO budget.
+                const directEval = await evaluateDirectPo(req, String(projectId), items || [], String(id));
+                if (directEval.error) {
+                    return res.status(directEval.error.code).json(directEval.error.body);
+                }
+
                 // Calculate totals
                 let subtotal = 0;
                 let totalTax = 0;
@@ -557,6 +685,8 @@ export async function registerManualPoRoutes(app: Express) {
                         message: "This Purchase Order is no longer editable (it was submitted or approved). Please refresh.",
                     });
                 }
+
+                await saveDirectPoJustification(String(id), directEval.check, directEval.reason);
 
                 // Replace items: delete old, insert new
                 await query(`DELETE FROM purchase_order_items WHERE po_id = $1`, [id]);

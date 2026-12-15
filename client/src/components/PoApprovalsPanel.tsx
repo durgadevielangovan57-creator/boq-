@@ -36,6 +36,7 @@ import {
     User,
 } from "lucide-react";
 import apiFetch from "@/lib/api";
+import { DirectPoApprovalNotice } from "@/components/DirectPoApprovalNotice";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -59,6 +60,9 @@ interface ApprovalItem {
     created_at: string;
     status: string;
     source?: string; // 'manual' = direct "Create Purchase Order" PO
+    directReason?: string | null;
+    directStatus?: string | null;
+    directFlags?: any;
 }
 
 type PoApprovalsPanelProps = {
@@ -108,7 +112,10 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                 total_amount: po.total_amount,
                 created_at: po.created_at,
                 status: po.status,
-                source: po.source
+                source: po.source,
+                directReason: po.direct_po_reason,
+                directStatus: po.direct_po_budget_status,
+                directFlags: po.direct_po_flags
             }));
 
             const mappedReqs = (reqData.poRequests || []).map((req: any) => ({
@@ -241,7 +248,7 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                                     </TableRow>
                                 ) : (
                                     filteredApprovals.map((item) => (
-                                        <TableRow key={item.id} className="hover:bg-slate-50/50">
+                                        <TableRow key={item.id} className={item.source === 'manual' ? "bg-amber-50/60 hover:bg-amber-50 border-l-4 border-l-amber-500" : "hover:bg-slate-50/50"}>
                                             <TableCell className="font-bold text-primary">
                                                 {item.po_number}
                                                 {item.type === 'Request' && (
@@ -249,6 +256,9 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                                                 )}
                                                 {item.source === 'manual' && (
                                                     <Badge variant="secondary" className="ml-2 bg-sky-50 text-sky-700 border-sky-200 text-[10px] h-4 px-1">Direct PO</Badge>
+                                                )}
+                                                {item.source === 'manual' && (
+                                                    <DirectPoApprovalNotice compact info={{ directReason: item.directReason, directStatus: item.directStatus, directFlags: item.directFlags }} />
                                                 )}
                                             </TableCell>
                                             <TableCell>
@@ -323,6 +333,9 @@ export default function PoApprovalsPanel({ onActioned, onNavigate, returnPath }:
                                 : `Please provide a reason for rejecting ${selectedItem?.type === 'Annexure' ? 'Annexure' : 'Request'} No. ${selectedItem?.po_number}.`}
                         </DialogDescription>
                     </DialogHeader>
+                    {selectedItem?.source === 'manual' && (
+                        <DirectPoApprovalNotice info={{ directReason: selectedItem.directReason, directStatus: selectedItem.directStatus, directFlags: selectedItem.directFlags }} />
+                    )}
                     <div className="py-4">
                         <Textarea
                             placeholder="Enter your comments here..."

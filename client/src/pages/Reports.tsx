@@ -100,6 +100,8 @@ export default function Reports() {
         endpoint = `/api/reports/dashboard-summary?${qParams.toString()}`;
       } else if (currentReportId === "budget-vs-actual") {
         endpoint = `/api/reports/financial/budget-vs-actual?${qParams.toString()}`;
+      } else if (currentReportId === "project-bills") {
+        endpoint = `/api/reports/financial/project-bills?${qParams.toString()}`;
       } else if (currentReportId === "po-register") {
         endpoint = `/api/reports/procurement/purchase-orders?${qParams.toString()}`;
       } else if (currentReportId === "vendor-spend") {
@@ -173,6 +175,18 @@ export default function Reports() {
   // Column definitions for export and generic tables
   const getActiveReportColumns = (): ColumnDef[] => {
     switch (currentReportId) {
+      case "project-bills":
+        return [
+          { header: "Project Name", key: "project_name" },
+          { header: "Client", key: "client_name" },
+          { header: "Approved PO Amount", key: "approved_po_amount", format: "currency" },
+          { header: "Actual Billed", key: "actual_billed_amount", format: "currency" },
+          { header: "Paid", key: "paid_amount", format: "currency" },
+          { header: "Outstanding", key: "outstanding_amount", format: "currency" },
+          { header: "Unbilled PO Balance", key: "unbilled_po_balance", format: "currency" },
+          { header: "Billed w/o PO", key: "billed_without_po", format: "currency" },
+          { header: "Bills", key: "bill_count", format: "number" },
+        ];
       case "budget-vs-actual":
         return [
           { header: "Project Name", key: "project_name" },
@@ -404,6 +418,18 @@ export default function Reports() {
     const columns = getActiveReportColumns();
 
     let summaryCards: SummaryCardItem[] = [];
+    if (currentReportId === "project-bills") {
+      const t = reportData?.totals;
+      if (t) {
+        summaryCards = [
+          { label: "Approved PO Amount", value: formatCurrency(t.approved_po_amount), subtext: "Committed (approved / ordered / delivered POs)" },
+          { label: "Actual Billed", value: formatCurrency(t.actual_billed_amount), subtext: "Valid Zoho Books bills (excl. draft & void)" },
+          { label: "Paid", value: formatCurrency(t.paid_amount), subtext: "Paid to vendors", color: "text-emerald-600" },
+          { label: "Outstanding", value: formatCurrency(t.outstanding_amount), subtext: "Billed, still payable", color: "text-rose-600" },
+          { label: "Unbilled PO Balance", value: formatCurrency(t.unbilled_po_balance), subtext: "PO commitment not yet billed", color: "text-amber-600" },
+        ];
+      }
+    }
     if (currentReportId === "rate-savings") {
       const totalSaved = reportData?.totalSavings || 0;
       summaryCards = [

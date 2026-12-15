@@ -56,6 +56,15 @@ export const ALL_REPORTS_LIST: ReportItem[] = [
     isPopular: true,
   },
   {
+    id: "project-bills",
+    title: "Project Bills & Expenditure (Zoho Books)",
+    category: "Business & Financial",
+    description: "Actual project expenditure from vendor Bills in Zoho Books: Approved PO, Billed, Paid, Outstanding and Unbilled PO balance per project.",
+    icon: DollarSign,
+    badge: "Actuals",
+    isPopular: true,
+  },
+  {
     id: "monthly-spend",
     title: "Monthly Spending & Cash Flow",
     category: "Business & Financial",
@@ -235,11 +244,10 @@ export function ReportsCatalog({ onSelectReport }: ReportsCatalogProps) {
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all cursor-pointer ${
-                selectedCategory === cat.id
-                  ? "bg-primary text-primary-foreground shadow-sm font-semibold"
-                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all cursor-pointer ${selectedCategory === cat.id
+                ? "bg-primary text-primary-foreground shadow-sm font-semibold"
+                : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
             >
               {cat.label}
             </button>

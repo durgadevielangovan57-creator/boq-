@@ -243,7 +243,7 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                                 <p className="mt-1 text-xs text-muted-foreground flex items-center gap-1">
                                                     <PiggyBank className="h-3.5 w-3.5" />
                                                     {s.deferredAmount > 0 && <>Deferred (not counted above): {inr(s.deferredAmount)}. </>}
-                                                    {s.directPoAmount > 0 && <>{s.directPoCount} direct PO(s) in this project are not tied to a BOQ version: {inr(s.directPoAmount)} (not counted above).</>}
+                                                    {s.directPoAmount > 0 && <>Includes {s.directPoCount} direct PO(s) not generated from the BOQ: {inr(s.directPoAmount)} (already counted above).</>}
                                                 </p>
                                             )}
                                         </div>
@@ -322,7 +322,11 @@ export function PoBudgetDialog({ open, onOpenChange, projectId, projectName }: P
                                                     <TableBody>
                                                         {visiblePos.map((p: any) => (
                                                             <TableRow key={p.id}>
-                                                                <TableCell className="font-medium">{p.poNumber}</TableCell>
+                                                                <TableCell className="font-medium">
+                                                                    {p.poNumber}
+                                                                    {p.isDirect && <Badge variant="outline" className="ml-2 border-amber-400 bg-amber-50 text-amber-800 text-[10px] px-1.5 py-0">Direct PO</Badge>}
+                                                                    {p.isDirect && p.directReason && <div className="text-[11px] font-normal text-amber-800 max-w-[260px] truncate" title={p.directReason}>Reason: {p.directReason}</div>}
+                                                                </TableCell>
                                                                 <TableCell>{p.vendor || "-"}</TableCell>
                                                                 <TableCell><Badge variant="outline" className="capitalize">{String(p.status || "").replace(/_/g, " ")}</Badge></TableCell>
                                                                 <TableCell className="text-right">{p.itemCount}</TableCell>

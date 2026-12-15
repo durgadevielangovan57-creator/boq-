@@ -45,6 +45,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PoApprovalChanges, fetchPoChanges, type PoChangeData } from "@/components/PoChangeLog";
+import { DirectPoApprovalNotice } from "@/components/DirectPoApprovalNotice";
 
 interface ApprovalItem {
     id: string;
@@ -56,6 +57,9 @@ interface ApprovalItem {
     created_at: string;
     status: string;
     source?: string; // 'manual' = direct "Create Purchase Order" PO
+    directReason?: string | null;
+    directStatus?: string | null;
+    directFlags?: any;
 }
 
 export default function POApprovals() {
@@ -103,7 +107,10 @@ export default function POApprovals() {
                 total_amount: po.total_amount,
                 created_at: po.created_at,
                 status: po.status,
-                source: po.source
+                source: po.source,
+                directReason: po.direct_po_reason,
+                directStatus: po.direct_po_budget_status,
+                directFlags: po.direct_po_flags
             }));
 
             const mappedReqs = (reqData.poRequests || []).map((req: any) => ({
@@ -259,7 +266,8 @@ export default function POApprovals() {
         setCheckingId(item.id);
         try {
             const data = await fetchPoChanges(item.id);
-            if (data.has) {
+            // A direct PO is never approved without the Admin seeing its reason / budget flags.
+            if (data.has || item.source === 'manual') {
                 setConfirmChanges(data);
                 setConfirmItem(item);
             } else {
@@ -434,7 +442,7 @@ export default function POApprovals() {
                                     </TableRow>
                                 ) : (
                                     pageItems.map((item) => (
-                                        <TableRow key={item.id} className="hover:bg-slate-50/50">
+                                        <TableRow key={item.id} className={item.source === 'manual' ? "bg-amber-50/60 hover:bg-amber-50 border-l-4 border-l-amber-500" : "hover:bg-slate-50/50"}>
                                             <TableCell className="w-10">
                                                 {statusFilter === "pending_approval" && canAct(item) && (
                                                     <Checkbox
@@ -451,6 +459,9 @@ export default function POApprovals() {
                                                 )}
                                                 {item.source === 'manual' && (
                                                     <Badge variant="secondary" className="ml-2 bg-sky-50 text-sky-700 border-sky-200 text-[10px] h-4 px-1">Direct PO</Badge>
+                                                )}
+                                                {item.source === 'manual' && (
+                                                    <DirectPoApprovalNotice compact info={{ directReason: item.directReason, directStatus: item.directStatus, directFlags: item.directFlags }} />
                                                 )}
                                             </TableCell>
                                             <TableCell>
@@ -540,6 +551,9 @@ export default function POApprovals() {
                                     <span className="font-bold text-primary text-sm">{it.po_number}</span>
                                     <span className="text-xs text-muted-foreground truncate">{it.vendor_name}{it.type === "Annexure" ? ` · ₹${parseFloat(it.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ""}</span>
                                 </div>
+                                {it.source === "manual" && (
+                                    <div className="mb-2"><DirectPoApprovalNotice compact info={{ directReason: it.directReason, directStatus: it.directStatus, directFlags: it.directFlags }} /></div>
+                                )}
                                 {it.type === "Annexure"
                                     ? <PoApprovalChanges poId={it.id} compact previewCount={2} />
                                     : <p className="text-sm text-muted-foreground">PO request.</p>}
@@ -587,11 +601,18 @@ export default function POApprovals() {
                     <DialogHeader>
                         <DialogTitle>Review changes and approve</DialogTitle>
                         <DialogDescription>
-                            {confirmItem?.po_number} has changes. Review them, then press OK to approve.
+                            {confirmItem?.source === 'manual' && confirmChanges?.has === false
+                                ? `${confirmItem?.po_number} is a direct PO. Review the reason below, then press OK to approve.`
+                                : `${confirmItem?.po_number} has changes. Review them, then press OK to approve.`}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="overflow-auto flex-1 pr-1">
-                        {confirmItem && <PoApprovalChanges poId={confirmItem.id} data={confirmChanges} />}
+                        {confirmItem?.source === 'manual' && (
+                            <div className="mb-3">
+                                <DirectPoApprovalNotice info={{ directReason: confirmItem.directReason, directStatus: confirmItem.directStatus, directFlags: confirmItem.directFlags }} />
+                            </div>
+                        )}
+                        {confirmItem && confirmChanges?.has !== false && <PoApprovalChanges poId={confirmItem.id} data={confirmChanges} />}
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setConfirmItem(null)} disabled={isSubmitting}>Cancel</Button>
@@ -614,6 +635,9 @@ export default function POApprovals() {
                                 : `Please provide a reason for rejecting ${selectedItem?.type === 'Annexure' ? 'Annexure' : 'Request'} No. ${selectedItem?.po_number}.`}
                         </DialogDescription>
                     </DialogHeader>
+                    {selectedItem?.source === 'manual' && (
+                        <DirectPoApprovalNotice info={{ directReason: selectedItem.directReason, directStatus: selectedItem.directStatus, directFlags: selectedItem.directFlags }} />
+                    )}
                     <div className="py-4">
                         <Textarea
                             placeholder="Enter your comments here..."

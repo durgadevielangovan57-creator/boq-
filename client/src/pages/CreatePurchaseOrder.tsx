@@ -54,6 +54,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
+import { DirectPoBudgetNotice, type DirectPoCheck } from "@/components/DirectPoBudgetNotice";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
 import { diffPoLines, keyLines, PoLine } from "@/lib/poChanges";
 import {
@@ -315,6 +316,51 @@ export default function CreatePurchaseOrder() {
     // Preview modal state
     const [previewModalOpen, setPreviewModalOpen] = useState<boolean>(false);
 
+    // Direct-PO budget check: direct POs are only for items that are not in / exceed the project budget
+    const [budgetCheck, setBudgetCheck] = useState<DirectPoCheck | null>(null);
+    const [checkIsAdmin, setCheckIsAdmin] = useState<boolean>(false);
+    const [directReason, setDirectReason] = useState<string>("");
+    useEffect(() => {
+        if (isSyncedEdit || !projectId) {
+            setBudgetCheck(null);
+            return;
+        }
+        const lines = items
+            .filter((i) => i.item.trim() && Number(i.qty) > 0)
+            .map((i) => ({
+                materialId: i.materialId || null,
+                item: i.item,
+                description: i.description || null,
+                qty: Number(i.qty) || 0,
+                rate: Number(i.rate) || 0,
+                discountPercent: Number(i.discountPercent) || 0,
+            }));
+        if (lines.length === 0) {
+            setBudgetCheck(null);
+            return;
+        }
+        let cancelled = false;
+        const t = setTimeout(async () => {
+            try {
+                const res = await apiFetch("/api/manual-purchase-orders/budget-check", {
+                    method: "POST",
+                    body: JSON.stringify({ projectId, items: lines, excludePoId: editPoId || undefined }),
+                });
+                if (!res.ok || cancelled) return;
+                const d = await res.json();
+                if (cancelled) return;
+                setBudgetCheck(d.check || null);
+                setCheckIsAdmin(!!d.isAdmin);
+            } catch {
+                /* the server re-checks on save; a failed live check must never block the form */
+            }
+        }, 500);
+        return () => {
+            cancelled = true;
+            clearTimeout(t);
+        };
+    }, [projectId, items, editPoId, isSyncedEdit]);
+
     // Load initial reference data
     useEffect(() => {
         let isMounted = true;
@@ -400,6 +446,7 @@ export default function CreatePurchaseOrder() {
                             return;
                         }
                         setRejectionReason(loadedStatus === "rejected" ? (po.approval_comments || "") : "");
+                        setDirectReason(po.direct_po_reason || "");
                         setIsSyncedEdit(isSyncedApproved);
                         if (isSyncedApproved) {
                             // Remember what is currently on the PO so the "no increase" rule can be checked before saving.
@@ -959,6 +1006,26 @@ export default function CreatePurchaseOrder() {
             return;
         }
 
+        // Direct POs are only for items outside / over the project budget (the server re-checks).
+        if (!isSyncedEdit && budgetCheck) {
+            if (budgetCheck.overall === "within_budget" && !checkIsAdmin) {
+                toast({
+                    title: "Direct PO not allowed for these items",
+                    description: "Some items are already covered by the generated POs within budget. Use the generated PO, or remove those items.",
+                    variant: "destructive",
+                });
+                return;
+            }
+            if (budgetCheck.reasonRequired && !directReason.trim()) {
+                toast({
+                    title: "Reason required",
+                    description: "Enter the reason for raising this direct PO – some items are already in / exceed the project budget.",
+                    variant: "destructive",
+                });
+                return;
+            }
+        }
+
         const payload = {
             poNumber: poNumber.trim(),
             referenceNumber: referenceNumber.trim() || null,
@@ -972,6 +1039,8 @@ export default function CreatePurchaseOrder() {
             paymentTerms,
             deliveryAddress,
             notes,
+            directPoReason: directReason.trim() || null,
+            reason: directReason.trim() || undefined, // also lands in the PO activity log
             items: items.map((itm) => ({
                 materialId: itm.materialId || null,
                 item: itm.item,
@@ -1645,6 +1714,16 @@ export default function CreatePurchaseOrder() {
                         </CardContent>
                     </Card>
                 </div>
+
+                {/* Direct PO vs project budget: only items not in / over the budget are allowed */}
+                {!isSyncedEdit && (
+                    <DirectPoBudgetNotice
+                        check={budgetCheck}
+                        isAdmin={checkIsAdmin}
+                        reason={directReason}
+                        onReasonChange={setDirectReason}
+                    />
+                )}
 
                 {/* Section 2: Items Table (Zoho Books Style) */}
                 <Card className="border-slate-200 shadow-sm overflow-hidden">

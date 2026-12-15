@@ -1,4 +1,5 @@
 import { query } from "./db/client";
+import { checkDirectPoAgainstBudget } from "./po_budget_tracker";
 
 /**
  * =====================================================================
@@ -102,7 +103,7 @@ export async function guardManualPoStatusChange(
             if (po.itemCount === 0) {
                 return { code: 400, message: "Add at least one item before submitting for approval." };
             }
-            return null;
+            return await guardDirectPoBudgetOnSubmit(poId, user);
         }
         case "ordered":
             return current === "approved"
@@ -229,6 +230,54 @@ export async function guardPoApprovedForZohoSync(poId: string): Promise<ManualPo
                     : "A Purchase Order can be synced to Zoho Books only after it is approved by an Admin.",
         };
     } catch {
+        return null;
+    }
+}
+
+/**
+ * Direct POs may only go for approval when they cover items the generated POs do not (not in the
+ * budget, or over it). Re-checked here because the budget can change after the draft was saved,
+ * and because drafts saved before this rule existed carry no reason. Fails open on errors.
+ */
+async function guardDirectPoBudgetOnSubmit(
+    poId: string,
+    user: { role?: string } | undefined
+): Promise<ManualPoGuardError | null> {
+    try {
+        const h = await query(
+            `SELECT project_id::text AS project_id, direct_po_reason FROM purchase_orders WHERE id::text = $1`,
+            [poId]
+        );
+        if (h.rows.length === 0 || !h.rows[0].project_id) return null;
+        const it = await query(
+            `SELECT material_id, item, description, qty, rate, discount_percent AS "discountPercent"
+               FROM purchase_order_items WHERE po_id::text = $1`,
+            [poId]
+        );
+        const check = await checkDirectPoAgainstBudget(
+            h.rows[0].project_id,
+            it.rows.map((r: any) => ({ materialId: r.material_id, item: r.item, description: r.description, qty: r.qty, rate: r.rate, discountPercent: r.discountPercent })),
+            poId
+        );
+        const reason = String(h.rows[0].direct_po_reason ?? "").trim();
+        const covered = check.items.filter((i) => i.status === "within_budget").map((i) => i.item);
+        if (check.overall === "within_budget" && String(user?.role) !== "admin") {
+            return {
+                code: 409,
+                message:
+                    `A direct PO can only be created for materials that are not in this project's budget or that exceed it. ` +
+                    `Already covered by the generated POs: ${covered.join(", ")}.`,
+            };
+        }
+        if (check.reasonRequired && !reason) {
+            return {
+                code: 400,
+                message: "This direct PO touches items already in the project budget. Edit it and enter the reason before submitting for approval.",
+            };
+        }
+        return null;
+    } catch (e: any) {
+        console.warn("[manual-po-workflow] direct PO budget re-check skipped:", e?.message || e);
         return null;
     }
 }

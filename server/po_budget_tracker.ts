@@ -414,7 +414,7 @@ async function loadActiveBudget(projectId: string, versionId: string) {
 }
 
 // ---------------------------------------------------------- the report
-async function buildBudgetReport(projectId: string, versionId: string) {
+async function buildBudgetReport(projectId: string, versionId: string, opts: { excludePoId?: string } = {}) {
     await ensurePoBudgetTables();
     const budget = await loadActiveBudget(projectId, versionId);
     if (!budget) return null;
@@ -448,10 +448,14 @@ async function buildBudgetReport(projectId: string, versionId: string) {
             AND po.po_number NOT LIKE '%-Deferred%'`,
         [projectId]
     );
+    const directIds = new Set<string>();
     for (const d of directLive.rows) {
+        // When a direct PO is being edited, its own current lines must not count against itself.
+        if (opts.excludePoId && String(d.id) === String(opts.excludePoId)) continue;
         if (!family.has(String(d.id))) {
             all.push(d);
             livePos.push(d);
+            directIds.add(String(d.id));
         }
     }
     const deferredPos = all.filter((p) => isDeferred(p) && !["revised", "rejected"].includes(String(p.status || "").toLowerCase()));
@@ -539,22 +543,19 @@ async function buildBudgetReport(projectId: string, versionId: string) {
         const its = liveItems.filter((i: any) => String(i.po_id) === String(p.id));
         return {
             id: p.id, poNumber: p.po_number, vendor: p.vendor_name_x, status: p.status,
+            isDirect: directIds.has(String(p.id)),
+            directReason: directIds.has(String(p.id)) ? (p.direct_po_reason ?? null) : null,
+            directBudgetStatus: directIds.has(String(p.id)) ? (p.direct_po_budget_status ?? null) : null,
             amount: r2(its.reduce((s: number, i: any) => s + num(i.amount), 0)), itemCount: its.length,
             amountWithTax: r2(its.reduce((s: number, i: any) => s + num(i.amount) * gstFactor(i), 0)),
         };
     });
     const deferredAmount = r2(defItems.reduce((s: number, i: any) => s + num(i.amount), 0));
 
-    // direct / manual POs in the same project that are not tied to any BOQ version
-    const direct = await query(
-        `SELECT COALESCE(SUM(po.total),0) AS amt, COUNT(*) AS cnt
-           FROM purchase_orders po
-          WHERE po.project_id::text = $1 AND (po.version_id IS NULL OR po.version_id::text = '')
-            AND COALESCE(to_jsonb(po)->>'source','') = 'manual'
-            AND LOWER(COALESCE(po.status,'')) NOT IN ('revised','rejected')
-            AND po.po_number NOT LIKE '%-Deferred%'`,
-        [projectId]
-    );
+    // Direct / manual POs are counted in the figures above; report how much of that they are.
+    const directPos = perPo.filter((p: any) => p.isDirect);
+    const directPoAmount = r2(directPos.reduce((s: number, p: any) => s + p.amount, 0));
+    const directPoCount = directPos.length;
 
     return {
         projectId, versionId,
@@ -577,12 +578,147 @@ async function buildBudgetReport(projectId: string, versionId: string) {
             qtyOverage: r2(overageLines.reduce((s, l) => s + Math.max(0, l.qtyEffect), 0)),
             rateOverage: r2(overageLines.reduce((s, l) => s + Math.max(0, l.rateEffect), 0)),
             deferredAmount,
-            // Direct POs are now counted in the budget above, so nothing is left "not counted".
-            directPoAmount: 0,
-            directPoCount: 0,
+            // Direct POs ARE counted in the budget above; these figures show their share of it.
+            directPoAmount,
+            directPoCount,
         },
         lines,
         pos: perPo.sort((a, b) => b.amount - a.amount),
+    };
+}
+
+// ------------------------------------------------- direct PO budget check
+export type DirectPoItemStatus = "not_in_budget" | "exceeds_budget" | "within_budget";
+export interface DirectPoItemCheck {
+    key: string;
+    item: string;
+    status: DirectPoItemStatus;
+    requestedQty: number;
+    budgetQty: number;
+    usedQty: number;
+    remainingQty: number;
+    requestedAmount: number;
+    budgetAmount: number;
+    usedAmount: number;
+    remainingAmount: number;
+}
+export interface DirectPoCheck {
+    hasBudget: boolean;
+    versionId: string | null;
+    versionNumber: string | null;
+    items: DirectPoItemCheck[];
+    /** (a reason is required for every direct PO)
+     *  within_budget  : at least one item is already covered by the generated POs -> direct PO not allowed
+     *  over_budget    : every flagged item is over what the generated POs allow     -> allowed, reason required
+     *  not_in_budget  : none of the items are in the project's generated POs         -> allowed
+     *  no_budget      : the project has no generated POs at all                      -> allowed */
+    overall: "within_budget" | "over_budget" | "not_in_budget" | "no_budget";
+    reasonRequired: boolean;
+}
+
+/**
+ * Compares the lines of a (proposed) direct PO with the project's active BOQ budget
+ * (the latest version that has generated POs - the one the Budget dialog opens on).
+ * Pass `excludePoId` when editing so the PO's own saved lines are not counted twice.
+ */
+export async function checkDirectPoAgainstBudget(
+    projectId: string,
+    rawItems: Array<{ materialId?: any; item?: any; description?: any; qty?: any; rate?: any; discountPercent?: any }>,
+    excludePoId?: string | null
+): Promise<DirectPoCheck> {
+    const rows = (rawItems || []).map((i) => {
+        const qty = num(i.qty);
+        const rate = num(i.rate);
+        const disc = num(i.discountPercent);
+        return {
+            material_id: i.materialId ?? null,
+            item: String(i.item ?? ""),
+            description: i.description ?? null,
+            qty,
+            amount: r2(qty * rate * (1 - disc / 100)),
+        };
+    });
+
+    const empty = (hasBudget: boolean): DirectPoCheck => ({
+        hasBudget, versionId: null, versionNumber: null, items: [],
+        overall: hasBudget ? "not_in_budget" : "no_budget", reasonRequired: true,
+    });
+
+    await ensurePoBudgetTables();
+    const ver = await query(
+        `SELECT po.version_id::text AS version_id, MAX(po.version_number::text) AS version_number
+           FROM purchase_orders po
+          WHERE po.project_id::text = $1 AND po.version_id IS NOT NULL AND po.version_id::text <> ''
+          GROUP BY po.version_id::text
+          ORDER BY MAX(po.created_at) DESC LIMIT 1`,
+        [projectId]
+    );
+
+    // Aggregate the proposed lines the same way the budget does (one line per material key).
+    const wanted = new Map<string, { key: string; item: string; qty: number; amount: number }>();
+    for (const r of rows) {
+        const key = itemKey(r);
+        const cur = wanted.get(key);
+        if (cur) { cur.qty += r.qty; cur.amount = r2(cur.amount + r.amount); }
+        else wanted.set(key, { key, item: r.item, qty: r.qty, amount: r.amount });
+    }
+
+    if (ver.rows.length === 0) {
+        const base = empty(false);
+        base.items = Array.from(wanted.values()).map((w) => ({
+            key: w.key, item: w.item, status: "not_in_budget" as const,
+            requestedQty: w.qty, budgetQty: 0, usedQty: 0, remainingQty: 0,
+            requestedAmount: w.amount, budgetAmount: 0, usedAmount: 0, remainingAmount: 0,
+        }));
+        base.reasonRequired = base.items.length > 0;
+        return base;
+    }
+
+    const versionId = String(ver.rows[0].version_id);
+    const report = await buildBudgetReport(projectId, versionId, { excludePoId: excludePoId || undefined });
+    if (!report) return empty(false);
+
+    const byKey = new Map<string, any>(report.lines.map((l: any) => [l.key, l]));
+    // Fallback for free-typed direct lines that carry no material id: match on the item name alone.
+    const byName = new Map<string, any>();
+    for (const l of report.lines as any[]) {
+        if (l.budgetQty > 0 && !byName.has(norm(l.item))) byName.set(norm(l.item), l);
+    }
+
+    const items: DirectPoItemCheck[] = [];
+    for (const w of Array.from(wanted.values())) {
+        const line = byKey.get(w.key) ?? byName.get(norm(w.item));
+        const inBudget = !!line && num(line.budgetQty) > 0;
+        if (!inBudget) {
+            items.push({
+                key: w.key, item: w.item, status: "not_in_budget",
+                requestedQty: w.qty, budgetQty: 0, usedQty: line ? num(line.usedQty) : 0, remainingQty: 0,
+                requestedAmount: w.amount, budgetAmount: 0, usedAmount: line ? num(line.usedAmount) : 0, remainingAmount: 0,
+            });
+            continue;
+        }
+        const remainingQty = r2(num(line.budgetQty) - num(line.usedQty));
+        const remainingAmount = r2(num(line.budgetAmount) - num(line.usedAmount));
+        const exceedsQty = w.qty > Math.max(0, remainingQty) + 0.0005;
+        const exceedsAmt = w.amount > Math.max(0, remainingAmount) + 0.5;
+        items.push({
+            key: w.key, item: w.item, status: exceedsQty || exceedsAmt ? "exceeds_budget" : "within_budget",
+            requestedQty: w.qty, budgetQty: num(line.budgetQty), usedQty: num(line.usedQty), remainingQty,
+            requestedAmount: w.amount, budgetAmount: num(line.budgetAmount), usedAmount: num(line.usedAmount), remainingAmount,
+        });
+    }
+
+    const anyWithin = items.some((i) => i.status === "within_budget");
+    const anyOver = items.some((i) => i.status === "exceeds_budget");
+    const overall: DirectPoCheck["overall"] = anyWithin ? "within_budget" : anyOver ? "over_budget" : "not_in_budget";
+    return {
+        hasBudget: true,
+        versionId,
+        versionNumber: report.versionNumber != null ? String(report.versionNumber) : null,
+        items,
+        overall,
+        // Every direct PO must say why it was raised outside the generated POs.
+        reasonRequired: items.length > 0,
     };
 }
 
