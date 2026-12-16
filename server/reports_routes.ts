@@ -1,224 +1,270 @@
 import type { Express, Request, Response } from "express";
 import { query } from "./db/client";
 import { authMiddleware, requireRole } from "./middleware";
+import {
+  getZohoOrgCapabilities,
+  resolveReportDateWindow,
+  runZohoReport,
+  ZohoReportError,
+} from "./zoho/reports_service";
+
+const COMMITTED_PO_STATUSES_SQL = `('approved', 'ordered', 'delivered')`;
 
 /**
- * Builds SQL condition for date filtering safely.
- * Uses created_at which contains the true chronological timestamps of system activities.
- * Supports:
- * - Specific months: "month_2026-10", "2026-10", "month_2026-09", etc.
- * - Specific years: "year_2026", "2026", "year_2025", "2025", etc.
- * - Presets: "today", "yesterday", "7days", "this_week", "30days", "this_month", "last_month", "last3months", "90days", "last6months", "this_year", "last_year", "all"
- * - Custom ranges: startDate / endDate
+ * Builds SQL condition for date filtering safely using the unified Indian FY
+ * (April–March) and preset date resolver.
  */
 function getDateCondition(
   column: string,
   dateRange?: string,
   startDate?: string,
   endDate?: string,
+  financialYear?: string,
   paramStartIndex = 1
 ): { condition: string; params: any[]; nextIndex: number } {
-  const params: any[] = [];
-  let nextIndex = paramStartIndex;
-
   const range = (dateRange || "").trim().toLowerCase();
-
-  // 1. Custom Date Range (Explicit startDate or endDate takes precedence)
-  if (range === "custom" || startDate || endDate) {
-    let cond = "";
-    if (startDate) {
-      cond += ` AND ${column} >= $${nextIndex}::timestamp`;
-      params.push(startDate);
-      nextIndex++;
-    }
-    if (endDate) {
-      cond += ` AND ${column} < ($${nextIndex}::date + INTERVAL '1 day')`;
-      params.push(endDate);
-      nextIndex++;
-    }
-    if (cond) {
-      return { condition: cond, params, nextIndex };
-    }
+  if (range === "all" && !startDate && !endDate && (!financialYear || financialYear === "all")) {
+    return { condition: "", params: [], nextIndex: paramStartIndex };
   }
 
-  // 2. Specific Month: e.g. "month_2026-10", "2026-10", "2026_10"
-  const monthMatch = range.match(/^(?:month_)?(\d{4})[-_](\d{1,2})$/);
-  if (monthMatch) {
-    const y = monthMatch[1];
-    const m = monthMatch[2].padStart(2, "0");
-    const firstDay = `${y}-${m}-01`;
-    params.push(firstDay);
-    const cond = ` AND ${column} >= $${nextIndex}::date AND ${column} < ($${nextIndex}::date + INTERVAL '1 month')`;
-    nextIndex++;
-    return { condition: cond, params, nextIndex };
-  }
+  const dw = resolveReportDateWindow(dateRange, startDate, endDate, financialYear);
+  const params = [dw.fromDate, dw.toDate];
+  const cond = ` AND ${column} >= $${paramStartIndex}::date AND ${column} < ($${paramStartIndex + 1}::date + INTERVAL '1 day')`;
+  return { condition: cond, params, nextIndex: paramStartIndex + 2 };
+}
 
-  // 3. Specific Year: e.g. "year_2026", "2026", "year_2025"
-  const yearMatch = range.match(/^(?:year_)?(\d{4})$/);
-  if (yearMatch) {
-    const y = yearMatch[1];
-    const firstDay = `${y}-01-01`;
-    params.push(firstDay);
-    const cond = ` AND ${column} >= $${nextIndex}::date AND ${column} < ($${nextIndex}::date + INTERVAL '1 year')`;
-    nextIndex++;
-    return { condition: cond, params, nextIndex };
-  }
-
-  // 4. Standard Relative Presets
-  if (range === "today") {
-    return { condition: ` AND ${column} >= CURRENT_DATE`, params: [], nextIndex };
-  }
-  if (range === "yesterday") {
-    return {
-      condition: ` AND ${column} >= CURRENT_DATE - INTERVAL '1 day' AND ${column} < CURRENT_DATE`,
-      params: [],
-      nextIndex,
-    };
-  }
-  if (range === "7days" || range === "this_week") {
-    return { condition: ` AND ${column} >= CURRENT_DATE - INTERVAL '7 days'`, params: [], nextIndex };
-  }
-  if (range === "30days") {
-    return { condition: ` AND ${column} >= CURRENT_DATE - INTERVAL '30 days'`, params: [], nextIndex };
-  }
-  if (range === "this_month") {
-    return { condition: ` AND ${column} >= DATE_TRUNC('month', CURRENT_DATE)`, params: [], nextIndex };
-  }
-  if (range === "last_month") {
-    return {
-      condition: ` AND ${column} >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '1 month') AND ${column} < DATE_TRUNC('month', CURRENT_DATE)`,
-      params: [],
-      nextIndex,
-    };
-  }
-  if (range === "last3months" || range === "90days") {
-    return { condition: ` AND ${column} >= CURRENT_DATE - INTERVAL '3 months'`, params: [], nextIndex };
-  }
-  if (range === "last6months") {
-    return { condition: ` AND ${column} >= CURRENT_DATE - INTERVAL '6 months'`, params: [], nextIndex };
-  }
-  if (range === "this_year") {
-    return { condition: ` AND ${column} >= DATE_TRUNC('year', CURRENT_DATE)`, params: [], nextIndex };
-  }
-  if (range === "last_year") {
-    return {
-      condition: ` AND ${column} >= DATE_TRUNC('year', CURRENT_DATE - INTERVAL '1 year') AND ${column} < DATE_TRUNC('year', CURRENT_DATE)`,
-      params: [],
-      nextIndex,
-    };
-  }
-
-  // Default: "all" or unrecognized -> All Time (no date restriction)
-  return { condition: "", params: [], nextIndex };
+function parsePagination(q: Record<string, string>) {
+  const exportAll = q.export === "all" || q.exportAll === "true" || q.exportAll === "1";
+  const page = Math.max(1, parseInt(q.page || "1", 10) || 1);
+  const pageSize = exportAll
+    ? 5000
+    : Math.min(200, Math.max(5, parseInt(q.pageSize || q.limit || "25", 10) || 25));
+  const offset = exportAll ? 0 : (page - 1) * pageSize;
+  return { exportAll, page, pageSize, offset };
 }
 
 export async function registerReportsRoutes(app: Express) {
   console.log("[reports] Registering Reports routes (Admin & Software Team)...");
 
-  // 1. Filter Options (Projects, Vendors, Categories, Statuses)
-  app.get("/api/reports/filters", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const [projectsRes, vendorsRes, categoriesRes] = await Promise.all([
-        query(`SELECT id, name, client, status FROM boq_projects ORDER BY name ASC`),
-        query(`SELECT id, name, city, vendor_category FROM shops ORDER BY name ASC`),
-        query(`SELECT DISTINCT category FROM materials WHERE category IS NOT NULL AND category != '' ORDER BY category ASC`)
-      ]);
+  // 1. Filter Options (BOQ Projects, Local Vendors, Categories, Statuses + Financial Years)
+  app.get(
+    "/api/reports/filters",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (_req: Request, res: Response) => {
+      try {
+        const [projectsRes, vendorsRes, categoriesRes] = await Promise.all([
+          query(`SELECT id, name, client, status FROM boq_projects ORDER BY name ASC`),
+          query(`SELECT id, name, city, vendor_category FROM shops ORDER BY name ASC`),
+          query(
+            `SELECT DISTINCT category FROM materials WHERE category IS NOT NULL AND category != '' ORDER BY category ASC`
+          ),
+        ]);
 
-      const statuses = [
-        { id: "draft", label: "Draft" },
-        { id: "pending_approval", label: "Pending Approval" },
-        { id: "approved", label: "Approved" },
-        { id: "ordered", label: "Ordered" },
-        { id: "delivered", label: "Delivered" },
-        { id: "rejected", label: "Rejected" },
-      ];
+        const statuses = [
+          { id: "draft", label: "Draft" },
+          { id: "pending_approval", label: "Pending Approval" },
+          { id: "approved", label: "Approved" },
+          { id: "ordered", label: "Ordered" },
+          { id: "delivered", label: "Delivered" },
+          { id: "revised", label: "Revised (Superseded)" },
+          { id: "rejected", label: "Rejected" },
+        ];
 
-      res.json({
-        projects: projectsRes.rows,
-        vendors: vendorsRes.rows,
-        categories: categoriesRes.rows.map(r => r.category),
-        statuses,
-      });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/filters error:", err);
-      res.status(500).json({ error: "Failed to load report filters", details: err.message });
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = now.getMonth() + 1;
+        const curFyStart = m >= 4 ? y : y - 1;
+        const financialYears = [0, 1, 2, 3].map((offset) => {
+          const sy = curFyStart - offset;
+          return {
+            id: `${sy}-${sy + 1}`,
+            label: `FY ${sy}-${String(sy + 1).slice(2)} (Apr ${sy} – Mar ${sy + 1})`,
+          };
+        });
+
+        res.json({
+          projects: projectsRes.rows,
+          vendors: vendorsRes.rows,
+          categories: categoriesRes.rows.map((r) => r.category),
+          statuses,
+          financialYears,
+        });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/filters error:", err);
+        res.status(500).json({ error: "Failed to load report filters", details: err.message });
+      }
     }
-  });
+  );
 
-  // 2. Executive Dashboard Summary
-  app.get("/api/reports/dashboard-summary", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { dateRange = "last3months", startDate, endDate, projectId, vendorId } = req.query as Record<string, string>;
-
-      // 1. KPI query parameters and filters
-      const kpiParams: any[] = [];
-      let bpProjectFilter = "";
-      if (projectId && projectId !== "all") {
-        kpiParams.push(projectId);
-        bpProjectFilter = ` WHERE id = $${kpiParams.length}`;
+  // 1b. Zoho Books Organization Capabilities & Master Lists (Customers, Vendors, Items, Branches)
+  app.get(
+    "/api/reports/zoho/capabilities",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const refresh = req.query.refresh === "1" || req.query.fresh === "1";
+        const caps = await getZohoOrgCapabilities(refresh);
+        res.json(caps);
+      } catch (err: any) {
+        if (err instanceof ZohoReportError) {
+          return res.status(err.status).json({ error: err.message, code: err.code });
+        }
+        console.error("[reports] /api/reports/zoho/capabilities error:", err);
+        res.status(500).json({ error: "Failed to check Zoho Books capabilities" });
       }
+    }
+  );
 
-      const dateFilterKpi = getDateCondition("po.created_at", dateRange, startDate, endDate, kpiParams.length + 1);
-      kpiParams.push(...dateFilterKpi.params);
-
-      let poProjectFilterKpi = "";
-      if (projectId && projectId !== "all") {
-        kpiParams.push(projectId);
-        poProjectFilterKpi = ` AND po.project_id = $${kpiParams.length}`;
+  // 1c. Unified Zoho Books Report Endpoint (Business Overview, Sales, Purchases, AR, AP, GST/Tax, Inventory, Accountant, Activity)
+  app.get(
+    "/api/reports/zoho/:reportId",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const q = req.query as Record<string, string>;
+        const { exportAll, page, pageSize } = parsePagination(q);
+        const result = await runZohoReport(String(req.params.reportId), {
+          dateRange: q.dateRange,
+          startDate: q.startDate,
+          endDate: q.endDate,
+          financialYear: q.financialYear,
+          customerId: q.customerId,
+          vendorId: q.vendorId,
+          projectId: q.projectId,
+          itemId: q.itemId,
+          status: q.status,
+          gstType: q.gstType,
+          branchId: q.branchId,
+          search: q.search,
+          sortBy: q.sortBy,
+          sortDir: q.sortDir === "asc" ? "asc" : q.sortDir === "desc" ? "desc" : undefined,
+          page,
+          pageSize,
+          exportAll,
+          refresh: q.refresh === "1" || q.fresh === "1",
+        });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof ZohoReportError) {
+          return res.status(err.status).json({ error: err.message, code: err.code });
+        }
+        console.error(`[reports] /api/reports/zoho/${req.params.reportId} error:`, err?.message || err);
+        res.status(500).json({ error: "Failed to load report from Zoho Books", details: err?.message });
       }
+    }
+  );
 
-      let poVendorFilterKpi = "";
-      if (vendorId && vendorId !== "all") {
-        kpiParams.push(vendorId);
-        poVendorFilterKpi = ` AND po.vendor_id = $${kpiParams.length}`;
-      }
+  // 2. Executive Dashboard Summary (Clarified: PO Commitments vs Actual Zoho Bills, excluding revised/rejected/draft from committed totals)
+  app.get(
+    "/api/reports/dashboard-summary",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const {
+          dateRange = "this_fy",
+          startDate,
+          endDate,
+          financialYear,
+          projectId,
+          vendorId,
+        } = req.query as Record<string, string>;
 
-      // 2. Sub-chart parameters and filters (for monthly, status, top lists)
-      const subParams: any[] = [];
-      const dateFilterSub = getDateCondition("po.created_at", dateRange, startDate, endDate, 1);
-      subParams.push(...dateFilterSub.params);
+        const kpiParams: any[] = [];
+        let bpProjectFilter = "";
+        if (projectId && projectId !== "all") {
+          kpiParams.push(projectId);
+          bpProjectFilter = ` WHERE id = $${kpiParams.length}`;
+        }
 
-      let poProjectFilterSub = "";
-      if (projectId && projectId !== "all") {
-        subParams.push(projectId);
-        poProjectFilterSub = ` AND po.project_id = $${subParams.length}`;
-      }
+        const poDateCol = `COALESCE(po.po_date::timestamp, po.created_at)`;
+        const dateFilterKpi = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, kpiParams.length + 1);
+        kpiParams.push(...dateFilterKpi.params);
 
-      let poVendorFilterSub = "";
-      if (vendorId && vendorId !== "all") {
-        subParams.push(vendorId);
-        poVendorFilterSub = ` AND po.vendor_id = $${subParams.length}`;
-      }
+        let poProjectFilterKpi = "";
+        if (projectId && projectId !== "all") {
+          kpiParams.push(projectId);
+          poProjectFilterKpi = ` AND po.project_id = $${kpiParams.length}`;
+        }
 
-      // High-level aggregates
-      const [kpiRes, monthlyRes, poStatusRes, topVendorsRes, topProjectsRes, exceedRes] = await Promise.all([
-        query(`
+        let poVendorFilterKpi = "";
+        if (vendorId && vendorId !== "all") {
+          kpiParams.push(vendorId);
+          poVendorFilterKpi = ` AND po.vendor_id = $${kpiParams.length}`;
+        }
+
+        // Sub-charts parameters
+        const subParams: any[] = [];
+        const dateFilterSub = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, 1);
+        subParams.push(...dateFilterSub.params);
+
+        let poProjectFilterSub = "";
+        if (projectId && projectId !== "all") {
+          subParams.push(projectId);
+          poProjectFilterSub = ` AND po.project_id = $${subParams.length}`;
+        }
+
+        let poVendorFilterSub = "";
+        if (vendorId && vendorId !== "all") {
+          subParams.push(vendorId);
+          poVendorFilterSub = ` AND po.vendor_id = $${subParams.length}`;
+        }
+
+        const billParams: any[] = [];
+        const billDateFilter = getDateCondition("b.bill_date", dateRange, startDate, endDate, financialYear, 1);
+        billParams.push(...billDateFilter.params);
+
+        const [kpiRes, billKpiRes, monthlyRes, poStatusRes, topVendorsRes, topProjectsRes] = await Promise.all([
+          query(
+            `
           SELECT 
             (SELECT COUNT(*) FROM boq_projects ${bpProjectFilter}) as total_projects,
             (SELECT COUNT(*) FROM boq_projects ${bpProjectFilter ? bpProjectFilter + " AND" : "WHERE"} LOWER(status) NOT IN ('completed', 'cancelled', 'trash')) as active_projects,
             (SELECT COALESCE(SUM(NULLIF(regexp_replace(budget, '[^0-9.]', '', 'g'), '')::numeric), 0) FROM boq_projects ${bpProjectFilter}) as total_budget,
-            (SELECT COUNT(*) FROM purchase_orders po WHERE 1=1 ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as filtered_po_count,
-            (SELECT COALESCE(SUM(po.total), 0) FROM purchase_orders po WHERE 1=1 ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as filtered_po_total,
-            (SELECT COALESCE(SUM(po.total), 0) FROM purchase_orders po WHERE po.status = 'delivered' ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as delivered_po_total,
-            (SELECT COUNT(DISTINCT po.vendor_id) FROM purchase_orders po WHERE 1=1 ${dateFilterKpi.condition} ${poProjectFilterKpi}) as total_vendors,
+            (SELECT COUNT(*) FROM purchase_orders po WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as filtered_po_count,
+            (SELECT COALESCE(SUM(po.total), 0) FROM purchase_orders po WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as filtered_po_total,
+            (SELECT COALESCE(SUM(po.total), 0) FROM purchase_orders po WHERE LOWER(COALESCE(po.status,'')) = 'delivered' ${dateFilterKpi.condition} ${poProjectFilterKpi} ${poVendorFilterKpi}) as delivered_po_total,
+            (SELECT COUNT(DISTINCT po.vendor_id) FROM purchase_orders po WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} ${dateFilterKpi.condition} ${poProjectFilterKpi}) as total_vendors,
             (SELECT COUNT(*) FROM materials) as total_materials,
             (SELECT COUNT(*) FROM proposals) as total_proposals
-        `, kpiParams),
+        `,
+            kpiParams
+          ),
 
-        // Monthly Spend Trend
-        query(`
+          query(
+            `
+          SELECT
+            COUNT(DISTINCT b.id)::int as bill_count,
+            COALESCE(SUM(al.amount_total), 0) as billed_total,
+            COALESCE(SUM(al.amount_paid), 0) as paid_total,
+            COALESCE(SUM(al.amount_outstanding), 0) as outstanding_total
+          FROM zoho_bills b
+          JOIN zoho_bill_allocations al ON al.bill_id = b.id
+          WHERE b.counts_as_billed = TRUE ${billDateFilter.condition}
+        `,
+            billParams
+          ).catch(() => ({ rows: [{ bill_count: 0, billed_total: 0, paid_total: 0, outstanding_total: 0 }] })),
+
+          query(
+            `
           SELECT 
-            TO_CHAR(po.created_at, 'YYYY-MM') as month,
+            TO_CHAR(${poDateCol}, 'YYYY-MM') as month,
             COUNT(*) as po_count,
             COALESCE(SUM(po.total), 0) as amount
           FROM purchase_orders po
-          WHERE 1=1 ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
-          GROUP BY TO_CHAR(po.created_at, 'YYYY-MM')
+          WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL}
+            ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
+          GROUP BY TO_CHAR(${poDateCol}, 'YYYY-MM')
           ORDER BY month ASC
-        `, subParams),
+        `,
+            subParams
+          ),
 
-        // PO Status distribution
-        query(`
+          query(
+            `
           SELECT 
             COALESCE(po.status, 'draft') as status,
             COUNT(*) as count,
@@ -227,73 +273,91 @@ export async function registerReportsRoutes(app: Express) {
           WHERE 1=1 ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
           GROUP BY COALESCE(po.status, 'draft')
           ORDER BY total_amount DESC
-        `, subParams),
+        `,
+            subParams
+          ),
 
-        // Top 5 Vendors by Spend
-        query(`
+          query(
+            `
           SELECT 
             po.vendor_name,
             COUNT(*) as po_count,
             COALESCE(SUM(po.total), 0) as total_spend
           FROM purchase_orders po
-          WHERE po.vendor_name IS NOT NULL AND po.vendor_name != ''
-          ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
+          WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL}
+            AND po.vendor_name IS NOT NULL AND po.vendor_name != ''
+            ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
           GROUP BY po.vendor_name
           ORDER BY total_spend DESC
           LIMIT 5
-        `, subParams),
+        `,
+            subParams
+          ),
 
-        // Top 5 Projects by Spend
-        query(`
+          query(
+            `
           SELECT 
             COALESCE(p.name, po.project_name, 'Unknown Project') as project_name,
             COUNT(po.id) as po_count,
             COALESCE(SUM(po.total), 0) as total_spend
           FROM purchase_orders po
           LEFT JOIN boq_projects p ON p.id = po.project_id
-          WHERE 1=1 ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
+          WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL}
+            ${dateFilterSub.condition} ${poProjectFilterSub} ${poVendorFilterSub}
           GROUP BY COALESCE(p.name, po.project_name, 'Unknown Project')
           ORDER BY total_spend DESC
           LIMIT 5
-        `, subParams),
+        `,
+            subParams
+          ),
+        ]);
 
-        // Budget exceed logs table removed
-        Promise.resolve({ rows: [{ exceed_count: 0, total_exceeded: 0 }] })
-      ]);
-
-      res.json({
-        kpis: kpiRes.rows[0],
-        monthlySpend: monthlyRes.rows,
-        poStatusDistribution: poStatusRes.rows,
-        topVendors: topVendorsRes.rows,
-        topProjects: topProjectsRes.rows,
-        budgetExceedSummary: exceedRes.rows[0]
-      });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/dashboard-summary error:", err);
-      res.status(500).json({ error: "Failed to generate dashboard summary", details: err.message });
+        res.json({
+          kpis: {
+            ...kpiRes.rows[0],
+            ...(billKpiRes.rows[0] || {}),
+          },
+          monthlySpend: monthlyRes.rows,
+          poStatusDistribution: poStatusRes.rows,
+          topVendors: topVendorsRes.rows,
+          topProjects: topProjectsRes.rows,
+          budgetExceedSummary: { exceed_count: 0, total_exceeded: 0 },
+        });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/dashboard-summary error:", err);
+        res.status(500).json({ error: "Failed to generate dashboard summary", details: err.message });
+      }
     }
-  });
+  );
 
-  // 3. Budget vs Actual Spend Report
-  app.get("/api/reports/financial/budget-vs-actual", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { projectId, search, dateRange, startDate, endDate } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("po.created_at", dateRange, startDate, endDate, 1);
-      
-      let whereClause = "WHERE 1=1";
-      const params = [...dateFilter.params];
+  // 3. Budget vs Actual Spend Report (Excludes revised/draft/rejected POs; includes actual Zoho Billed spend)
+  app.get(
+    "/api/reports/financial/budget-vs-actual",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { projectId, search, dateRange, startDate, endDate, financialYear } =
+          req.query as Record<string, string>;
+        const poDateCol = `COALESCE(po.po_date::timestamp, po.created_at)`;
+        const dateFilter = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, 1);
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND p.id = $${params.length + 1}`;
-        params.push(projectId);
-      }
-      if (search) {
-        whereClause += ` AND (p.name ILIKE $${params.length + 1} OR p.client ILIKE $${params.length + 1})`;
-        params.push(`%${search}%`);
-      }
+        let whereClause = "WHERE 1=1";
+        const params = [...dateFilter.params];
 
-      const sql = `
+        const billDateFilter = getDateCondition("b.bill_date", dateRange, startDate, endDate, financialYear, params.length + 1);
+        params.push(...billDateFilter.params);
+
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND p.id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+        if (search) {
+          whereClause += ` AND (p.name ILIKE $${params.length + 1} OR p.client ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
+
+        const sql = `
         SELECT 
           p.id,
           p.name as project_name,
@@ -306,6 +370,7 @@ export async function registerReportsRoutes(app: Express) {
           COALESCE(po_agg.po_count, 0) as po_count,
           COALESCE(po_agg.delivered_spend, 0) as delivered_spend,
           COALESCE(po_agg.pending_spend, 0) as pending_spend,
+          COALESCE(bill_agg.actual_billed, 0) as actual_billed_amount,
           0 as exceed_count,
           0 as total_exceeded,
           (COALESCE(NULLIF(regexp_replace(p.budget, '[^0-9.]', '', 'g'), '')::numeric, 0) - COALESCE(po_agg.actual_po_spend, 0)) as variance_amount,
@@ -320,61 +385,92 @@ export async function registerReportsRoutes(app: Express) {
             po.project_id,
             SUM(po.total) as actual_po_spend,
             COUNT(po.id) as po_count,
-            SUM(CASE WHEN po.status = 'delivered' THEN po.total ELSE 0 END) as delivered_spend,
-            SUM(CASE WHEN po.status != 'delivered' AND po.status != 'rejected' THEN po.total ELSE 0 END) as pending_spend
+            SUM(CASE WHEN LOWER(COALESCE(po.status,'')) = 'delivered' THEN po.total ELSE 0 END) as delivered_spend,
+            SUM(CASE WHEN LOWER(COALESCE(po.status,'')) IN ('approved', 'ordered') THEN po.total ELSE 0 END) as pending_spend
           FROM purchase_orders po
-          WHERE 1=1 ${dateFilter.condition}
+          WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} ${dateFilter.condition}
           GROUP BY po.project_id
         ) po_agg ON po_agg.project_id = p.id
+        LEFT JOIN (
+          SELECT
+            al.project_id,
+            SUM(al.amount_total) as actual_billed
+          FROM zoho_bill_allocations al
+          JOIN zoho_bills b ON b.id = al.bill_id AND b.counts_as_billed = TRUE
+          WHERE al.project_id IS NOT NULL ${billDateFilter.condition}
+          GROUP BY al.project_id
+        ) bill_agg ON bill_agg.project_id = p.id
         ${whereClause}
         ORDER BY actual_po_spend DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/financial/budget-vs-actual error:", err);
-      res.status(500).json({ error: "Failed to generate Budget vs Actual report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/financial/budget-vs-actual error:", err);
+        res.status(500).json({ error: "Failed to generate Budget vs Actual report", details: err.message });
+      }
     }
-  });
+  );
 
-  // 4. Purchase Orders Register & Detailed Report
-  app.get("/api/reports/procurement/purchase-orders", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const {
-        dateRange = "last3months",
-        startDate,
-        endDate,
-        projectId,
-        vendorId,
-        status,
-        search,
-        limit = "500",
-        offset = "0"
-      } = req.query as Record<string, string>;
+  // 4. Purchase Orders Register & Detailed Report (with Server-Side Pagination + Full Export Mode)
+  app.get(
+    "/api/reports/procurement/purchase-orders",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const q = req.query as Record<string, string>;
+        const {
+          dateRange = "this_fy",
+          startDate,
+          endDate,
+          financialYear,
+          projectId,
+          vendorId,
+          status,
+          search,
+          sortBy,
+          sortDir,
+        } = q;
+        const { page, pageSize, offset } = parsePagination(q);
 
-      const dateFilter = getDateCondition("po.created_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+        const poDateCol = `COALESCE(po.po_date::timestamp, po.created_at)`;
+        const dateFilter = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND po.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
-      if (vendorId && vendorId !== "all") {
-        whereClause += ` AND po.vendor_id = $${params.length + 1}`;
-        params.push(vendorId);
-      }
-      if (status && status !== "all") {
-        whereClause += ` AND po.status = $${params.length + 1}`;
-        params.push(status);
-      }
-      if (search) {
-        whereClause += ` AND (po.po_number ILIKE $${params.length + 1} OR COALESCE(p.name, po.project_name) ILIKE $${params.length + 1} OR po.vendor_name ILIKE $${params.length + 1})`;
-        params.push(`%${search}%`);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND po.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+        if (vendorId && vendorId !== "all") {
+          whereClause += ` AND po.vendor_id = $${params.length + 1}`;
+          params.push(vendorId);
+        }
+        if (status && status !== "all") {
+          whereClause += ` AND LOWER(COALESCE(po.status,'')) = $${params.length + 1}`;
+          params.push(status.toLowerCase());
+        }
+        if (search) {
+          whereClause += ` AND (po.po_number ILIKE $${params.length + 1} OR COALESCE(p.name, po.project_name) ILIKE $${params.length + 1} OR po.vendor_name ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
 
-      const listSql = `
+        const sortable: Record<string, string> = {
+          po_number: "po.po_number",
+          po_date: "COALESCE(po.po_date::timestamp, po.created_at)",
+          project_name: "COALESCE(p.name, po.project_name)",
+          vendor_name: "po.vendor_name",
+          subtotal: "po.subtotal",
+          tax: "po.tax",
+          total: "po.total",
+          created_at: "po.created_at",
+        };
+        const orderCol = sortable[sortBy || ""] || "COALESCE(po.po_date::timestamp, po.created_at)";
+        const orderDir = sortDir === "asc" ? "ASC" : "DESC";
+
+        const listSql = `
         SELECT 
           po.id,
           po.po_number,
@@ -393,6 +489,7 @@ export async function registerReportsRoutes(app: Express) {
           po.requested_by,
           po.approved_by,
           po.zoho_sync_status,
+          po.zoho_purchase_order_id,
           po.created_at,
           COALESCE(item_counts.total_items, 0) as total_items
         FROM purchase_orders po
@@ -403,13 +500,14 @@ export async function registerReportsRoutes(app: Express) {
           GROUP BY po_id
         ) item_counts ON item_counts.po_id = po.id
         ${whereClause}
-        ORDER BY po.created_at DESC
+        ORDER BY ${orderCol} ${orderDir} NULLS LAST
         LIMIT $${params.length + 1} OFFSET $${params.length + 2}
       `;
 
-      const summarySql = `
+        const summarySql = `
         SELECT 
-          COUNT(*) as total_count,
+          COUNT(*)::int as total_count,
+          COALESCE(SUM(CASE WHEN LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} THEN po.total ELSE 0 END), 0) as committed_total,
           COALESCE(SUM(po.total), 0) as grand_total,
           COALESCE(SUM(po.subtotal), 0) as total_subtotal,
           COALESCE(SUM(po.tax), 0) as total_tax,
@@ -419,51 +517,65 @@ export async function registerReportsRoutes(app: Express) {
         ${whereClause}
       `;
 
-      const [listRes, summaryRes] = await Promise.all([
-        query(listSql, [...params, limit, offset]),
-        query(summarySql, params)
-      ]);
+        const [listRes, summaryRes] = await Promise.all([
+          query(listSql, [...params, pageSize, offset]),
+          query(summarySql, params),
+        ]);
 
-      res.json({
-        records: listRes.rows,
-        summary: summaryRes.rows[0],
-      });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/procurement/purchase-orders error:", err);
-      res.status(500).json({ error: "Failed to generate PO report", details: err.message });
+        const total = Number(summaryRes.rows[0]?.total_count || 0);
+        res.json({
+          records: listRes.rows,
+          summary: summaryRes.rows[0],
+          pagination: {
+            page,
+            pageSize,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / pageSize)),
+          },
+        });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/procurement/purchase-orders error:", err);
+        res.status(500).json({ error: "Failed to generate PO report", details: err.message });
+      }
     }
-  });
+  );
 
-  // 5. Vendor Spend & Procurement Distribution
-  app.get("/api/reports/procurement/vendor-spend", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const {
-        dateRange = "last3months",
-        startDate,
-        endDate,
-        projectId,
-        vendorId,
-        search
-      } = req.query as Record<string, string>;
+  // 5. Vendor Spend & Procurement Distribution (BOQ Committed POs, excludes revised/draft/rejected)
+  app.get(
+    "/api/reports/procurement/vendor-spend",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const {
+          dateRange = "this_fy",
+          startDate,
+          endDate,
+          financialYear,
+          projectId,
+          vendorId,
+          search,
+        } = req.query as Record<string, string>;
 
-      const dateFilter = getDateCondition("po.created_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE po.vendor_name IS NOT NULL AND po.vendor_name != '' ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+        const poDateCol = `COALESCE(po.po_date::timestamp, po.created_at)`;
+        const dateFilter = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL} AND po.vendor_name IS NOT NULL AND po.vendor_name != '' ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND po.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
-      if (vendorId && vendorId !== "all") {
-        whereClause += ` AND po.vendor_id = $${params.length + 1}`;
-        params.push(vendorId);
-      }
-      if (search) {
-        whereClause += ` AND po.vendor_name ILIKE $${params.length + 1}`;
-        params.push(`%${search}%`);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND po.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+        if (vendorId && vendorId !== "all") {
+          whereClause += ` AND po.vendor_id = $${params.length + 1}`;
+          params.push(vendorId);
+        }
+        if (search) {
+          whereClause += ` AND po.vendor_name ILIKE $${params.length + 1}`;
+          params.push(`%${search}%`);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           po.vendor_id,
           po.vendor_name,
@@ -475,10 +587,10 @@ export async function registerReportsRoutes(app: Express) {
           COUNT(po.id) as total_orders,
           COALESCE(SUM(po.total), 0) as total_spent,
           COALESCE(AVG(po.total), 0) as avg_order_value,
-          MIN(po.created_at) as first_order_date,
-          MAX(po.created_at) as last_order_date,
-          SUM(CASE WHEN po.status = 'delivered' THEN 1 ELSE 0 END) as delivered_orders,
-          SUM(CASE WHEN po.status = 'approved' OR po.status = 'ordered' THEN 1 ELSE 0 END) as active_orders
+          MIN(${poDateCol}) as first_order_date,
+          MAX(${poDateCol}) as last_order_date,
+          SUM(CASE WHEN LOWER(COALESCE(po.status,'')) = 'delivered' THEN 1 ELSE 0 END) as delivered_orders,
+          SUM(CASE WHEN LOWER(COALESCE(po.status,'')) IN ('approved', 'ordered') THEN 1 ELSE 0 END) as active_orders
         FROM purchase_orders po
         LEFT JOIN shops s ON s.id::text = po.vendor_id::text
         ${whereClause}
@@ -486,28 +598,34 @@ export async function registerReportsRoutes(app: Express) {
         ORDER BY total_spent DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/procurement/vendor-spend error:", err);
-      res.status(500).json({ error: "Failed to generate vendor spend report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/procurement/vendor-spend error:", err);
+        res.status(500).json({ error: "Failed to generate vendor spend report", details: err.message });
+      }
     }
-  });
+  );
 
   // 6. Rate Reduction & Cost Savings History
-  app.get("/api/reports/procurement/rate-savings", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { dateRange, startDate, endDate, projectId } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("r.changed_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  app.get(
+    "/api/reports/procurement/rate-savings",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { dateRange, startDate, endDate, financialYear, projectId } =
+          req.query as Record<string, string>;
+        const dateFilter = getDateCondition("r.changed_at", dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND r.po_id IN (SELECT id FROM purchase_orders WHERE project_id = $${params.length + 1})`;
-        params.push(projectId);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND r.po_id IN (SELECT id FROM purchase_orders WHERE project_id = $${params.length + 1})`;
+          params.push(projectId);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           r.id,
           r.po_number,
@@ -529,36 +647,42 @@ export async function registerReportsRoutes(app: Express) {
         ORDER BY r.changed_at DESC
       `;
 
-      const result = await query(sql, params);
-      const totalSavings = result.rows
-        .filter(r => r.status === "approved")
-        .reduce((sum, r) => sum + Number(r.reduction_amount || 0), 0);
+        const result = await query(sql, params);
+        const totalSavings = result.rows
+          .filter((r) => r.status === "approved")
+          .reduce((sum, r) => sum + Number(r.reduction_amount || 0), 0);
 
-      res.json({ records: result.rows, totalSavings });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/procurement/rate-savings error:", err);
-      res.status(500).json({ error: "Failed to generate Rate Savings report", details: err.message });
+        res.json({ records: result.rows, totalSavings });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/procurement/rate-savings error:", err);
+        res.status(500).json({ error: "Failed to generate Rate Savings report", details: err.message });
+      }
     }
-  });
+  );
 
   // 7. PO Requests vs Fulfillment Pipeline
-  app.get("/api/reports/procurement/po-requests", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { status, projectId, dateRange, startDate, endDate } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("r.created_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  app.get(
+    "/api/reports/procurement/po-requests",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { status, projectId, dateRange, startDate, endDate, financialYear } =
+          req.query as Record<string, string>;
+        const dateFilter = getDateCondition("r.created_at", dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (status && status !== "all") {
-        whereClause += ` AND r.status = $${params.length + 1}`;
-        params.push(status);
-      }
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND r.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
+        if (status && status !== "all") {
+          whereClause += ` AND r.status = $${params.length + 1}`;
+          params.push(status);
+        }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND r.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           r.id,
           r.project_id,
@@ -581,36 +705,42 @@ export async function registerReportsRoutes(app: Express) {
         ORDER BY r.created_at DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/procurement/po-requests error:", err);
-      res.status(500).json({ error: "Failed to generate PO Requests report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/procurement/po-requests error:", err);
+        res.status(500).json({ error: "Failed to generate PO Requests report", details: err.message });
+      }
     }
-  });
+  );
 
   // 8. Project Portfolio Performance & Profitability
-  app.get("/api/reports/projects/performance", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { status, search, projectId, dateRange, startDate, endDate } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("p.created_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  app.get(
+    "/api/reports/projects/performance",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { status, search, projectId, dateRange, startDate, endDate, financialYear } =
+          req.query as Record<string, string>;
+        const dateFilter = getDateCondition("p.created_at", dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND p.id = $${params.length + 1}`;
-        params.push(projectId);
-      }
-      if (status && status !== "all") {
-        whereClause += ` AND p.status = $${params.length + 1}`;
-        params.push(status);
-      }
-      if (search) {
-        whereClause += ` AND (p.name ILIKE $${params.length + 1} OR p.client ILIKE $${params.length + 1})`;
-        params.push(`%${search}%`);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND p.id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+        if (status && status !== "all") {
+          whereClause += ` AND p.status = $${params.length + 1}`;
+          params.push(status);
+        }
+        if (search) {
+          whereClause += ` AND (p.name ILIKE $${params.length + 1} OR p.client ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           p.id,
           p.name,
@@ -644,45 +774,75 @@ export async function registerReportsRoutes(app: Express) {
             SUM(total) as actual_po_spend,
             COUNT(id) as po_count
           FROM purchase_orders
+          WHERE LOWER(COALESCE(status,'')) IN ${COMMITTED_PO_STATUSES_SQL}
           GROUP BY project_id
         ) po_agg ON po_agg.project_id = p.id
         ${whereClause}
         ORDER BY p.created_at DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/projects/performance error:", err);
-      res.status(500).json({ error: "Failed to generate project performance report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/projects/performance error:", err);
+        res.status(500).json({ error: "Failed to generate project performance report", details: err.message });
+      }
     }
-  });
+  );
 
-  // 9. Material Catalog & Procurement Spend
-  app.get("/api/reports/materials/catalog-and-spend", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { category, search, projectId, dateRange, startDate, endDate, limit = "200" } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("po.created_at", dateRange, startDate, endDate, 1);
-      
-      let whereClause = "WHERE m.disabled IS NOT TRUE";
-      const params: any[] = [...dateFilter.params];
+  // 9. Material Catalog & Procurement Spend (Server-side paginated + full export support)
+  app.get(
+    "/api/reports/materials/catalog-and-spend",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const q = req.query as Record<string, string>;
+        const { category, search, projectId, dateRange, startDate, endDate, financialYear } = q;
+        const { page, pageSize, offset } = parsePagination(q);
 
-      if (category && category !== "all") {
-        whereClause += ` AND m.category = $${params.length + 1}`;
-        params.push(category);
-      }
-      if (search) {
-        whereClause += ` AND (m.name ILIKE $${params.length + 1} OR m.code ILIKE $${params.length + 1} OR m.subcategory ILIKE $${params.length + 1})`;
-        params.push(`%${search}%`);
-      }
+        const poDateCol = `COALESCE(po.po_date::timestamp, po.created_at)`;
+        const dateFilter = getDateCondition(poDateCol, dateRange, startDate, endDate, financialYear, 1);
 
-      let poItemProjectFilter = "";
-      if (projectId && projectId !== "all") {
-        poItemProjectFilter = ` AND po.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
+        let whereClause = "WHERE m.disabled IS NOT TRUE";
+        const params: any[] = [...dateFilter.params];
 
-      const sql = `
+        if (category && category !== "all") {
+          whereClause += ` AND m.category = $${params.length + 1}`;
+          params.push(category);
+        }
+        if (search) {
+          whereClause += ` AND (m.name ILIKE $${params.length + 1} OR m.code ILIKE $${params.length + 1} OR m.subcategory ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
+
+        let poItemProjectFilter = "";
+        if (projectId && projectId !== "all") {
+          poItemProjectFilter = ` AND po.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+
+        const baseSql = `
+        FROM materials m
+        LEFT JOIN shops s ON s.id = m.shop_id
+        LEFT JOIN (
+          SELECT 
+            poi.material_id,
+            SUM(poi.qty) as total_qty_bought,
+            SUM(poi.amount) as total_amount_spent,
+            COUNT(DISTINCT poi.po_id) as order_count
+          FROM purchase_order_items poi
+          JOIN purchase_orders po ON po.id = poi.po_id
+          WHERE LOWER(COALESCE(po.status,'')) IN ${COMMITTED_PO_STATUSES_SQL}
+            AND poi.material_id IS NOT NULL AND poi.material_id != ''
+            ${dateFilter.condition}
+            ${poItemProjectFilter}
+          GROUP BY poi.material_id
+        ) po_spend ON po_spend.material_id = m.id::text
+        ${whereClause}
+      `;
+
+        const sql = `
         SELECT 
           m.id,
           m.name,
@@ -698,57 +858,58 @@ export async function registerReportsRoutes(app: Express) {
           COALESCE(po_spend.total_qty_bought, 0) as total_qty_bought,
           COALESCE(po_spend.total_amount_spent, 0) as total_amount_spent,
           COALESCE(po_spend.order_count, 0) as order_count
-        FROM materials m
-        LEFT JOIN shops s ON s.id = m.shop_id
-        LEFT JOIN (
-          SELECT 
-            poi.material_id,
-            SUM(poi.qty) as total_qty_bought,
-            SUM(poi.amount) as total_amount_spent,
-            COUNT(DISTINCT poi.po_id) as order_count
-          FROM purchase_order_items poi
-          JOIN purchase_orders po ON po.id = poi.po_id
-          WHERE poi.material_id IS NOT NULL AND poi.material_id != ''
-          ${dateFilter.condition}
-          ${poItemProjectFilter}
-          GROUP BY poi.material_id
-        ) po_spend ON po_spend.material_id = m.id::text
-        ${whereClause}
+        ${baseSql}
         ORDER BY total_amount_spent DESC, m.name ASC
-        LIMIT $${params.length + 1}
+        LIMIT $${params.length + 1} OFFSET $${params.length + 2}
       `;
 
-      params.push(limit);
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/materials/catalog-and-spend error:", err);
-      res.status(500).json({ error: "Failed to generate materials report", details: err.message });
+        const countSql = `SELECT COUNT(*)::int as c FROM materials m ${whereClause}`;
+        const countParams = params.slice(dateFilter.params.length, projectId && projectId !== "all" ? params.length - 1 : params.length);
+
+        const [result, cntRes] = await Promise.all([
+          query(sql, [...params, pageSize, offset]),
+          query(countSql, countParams),
+        ]);
+        const total = Number(cntRes.rows[0]?.c || result.rows.length);
+
+        res.json({
+          records: result.rows,
+          pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+        });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/materials/catalog-and-spend error:", err);
+        res.status(500).json({ error: "Failed to generate materials report", details: err.message });
+      }
     }
-  });
+  );
 
   // 10. Client Proposals & Revenue Pipeline
-  app.get("/api/reports/sales/proposals", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { status, search, projectId, dateRange, startDate, endDate } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("p.created_at", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  app.get(
+    "/api/reports/sales/proposals",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { status, search, projectId, dateRange, startDate, endDate, financialYear } =
+          req.query as Record<string, string>;
+        const dateFilter = getDateCondition("p.created_at", dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND p.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
-      if (status && status !== "all") {
-        whereClause += ` AND p.status = $${params.length + 1}`;
-        params.push(status);
-      }
-      if (search) {
-        whereClause += ` AND (p.project_name ILIKE $${params.length + 1} OR p.vendor_name ILIKE $${params.length + 1})`;
-        params.push(`%${search}%`);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND p.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
+        if (status && status !== "all") {
+          whereClause += ` AND p.status = $${params.length + 1}`;
+          params.push(status);
+        }
+        if (search) {
+          whereClause += ` AND (p.project_name ILIKE $${params.length + 1} OR p.vendor_name ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           p.id,
           p.project_id,
@@ -766,28 +927,34 @@ export async function registerReportsRoutes(app: Express) {
         ORDER BY p.created_at DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/sales/proposals error:", err);
-      res.status(500).json({ error: "Failed to generate proposals report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/sales/proposals error:", err);
+        res.status(500).json({ error: "Failed to generate proposals report", details: err.message });
+      }
     }
-  });
+  );
 
   // 11. Site Reports & Project Progress
-  app.get("/api/reports/site/progress", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { projectId, dateRange, startDate, endDate } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("sr.report_date", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  app.get(
+    "/api/reports/site/progress",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const { projectId, dateRange, startDate, endDate, financialYear } =
+          req.query as Record<string, string>;
+        const dateFilter = getDateCondition("sr.report_date", dateRange, startDate, endDate, financialYear, 1);
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (projectId && projectId !== "all") {
-        whereClause += ` AND sr.project_id = $${params.length + 1}`;
-        params.push(projectId);
-      }
+        if (projectId && projectId !== "all") {
+          whereClause += ` AND sr.project_id = $${params.length + 1}`;
+          params.push(projectId);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           sr.id,
           sr.project_id,
@@ -815,32 +982,50 @@ export async function registerReportsRoutes(app: Express) {
         ORDER BY sr.report_date DESC
       `;
 
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/site/progress error:", err);
-      res.status(500).json({ error: "Failed to generate site progress report", details: err.message });
+        const result = await query(sql, params);
+        res.json({ records: result.rows });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/site/progress error:", err);
+        res.status(500).json({ error: "Failed to generate site progress report", details: err.message });
+      }
     }
-  });
+  );
 
-  // 12. System Audit & User Activity
-  app.get("/api/reports/audit/activity", authMiddleware, requireRole("admin", "software_team"), async (req: Request, res: Response) => {
-    try {
-      const { module, action, dateRange = "7days", startDate, endDate, limit = "200" } = req.query as Record<string, string>;
-      const dateFilter = getDateCondition("COALESCE(requested_at, created_at)", dateRange, startDate, endDate, 1);
-      let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
-      const params = [...dateFilter.params];
+  // 12. System Audit & User Activity (Server-side paginated + search)
+  app.get(
+    "/api/reports/audit/activity",
+    authMiddleware,
+    requireRole("admin", "software_team"),
+    async (req: Request, res: Response) => {
+      try {
+        const q = req.query as Record<string, string>;
+        const { module, action, search, dateRange = "7days", startDate, endDate, financialYear } = q;
+        const { page, pageSize, offset } = parsePagination(q);
+        const dateFilter = getDateCondition(
+          "COALESCE(requested_at, created_at)",
+          dateRange,
+          startDate,
+          endDate,
+          financialYear,
+          1
+        );
+        let whereClause = `WHERE 1=1 ${dateFilter.condition}`;
+        const params = [...dateFilter.params];
 
-      if (module && module !== "all") {
-        whereClause += ` AND module = $${params.length + 1}`;
-        params.push(module);
-      }
-      if (action && action !== "all") {
-        whereClause += ` AND action = $${params.length + 1}`;
-        params.push(action);
-      }
+        if (module && module !== "all") {
+          whereClause += ` AND module = $${params.length + 1}`;
+          params.push(module);
+        }
+        if (action && action !== "all") {
+          whereClause += ` AND action = $${params.length + 1}`;
+          params.push(action);
+        }
+        if (search) {
+          whereClause += ` AND (COALESCE(username, user_id) ILIKE $${params.length + 1} OR module ILIKE $${params.length + 1} OR action ILIKE $${params.length + 1} OR COALESCE(description, details) ILIKE $${params.length + 1})`;
+          params.push(`%${search}%`);
+        }
 
-      const sql = `
+        const sql = `
         SELECT 
           id,
           COALESCE(username, user_id) as username,
@@ -854,17 +1039,27 @@ export async function registerReportsRoutes(app: Express) {
         FROM audit_logs
         ${whereClause}
         ORDER BY COALESCE(requested_at, created_at) DESC
-        LIMIT $${params.length + 1}
+        LIMIT $${params.length + 1} OFFSET $${params.length + 2}
       `;
 
-      params.push(limit);
-      const result = await query(sql, params);
-      res.json({ records: result.rows });
-    } catch (err: any) {
-      console.error("[reports] /api/reports/audit/activity error:", err);
-      res.status(500).json({ error: "Failed to generate audit report", details: err.message });
+        const countSql = `SELECT COUNT(*)::int as c FROM audit_logs ${whereClause}`;
+
+        const [result, cntRes] = await Promise.all([
+          query(sql, [...params, pageSize, offset]),
+          query(countSql, params),
+        ]);
+        const total = Number(cntRes.rows[0]?.c || 0);
+
+        res.json({
+          records: result.rows,
+          pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+        });
+      } catch (err: any) {
+        console.error("[reports] /api/reports/audit/activity error:", err);
+        res.status(500).json({ error: "Failed to generate audit report", details: err.message });
+      }
     }
-  });
+  );
 
   console.log("[reports] Reports routes registered successfully ✓");
 }

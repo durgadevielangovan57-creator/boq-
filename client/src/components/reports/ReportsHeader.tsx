@@ -1,29 +1,30 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  Calendar,
-  Filter,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  FileDown,
-  RefreshCw,
-  Search,
-  ChevronRight,
   ArrowLeft,
-  SlidersHorizontal,
-  X,
-  RotateCcw,
+  Building2,
+  Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Select,
@@ -35,487 +36,622 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import type { FilterKey, ReportItem } from "./ReportsCatalog";
 
 export interface FilterState {
   dateRange: string;
   startDate: string;
   endDate: string;
+  financialYear: string;
   projectId: string;
+  customerId: string;
   vendorId: string;
+  itemId: string;
   status: string;
+  gstType: string;
+  branchId: string;
   search: string;
+}
+
+export interface OptionItem {
+  id: string;
+  name: string;
+  sub?: string;
 }
 
 interface ReportsHeaderProps {
   currentReportId: string | null;
-  reportTitle?: string;
-  reportCategory?: string;
+  activeReport?: ReportItem;
   onBackToCatalog: () => void;
   filters: FilterState;
   onFilterChange: (updates: Partial<FilterState>) => void;
-  projects: { id: string; name: string; client?: string }[];
+  onResetFilters: () => void;
+  projects: OptionItem[];
+  customers: OptionItem[];
+  vendors: OptionItem[];
+  boqVendors: OptionItem[];
+  items: OptionItem[];
+  branches: OptionItem[];
+  financialYears: { id: string; label: string }[];
+  dateWindowLabel?: string;
+  fetchedAt?: string;
+  cached?: boolean;
+  orgName?: string;
   onRefresh: () => void;
   onExportExcel: () => void;
   onExportCsv: () => void;
   onExportPdf: () => void;
+  onPrint: () => void;
   loading?: boolean;
+  exporting?: boolean;
+}
+
+const DATE_PRESETS = [
+  { id: "today", label: "Today" },
+  { id: "yesterday", label: "Yesterday" },
+  { id: "this_week", label: "This Week" },
+  { id: "this_month", label: "This Month" },
+  { id: "last_month", label: "Last Month" },
+  { id: "this_quarter", label: "This Quarter (India FY)" },
+  { id: "this_fy", label: "This Financial Year (Apr–Mar)" },
+  { id: "prev_fy", label: "Previous Financial Year" },
+  { id: "last3months", label: "Last 3 Months" },
+  { id: "last6months", label: "Last 6 Months" },
+  { id: "all", label: "All Time" },
+  { id: "custom", label: "Custom Date Range..." },
+];
+
+function SearchableOptionPicker({
+  label,
+  allLabel,
+  value,
+  options,
+  onChange,
+  widthClass = "w-[210px]",
+}: {
+  label: string;
+  allLabel: string;
+  value: string;
+  options: OptionItem[];
+  onChange: (val: string) => void;
+  widthClass?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+
+  const filtered = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    if (!term) return options.slice(0, 120);
+    return options
+      .filter(
+        (o) =>
+          o.name.toLowerCase().includes(term) ||
+          (o.sub && o.sub.toLowerCase().includes(term))
+      )
+      .slice(0, 120);
+  }, [options, q]);
+
+  const selected = options.find((o) => o.id === value);
+
+  return (
+    <div className={widthClass}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            className="h-8 w-full justify-between text-xs px-2.5 font-normal bg-background hover:bg-muted/50 cursor-pointer"
+          >
+            <span className="truncate">
+              {value === "all" ? allLabel : selected?.name || label}
+            </span>
+            <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-[270px] p-2" align="start">
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+              <Input
+                placeholder={`Search ${label.toLowerCase()}...`}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                className="h-8 pl-8 text-xs"
+                autoFocus
+              />
+            </div>
+            <div className="max-h-56 overflow-y-auto space-y-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange("all");
+                  setOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-muted text-left cursor-pointer ${
+                  value === "all" ? "bg-primary/10 text-primary font-semibold" : "text-foreground"
+                }`}
+              >
+                <span>{allLabel}</span>
+                {value === "all" && <Check className="h-3.5 w-3.5 text-primary" />}
+              </button>
+              {filtered.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(o.id);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-muted text-left cursor-pointer ${
+                    value === o.id ? "bg-primary/10 text-primary font-semibold" : "text-foreground"
+                  }`}
+                >
+                  <div className="truncate pr-2">
+                    <div className="truncate">{o.name}</div>
+                    {o.sub && <div className="text-[10px] text-muted-foreground truncate">{o.sub}</div>}
+                  </div>
+                  {value === o.id && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                </button>
+              ))}
+              {filtered.length === 0 && (
+                <div className="p-3 text-center text-xs text-muted-foreground">
+                  No match for "{q}"
+                </div>
+              )}
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
 }
 
 export function ReportsHeader({
   currentReportId,
-  reportTitle,
-  reportCategory,
+  activeReport,
   onBackToCatalog,
   filters,
   onFilterChange,
+  onResetFilters,
   projects,
+  customers,
+  vendors,
+  boqVendors,
+  items,
+  branches,
+  financialYears,
+  dateWindowLabel,
+  fetchedAt,
+  cached,
+  orgName,
   onRefresh,
   onExportExcel,
   onExportCsv,
   onExportPdf,
+  onPrint,
   loading = false,
+  exporting = false,
 }: ReportsHeaderProps) {
-  const [projectSearch, setProjectSearch] = useState("");
-  const [projectPopoverOpen, setProjectPopoverOpen] = useState(false);
-
-  const datePresets = useMemo(
-    () => [
-      { id: "this_month", label: "This Month (October 2026)", group: "Standard" },
-      { id: "last_month", label: "Last Month (September 2026)", group: "Standard" },
-      { id: "last3months", label: "Last 3 Months", group: "Standard" },
-      { id: "last6months", label: "Last 6 Months", group: "Standard" },
-      { id: "this_year", label: "This Year (2026)", group: "Standard" },
-      { id: "last_year", label: "Last Year (2025)", group: "Standard" },
-      { id: "7days", label: "Last 7 Days", group: "Standard" },
-      { id: "today", label: "Today", group: "Standard" },
-      { id: "all", label: "All Time", group: "Standard" },
-
-      // Specific Historical Months
-      { id: "month_2026-10", label: "October 2026", group: "Months (2026)" },
-      { id: "month_2026-09", label: "September 2026", group: "Months (2026)" },
-      { id: "month_2026-08", label: "August 2026", group: "Months (2026)" },
-      { id: "month_2026-07", label: "July 2026", group: "Months (2026)" },
-      { id: "month_2026-06", label: "June 2026", group: "Months (2026)" },
-      { id: "month_2026-05", label: "May 2026", group: "Months (2026)" },
-      { id: "month_2026-04", label: "April 2026", group: "Months (2026)" },
-      { id: "month_2026-03", label: "March 2026", group: "Months (2026)" },
-
-      // Custom
-      { id: "custom", label: "Custom Date Range...", group: "Custom" },
-    ],
-    []
+  const supported = useMemo(
+    () => new Set<FilterKey>(activeReport?.supportedFilters || []),
+    [activeReport]
   );
 
-  const handleDatePresetChange = (presetId: string) => {
-    if (presetId === "custom") {
-      onFilterChange({ dateRange: "custom" });
-    } else {
-      onFilterChange({ dateRange: presetId, startDate: "", endDate: "" });
-    }
-  };
+  const isBoqReport = activeReport?.kind === "boq_local";
+  const activeVendorList = isBoqReport ? boqVendors : vendors;
 
-  const getPresetLabel = (id: string) => {
-    const found = datePresets.find((p) => p.id === id);
-    if (found) return found.label;
-    if (id.startsWith("month_")) return id.replace("month_", "Month ");
-    if (id.startsWith("year_")) return id.replace("year_", "Year ");
-    return id || "Select Date Range";
-  };
-
-  // Filtered projects for searchable dropdown
-  const filteredProjects = useMemo(() => {
-    if (!projectSearch.trim()) return projects;
-    const term = projectSearch.toLowerCase();
-    return projects.filter(
-      (p) =>
-        p.name.toLowerCase().includes(term) ||
-        (p.client && p.client.toLowerCase().includes(term))
-    );
-  }, [projects, projectSearch]);
-
-  const selectedProjectObj = useMemo(
-    () => projects.find((p) => p.id === filters.projectId),
-    [projects, filters.projectId]
-  );
-
-  const isFilterActive =
-    filters.dateRange !== "all" ||
+  const hasCustomFilters =
     filters.projectId !== "all" ||
-    Boolean(filters.search) ||
-    Boolean(filters.startDate) ||
-    Boolean(filters.endDate);
+    filters.customerId !== "all" ||
+    filters.vendorId !== "all" ||
+    filters.itemId !== "all" ||
+    filters.status !== "all" ||
+    filters.gstType !== "all" ||
+    filters.branchId !== "all" ||
+    filters.financialYear !== "all" ||
+    Boolean(filters.search);
 
-  const handleResetFilters = () => {
-    onFilterChange({
-      dateRange: "all",
-      startDate: "",
-      endDate: "",
-      projectId: "all",
-      vendorId: "all",
-      status: "all",
-      search: "",
-    });
-  };
+  const presetLabel =
+    DATE_PRESETS.find((p) => p.id === filters.dateRange)?.label || filters.dateRange;
 
-  return (
-    <div className="bg-card border border-border rounded-xl p-4 md:p-5 shadow-sm mb-6 space-y-4 transition-all">
-      {/* Top Bar: Title & Breadcrumb & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+  // Landing Catalog Header (clean, no irrelevant filters)
+  if (!currentReportId || !activeReport) {
+    return (
+      <div className="bg-card border border-border rounded-lg px-5 py-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          {currentReportId ? (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <button
-                  onClick={onBackToCatalog}
-                  className="hover:text-primary transition-colors flex items-center gap-1 font-medium text-primary cursor-pointer"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" /> All Reports
-                </button>
-                <ChevronRight className="h-3.5 w-3.5" />
-                <span className="font-medium text-foreground">{reportCategory}</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-                <span className="text-primary font-semibold">{reportTitle}</span>
-              </div>
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-                {reportTitle}
-                <Badge variant="outline" className="text-xs font-normal border-primary/30 text-primary bg-primary/5">
-                  {reportCategory}
-                </Badge>
-              </h1>
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-center gap-2">
-                <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-semibold px-2 py-0.5">
-                  Enterprise Intelligence Hub
-                </Badge>
-                <span className="text-xs text-muted-foreground">• Real-time Analytics</span>
-              </div>
-              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground mt-1">
-                Reports & Financial Analytics
-              </h1>
-              <p className="text-xs md:text-sm text-muted-foreground mt-0.5">
-                Cross-module reports covering Budgets, Purchase Orders, Materials, Projects, Vendors, and Performance.
-              </p>
-            </div>
-          )}
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="font-medium text-primary">Reports Center</span>
+            {orgName && (
+              <>
+                <span>•</span>
+                <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                  <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                  {orgName}
+                </span>
+              </>
+            )}
+          </div>
+          <h1 className="text-xl md:text-2xl font-bold tracking-tight text-foreground mt-0.5">
+            Reports
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Accounting, GST (India), Receivables, Payables, Inventory, and BOQ Procurement reports.
+          </p>
         </div>
 
-        {/* Global Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Refresh Button */}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRefresh}
+          disabled={loading}
+          className="h-8 gap-1.5 text-xs font-medium self-start sm:self-auto cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-primary" : ""}`} />
+          <span>Sync Metadata</span>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-card border border-border rounded-lg p-4 md:p-5 mb-5 space-y-4">
+      {/* Top Bar: Breadcrumb, Title, Back, Export & Print */}
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <button
+              type="button"
+              onClick={onBackToCatalog}
+              className="hover:text-primary transition-colors inline-flex items-center gap-1 font-medium text-primary cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Reports
+            </button>
+            <ChevronRight className="h-3.5 w-3.5" />
+            <span>{activeReport.category}</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+            <span className="text-foreground font-semibold">{activeReport.title}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-foreground">
+              {activeReport.title}
+            </h1>
+            {dateWindowLabel && (
+              <Badge variant="secondary" className="text-[11px] font-medium">
+                {dateWindowLabel}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span>{activeReport.description}</span>
+            {fetchedAt && (
+              <span className="text-[11px] text-muted-foreground/80">
+                • Updated {new Date(fetchedAt).toLocaleTimeString("en-IN")}
+                {cached ? " (cached)" : ""}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={onRefresh}
             disabled={loading}
-            className="h-9 gap-1.5 text-xs font-medium cursor-pointer"
-            title="Refresh Report Data"
+            className="h-8 gap-1.5 text-xs font-medium cursor-pointer"
+            title="Fetch latest data (bypass cache)"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-primary" : ""}`} />
-            <span className="hidden sm:inline">Refresh</span>
+            <span>Refresh</span>
           </Button>
 
-          {/* Export Dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          {activeReport.kind !== "unavailable" && (
+            <>
               <Button
-                variant="default"
+                variant="outline"
                 size="sm"
-                className="h-9 gap-2 text-xs font-semibold shadow-sm bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer"
+                onClick={onPrint}
+                disabled={loading || exporting}
+                className="h-8 gap-1.5 text-xs font-medium cursor-pointer"
               >
-                <Download className="h-4 w-4" />
-                <span>Export Report</span>
+                <Printer className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Print</span>
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">
-                Export Options
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={onExportExcel}
-                className="gap-2.5 text-xs font-medium cursor-pointer"
-              >
-                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                <div className="flex flex-col">
-                  <span>Excel Spreadsheet</span>
-                  <span className="text-[10px] text-muted-foreground">Download as .xlsx file</span>
-                </div>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={onExportCsv}
-                className="gap-2.5 text-xs font-medium cursor-pointer"
-              >
-                <FileDown className="h-4 w-4 text-blue-600" />
-                <div className="flex flex-col">
-                  <span>CSV Document</span>
-                  <span className="text-[10px] text-muted-foreground">Universal data file (.csv)</span>
-                </div>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={onExportPdf}
-                className="gap-2.5 text-xs font-medium cursor-pointer"
-              >
-                <FileText className="h-4 w-4 text-rose-600" />
-                <div className="flex flex-col">
-                  <span>PDF Document</span>
-                  <span className="text-[10px] text-muted-foreground">Printable executive report (.pdf)</span>
-                </div>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    disabled={loading || exporting}
+                    className="h-8 gap-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{exporting ? "Exporting..." : "Export"}</span>
+                    <ChevronDown className="h-3 w-3 opacity-80" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">
+                    Export Complete Filtered Report
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={onExportExcel} className="gap-2.5 text-xs cursor-pointer">
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                    <div>
+                      <div className="font-medium">Excel (.xlsx)</div>
+                      <div className="text-[10px] text-muted-foreground">Formatted spreadsheet</div>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={onExportPdf} className="gap-2.5 text-xs cursor-pointer">
+                    <FileText className="h-4 w-4 text-rose-600" />
+                    <div>
+                      <div className="font-medium">PDF Document (.pdf)</div>
+                      <div className="text-[10px] text-muted-foreground">Printable report table</div>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={onExportCsv} className="gap-2.5 text-xs cursor-pointer">
+                    <FileDown className="h-4 w-4 text-blue-600" />
+                    <div>
+                      <div className="font-medium">CSV (.csv)</div>
+                      <div className="text-[10px] text-muted-foreground">Raw tabular export</div>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Filter Toolbar Bar */}
-      <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1">
-          <div className="flex items-center gap-1.5 text-muted-foreground font-semibold shrink-0">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
-            <span>Filters:</span>
-          </div>
+      {/* Contextual Filters Toolbar (only shows relevant filters for this report) */}
+      {supported.size > 0 && (
+        <div className="pt-3 border-t border-border space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-1.5 text-muted-foreground font-semibold shrink-0">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+              <span>Filters:</span>
+            </div>
 
-          {/* Date Range / Month / Year Selector */}
-          <div className="w-[210px]">
-            <Select
-              value={filters.dateRange}
-              onValueChange={handleDatePresetChange}
-            >
-              <SelectTrigger className="h-8 text-xs bg-background">
-                <Calendar className="h-3.5 w-3.5 text-primary mr-1.5 shrink-0" />
-                <SelectValue placeholder="Select Date / Period" />
-              </SelectTrigger>
-              <SelectContent className="max-h-72">
-                <SelectGroup>
-                  <SelectLabel className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                    Standard Periods
-                  </SelectLabel>
-                  {datePresets
-                    .filter((p) => p.group === "Standard")
-                    .map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id} className="text-xs">
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                </SelectGroup>
-
-                <SelectSeparator />
-
-                <SelectGroup>
-                  <SelectLabel className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                    Specific Months (2026)
-                  </SelectLabel>
-                  {datePresets
-                    .filter((p) => p.group === "Months (2026)")
-                    .map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id} className="text-xs">
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                </SelectGroup>
-
-                <SelectSeparator />
-
-                <SelectGroup>
-                  <SelectItem value="custom" className="text-xs font-medium text-primary">
-                    Custom Date Range...
-                  </SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Searchable Project Selector */}
-          <div className="w-[230px]">
-            <Popover open={projectPopoverOpen} onOpenChange={setProjectPopoverOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  role="combobox"
-                  aria-expanded={projectPopoverOpen}
-                  className="h-8 w-full justify-between text-xs px-2.5 font-normal bg-background hover:bg-muted/50 cursor-pointer"
+            {supported.has("dateRange") && (
+              <div className="w-[220px]">
+                <Select
+                  value={filters.dateRange}
+                  onValueChange={(val) =>
+                    onFilterChange(
+                      val === "custom"
+                        ? { dateRange: "custom", financialYear: "all" }
+                        : { dateRange: val, startDate: "", endDate: "", financialYear: "all" }
+                    )
+                  }
                 >
-                  <div className="flex items-center gap-1.5 truncate">
-                    <Filter className="h-3.5 w-3.5 text-primary shrink-0" />
-                    <span className="truncate">
-                      {filters.projectId === "all"
-                        ? `All Projects (${projects.length})`
-                        : selectedProjectObj?.name || "Select Project"}
-                    </span>
-                  </div>
-                  <ChevronDown className="h-3 w-3 opacity-50 shrink-0 ml-1" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[280px] p-2" align="start">
-                <div className="space-y-2">
-                  <div className="relative">
-                    <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                    <Input
-                      placeholder="Search projects..."
-                      value={projectSearch}
-                      onChange={(e) => setProjectSearch(e.target.value)}
-                      className="h-8 pl-8 text-xs"
-                      autoFocus
-                    />
-                  </div>
-                  <div className="max-h-56 overflow-y-auto space-y-0.5 text-xs">
-                    {/* All Projects Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFilterChange({ projectId: "all" });
-                        setProjectPopoverOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-muted text-left transition-colors cursor-pointer ${
-                        filters.projectId === "all" ? "bg-primary/10 text-primary font-semibold" : "text-foreground"
-                      }`}
-                    >
-                      <span>All Projects ({projects.length})</span>
-                      {filters.projectId === "all" && <Check className="h-3.5 w-3.5 text-primary" />}
-                    </button>
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <Calendar className="h-3.5 w-3.5 text-primary mr-1.5 shrink-0" />
+                    <SelectValue placeholder="Select Period" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-80">
+                    <SelectGroup>
+                      <SelectLabel className="text-[10px] uppercase text-muted-foreground">
+                        Date Presets
+                      </SelectLabel>
+                      {DATE_PRESETS.filter((p) => p.id !== "custom").map((p) => (
+                        <SelectItem key={p.id} value={p.id} className="text-xs">
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                    <SelectSeparator />
+                    <SelectItem value="custom" className="text-xs font-medium text-primary">
+                      Custom Date Range...
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
-                    {filteredProjects.map((p) => {
-                      const isSelected = filters.projectId === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            onFilterChange({ projectId: p.id });
-                            setProjectPopoverOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-muted text-left transition-colors cursor-pointer ${
-                            isSelected ? "bg-primary/10 text-primary font-semibold" : "text-foreground"
-                          }`}
-                        >
-                          <div className="truncate pr-2">
-                            <div className="truncate">{p.name}</div>
-                            {p.client && (
-                              <div className="text-[10px] text-muted-foreground truncate">{p.client}</div>
-                            )}
-                          </div>
-                          {isSelected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                        </button>
-                      );
-                    })}
+            {supported.has("financialYear") && financialYears.length > 0 && (
+              <div className="w-[185px]">
+                <Select
+                  value={filters.financialYear}
+                  onValueChange={(val) =>
+                    onFilterChange({
+                      financialYear: val,
+                      ...(val !== "all" ? { startDate: "", endDate: "" } : {}),
+                    })
+                  }
+                >
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="Financial Year" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">
+                      FY: Use Date Preset
+                    </SelectItem>
+                    {financialYears.map((fy) => (
+                      <SelectItem key={fy.id} value={fy.id} className="text-xs">
+                        {fy.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
-                    {filteredProjects.length === 0 && (
-                      <div className="p-3 text-center text-xs text-muted-foreground">
-                        No projects match "{projectSearch}"
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-          </div>
+            {supported.has("customer") && (
+              <SearchableOptionPicker
+                label="Customer"
+                allLabel={`All Customers (${customers.length})`}
+                value={filters.customerId}
+                options={customers}
+                onChange={(customerId) => onFilterChange({ customerId })}
+              />
+            )}
 
-          {/* Search within Report Records */}
-          <div className="relative min-w-[160px] max-w-[240px] flex-1">
-            <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-            <Input
-              placeholder="Search in records..."
-              value={filters.search}
-              onChange={(e) => onFilterChange({ search: e.target.value })}
-              className="h-8 pl-8 text-xs bg-background"
-            />
-          </div>
-        </div>
+            {supported.has("vendor") && (
+              <SearchableOptionPicker
+                label="Vendor"
+                allLabel={`All Vendors (${activeVendorList.length})`}
+                value={filters.vendorId}
+                options={activeVendorList}
+                onChange={(vendorId) => onFilterChange({ vendorId })}
+              />
+            )}
 
-        {/* Applied Filter Tags & Reset All Button */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <Badge variant="secondary" className="text-[11px] font-normal py-0.5 px-2 bg-muted/80">
-            Period: <span className="font-semibold text-foreground ml-1">{getPresetLabel(filters.dateRange)}</span>
-          </Badge>
+            {supported.has("project") && (
+              <SearchableOptionPicker
+                label="Project"
+                allLabel={`All Projects (${projects.length})`}
+                value={filters.projectId}
+                options={projects}
+                onChange={(projectId) => onFilterChange({ projectId })}
+              />
+            )}
 
-          {filters.projectId !== "all" && (
-            <Badge
-              variant="default"
-              className="text-[11px] font-normal py-0.5 px-2 max-w-[160px] truncate bg-primary/10 text-primary border border-primary/20 flex items-center gap-1"
-            >
-              <span className="truncate">{selectedProjectObj?.name || filters.projectId}</span>
-              <button
-                type="button"
-                onClick={() => onFilterChange({ projectId: "all" })}
-                className="hover:text-primary-foreground hover:bg-primary rounded-full p-0.5 cursor-pointer"
-                title="Clear project filter"
+            {supported.has("item") && (
+              <SearchableOptionPicker
+                label="Item"
+                allLabel={`All Items (${items.length})`}
+                value={filters.itemId}
+                options={items}
+                onChange={(itemId) => onFilterChange({ itemId })}
+              />
+            )}
+
+            {supported.has("status") && activeReport.statusOptions && (
+              <div className="w-[155px]">
+                <Select
+                  value={filters.status}
+                  onValueChange={(status) => onFilterChange({ status })}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="All Statuses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">
+                      All Statuses
+                    </SelectItem>
+                    {activeReport.statusOptions.map((st) => (
+                      <SelectItem key={st.id} value={st.id} className="text-xs">
+                        {st.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {supported.has("gstType") && (
+              <div className="w-[135px]">
+                <Select
+                  value={filters.gstType}
+                  onValueChange={(gstType) => onFilterChange({ gstType })}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="GST Type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">All GST Types</SelectItem>
+                    <SelectItem value="CGST" className="text-xs">CGST</SelectItem>
+                    <SelectItem value="SGST" className="text-xs">SGST</SelectItem>
+                    <SelectItem value="IGST" className="text-xs">IGST</SelectItem>
+                    <SelectItem value="CESS" className="text-xs">CESS</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {supported.has("branch") && branches.length > 0 && (
+              <div className="w-[155px]">
+                <Select
+                  value={filters.branchId}
+                  onValueChange={(branchId) => onFilterChange({ branchId })}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="All Branches" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">
+                      All Branches ({branches.length})
+                    </SelectItem>
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={b.id} className="text-xs">
+                        {b.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {supported.has("search") && (
+              <div className="relative min-w-[180px] max-w-[250px] flex-1">
+                <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+                <Input
+                  placeholder="Search within report..."
+                  value={filters.search}
+                  onChange={(e) => onFilterChange({ search: e.target.value })}
+                  className="h-8 pl-8 text-xs bg-background"
+                />
+                {filters.search && (
+                  <button
+                    type="button"
+                    onClick={() => onFilterChange({ search: "" })}
+                    className="absolute right-2 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {hasCustomFilters && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onResetFilters}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 cursor-pointer"
               >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </Badge>
-          )}
-
-          {filters.search && (
-            <Badge
-              variant="outline"
-              className="text-[11px] font-normal py-0.5 px-2 flex items-center gap-1"
-            >
-              <span>"{filters.search}"</span>
-              <button
-                type="button"
-                onClick={() => onFilterChange({ search: "" })}
-                className="hover:text-foreground cursor-pointer"
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </Badge>
-          )}
-
-          {isFilterActive && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleResetFilters}
-              className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer gap-1"
-              title="Reset all filters to All Time & All Projects"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Reset</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Custom Date Pickers (Shown when 'custom' is active) */}
-      {filters.dateRange === "custom" && (
-        <div className="flex flex-wrap items-center gap-3 pt-2 text-xs bg-muted/40 p-3 rounded-lg border border-border">
-          <span className="font-semibold text-foreground flex items-center gap-1.5">
-            <Calendar className="h-3.5 w-3.5 text-primary" /> Custom Date Range:
-          </span>
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground">Start:</span>
-            <Input
-              type="date"
-              value={filters.startDate}
-              onChange={(e) => onFilterChange({ startDate: e.target.value })}
-              className="h-8 w-36 text-xs bg-background"
-            />
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </Button>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground">End:</span>
-            <Input
-              type="date"
-              value={filters.endDate}
-              onChange={(e) => onFilterChange({ endDate: e.target.value })}
-              className="h-8 w-36 text-xs bg-background"
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="default"
-            className="h-8 text-xs font-semibold"
-            onClick={onRefresh}
-          >
-            Apply Range
-          </Button>
+
+          {/* Custom Date Inputs */}
+          {supported.has("dateRange") && filters.dateRange === "custom" && (
+            <div className="flex flex-wrap items-center gap-3 bg-muted/40 px-3 py-2 rounded-md border border-border text-xs">
+              <span className="font-semibold text-foreground">Custom Range:</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">From:</span>
+                <Input
+                  type="date"
+                  value={filters.startDate}
+                  onChange={(e) => onFilterChange({ startDate: e.target.value })}
+                  className="h-8 w-36 text-xs bg-background"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">To:</span>
+                <Input
+                  type="date"
+                  value={filters.endDate}
+                  onChange={(e) => onFilterChange({ endDate: e.target.value })}
+                  className="h-8 w-36 text-xs bg-background"
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground">
+                Active: {presetLabel}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

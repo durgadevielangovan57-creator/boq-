@@ -99,13 +99,13 @@ export function BudgetVsActualReport({
         <Card className="border border-border shadow-sm bg-card">
           <CardContent className="p-4">
             <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Delivered / Invoiced Spend
+              Delivered PO Value
             </span>
             <div className="text-2xl font-black text-emerald-600 mt-2">
               {formatCompactCurrency(totalDelivered)}
             </div>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Exact: {formatCurrency(totalDelivered)}
+              Committed POs marked delivered (not Zoho Bills)
             </p>
           </CardContent>
         </Card>
@@ -176,7 +176,8 @@ export function BudgetVsActualReport({
                 >
                   Actual PO Spend
                 </TableHead>
-                <TableHead className="text-xs text-right">Delivered</TableHead>
+                <TableHead className="text-xs text-right">Delivered POs</TableHead>
+                <TableHead className="text-xs text-right">Actual Billed (Zoho)</TableHead>
                 <TableHead
                   className="text-xs text-right cursor-pointer hover:text-primary"
                   onClick={() => handleSort("variance_amount")}
@@ -190,14 +191,14 @@ export function BudgetVsActualReport({
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12 text-muted-foreground text-xs">
+                  <TableCell colSpan={9} className="text-center py-12 text-muted-foreground text-xs">
                     <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                     Loading budget comparison data...
                   </TableCell>
                 </TableRow>
               ) : sortedRecords.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12 text-muted-foreground text-xs">
+                  <TableCell colSpan={9} className="text-center py-12 text-muted-foreground text-xs">
                     No project records found.
                   </TableCell>
                 </TableRow>
@@ -233,6 +234,9 @@ export function BudgetVsActualReport({
                       </TableCell>
                       <TableCell className="text-right text-xs text-emerald-600 font-medium">
                         {formatCurrency(row.delivered_spend)}
+                      </TableCell>
+                      <TableCell className="text-right text-xs text-blue-600 font-medium">
+                        {formatCurrency(row.actual_billed_amount)}
                       </TableCell>
                       <TableCell
                         className={`text-right text-xs font-bold ${

@@ -140,13 +140,13 @@ export function PurchaseOrdersReport({
         <Card className="border border-border shadow-sm bg-card">
           <CardContent className="p-4">
             <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Total Order Value (Gross)
+              Committed PO Value (Gross)
             </span>
             <div className="text-2xl font-black text-primary mt-2">
-              {formatCompactCurrency(grandTotal)}
+              {formatCompactCurrency(summary?.committed_total ?? grandTotal)}
             </div>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Exact: {formatCurrency(grandTotal)}
+              All Filtered Rows: {formatCurrency(grandTotal)}
             </p>
           </CardContent>
         </Card>
@@ -154,7 +154,7 @@ export function PurchaseOrdersReport({
         <Card className="border border-border shadow-sm bg-card">
           <CardContent className="p-4">
             <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Total Tax / GST Paid
+              PO Tax / GST (Committed)
             </span>
             <div className="text-2xl font-black text-foreground mt-2">
               {formatCompactCurrency(totalTax)}

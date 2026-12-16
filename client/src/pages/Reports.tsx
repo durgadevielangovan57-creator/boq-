@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { Layout } from "@/components/layout/Layout";
-import { ReportsHeader, FilterState } from "@/components/reports/ReportsHeader";
+import { ReportsHeader, FilterState, OptionItem } from "@/components/reports/ReportsHeader";
 import { ReportsCatalog, ALL_REPORTS_LIST } from "@/components/reports/ReportsCatalog";
+import { ZohoReportView, ZohoReportPayload } from "@/components/reports/ZohoReportView";
 import { ExecutiveSummaryReport } from "@/components/reports/ExecutiveSummaryReport";
 import { BudgetVsActualReport } from "@/components/reports/BudgetVsActualReport";
 import { PurchaseOrdersReport } from "@/components/reports/PurchaseOrdersReport";
@@ -10,170 +11,266 @@ import { VendorSpendReport } from "@/components/reports/VendorSpendReport";
 import { GenericTableReport, SummaryCardItem } from "@/components/reports/GenericTableReport";
 import {
   ColumnDef,
-  exportToExcel,
   exportToCsv,
+  exportToExcel,
   exportToPdf,
-  formatCurrency,
   formatCompactCurrency,
+  formatCurrency,
+  printReport,
 } from "@/lib/reportsExport";
 import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useData } from "@/lib/store";
 import apiFetch from "@/lib/api";
 
+const INITIAL_FILTERS: FilterState = {
+  dateRange: "this_fy",
+  startDate: "",
+  endDate: "",
+  financialYear: "all",
+  projectId: "all",
+  customerId: "all",
+  vendorId: "all",
+  itemId: "all",
+  status: "all",
+  gstType: "all",
+  branchId: "all",
+  search: "",
+};
+
+const BOQ_ENDPOINT_MAP: Record<string, string> = {
+  "executive-summary": "/api/reports/dashboard-summary",
+  "budget-vs-actual": "/api/reports/financial/budget-vs-actual",
+  "project-bills": "/api/reports/financial/project-bills",
+  "po-register": "/api/reports/procurement/purchase-orders",
+  "vendor-spend": "/api/reports/procurement/vendor-spend",
+  "rate-savings": "/api/reports/procurement/rate-savings",
+  "po-requests-pipeline": "/api/reports/procurement/po-requests",
+  "projects-portfolio": "/api/reports/projects/performance",
+  "materials-catalog": "/api/reports/materials/catalog-and-spend",
+  "client-proposals": "/api/reports/sales/proposals",
+  "site-progress": "/api/reports/site/progress",
+  "audit-trail": "/api/reports/audit/activity",
+};
+
 export default function Reports() {
   const [, setLocation] = useLocation();
-  const [match, params] = useRoute<{ reportId: string }>("/reports/:reportId");
+  const [, params] = useRoute<{ reportId: string }>("/reports/:reportId");
   const { user } = useData();
   const isAdminOrSoftware = user?.role === "admin" || user?.role === "software_team";
 
-  const [currentReportId, setCurrentReportId] = useState<string | null>(
-    params?.reportId || null
+  const currentReportId = params?.reportId || null;
+  const activeReport = useMemo(
+    () => ALL_REPORTS_LIST.find((r) => r.id === currentReportId),
+    [currentReportId]
   );
 
-  // Sync route param with state
-  useEffect(() => {
-    if (params?.reportId) {
-      setCurrentReportId(params.reportId);
-    } else {
-      setCurrentReportId(null);
-    }
-  }, [params?.reportId]);
+  const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [sortBy, setSortBy] = useState<string>("");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
-  // Global Filter State (Defaulting to last3months as requested)
-  const [filters, setFilters] = useState<FilterState>({
-    dateRange: "last3months",
-    startDate: "",
-    endDate: "",
-    projectId: "all",
-    vendorId: "all",
-    status: "all",
-    search: "",
-  });
+  // Master metadata
+  const [projects, setProjects] = useState<OptionItem[]>([]);
+  const [boqVendors, setBoqVendors] = useState<OptionItem[]>([]);
+  const [financialYears, setFinancialYears] = useState<{ id: string; label: string }[]>([]);
+  const [zohoMeta, setZohoMeta] = useState<{
+    connected?: boolean;
+    organization?: any;
+    customers: OptionItem[];
+    vendors: OptionItem[];
+    items: OptionItem[];
+    branches: OptionItem[];
+  }>({ customers: [], vendors: [], items: [], branches: [] });
 
-  // Filter Metadata from server
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const [vendors, setVendors] = useState<{ id: string; name: string }[]>([]);
-  const [loadingFilters, setLoadingFilters] = useState(false);
-
-  // Active Report Data State
+  // Report payload
   const [reportData, setReportData] = useState<any>(null);
   const [loadingData, setLoadingData] = useState<boolean>(false);
+  const [exporting, setExporting] = useState<boolean>(false);
 
-  // Load Filters on Mount
-  useEffect(() => {
-    const loadFilters = async () => {
-      setLoadingFilters(true);
-      try {
-        const res = await apiFetch("/api/reports/filters");
-        if (res.ok) {
-          const data = await res.json();
-          setProjects(data.projects || []);
-          setVendors(data.vendors || []);
-        }
-      } catch (e) {
-        console.warn("Failed to load report filter options:", e);
-      } finally {
-        setLoadingFilters(false);
+  const loadMetadata = useCallback(async (refresh = false) => {
+    try {
+      const [localRes, zohoRes] = await Promise.all([
+        apiFetch("/api/reports/filters"),
+        apiFetch(`/api/reports/zoho/capabilities${refresh ? "?refresh=1" : ""}`),
+      ]);
+      if (localRes.ok) {
+        const d = await localRes.json();
+        setProjects(
+          (d.projects || []).map((p: any) => ({
+            id: String(p.id),
+            name: String(p.name || ""),
+            sub: p.client ? `Client: ${p.client}` : undefined,
+          }))
+        );
+        setBoqVendors(
+          (d.vendors || []).map((v: any) => ({
+            id: String(v.id),
+            name: String(v.name || ""),
+            sub: v.city || undefined,
+          }))
+        );
+        setFinancialYears(d.financialYears || []);
       }
-    };
-    loadFilters();
+      if (zohoRes.ok) {
+        const z = await zohoRes.json();
+        setZohoMeta({
+          connected: z.connected,
+          organization: z.organization,
+          customers: (z.customers || []).map((c: any) => ({
+            id: String(c.id),
+            name: String(c.name || ""),
+            sub: c.gstin ? `GSTIN: ${c.gstin}` : undefined,
+          })),
+          vendors: (z.vendors || []).map((v: any) => ({
+            id: String(v.id),
+            name: String(v.name || ""),
+            sub: v.gstin ? `GSTIN: ${v.gstin}` : undefined,
+          })),
+          items: (z.items || []).map((i: any) => ({
+            id: String(i.id),
+            name: String(i.name || ""),
+            sub: i.sku ? `SKU: ${i.sku}` : undefined,
+          })),
+          branches: (z.branches || []).map((b: any) => ({
+            id: String(b.id),
+            name: String(b.name || ""),
+          })),
+        });
+      }
+    } catch (e) {
+      console.warn("Failed to load report metadata:", e);
+    }
   }, []);
 
-  // Fetch Active Report Data
-  const fetchReportData = useCallback(async () => {
-    setLoadingData(true);
-    try {
-      const qParams = new URLSearchParams({
+  useEffect(() => {
+    if (isAdminOrSoftware) {
+      loadMetadata(false);
+    }
+  }, [isAdminOrSoftware, loadMetadata]);
+
+  // Reset pagination & report-specific defaults when switching reports
+  useEffect(() => {
+    setPage(1);
+    setSortBy("");
+    setSortDir("desc");
+    setReportData(null);
+    setFilters((prev) => ({
+      ...INITIAL_FILTERS,
+      dateRange: activeReport?.defaultDateRange || prev.dateRange || "this_fy",
+    }));
+  }, [currentReportId]);
+
+  const buildQueryParams = useCallback(
+    (opts?: { exportAll?: boolean; refresh?: boolean }) => {
+      const q = new URLSearchParams({
         dateRange: filters.dateRange,
         startDate: filters.startDate,
         endDate: filters.endDate,
+        financialYear: filters.financialYear,
         projectId: filters.projectId,
+        customerId: filters.customerId,
         vendorId: filters.vendorId,
+        itemId: filters.itemId,
         status: filters.status,
+        gstType: filters.gstType,
+        branchId: filters.branchId,
         search: filters.search,
+        page: String(page),
+        pageSize: String(pageSize),
       });
-
-      let endpoint = "/api/reports/dashboard-summary";
-
-      if (currentReportId === "executive-summary" || !currentReportId) {
-        endpoint = `/api/reports/dashboard-summary?${qParams.toString()}`;
-      } else if (currentReportId === "budget-vs-actual") {
-        endpoint = `/api/reports/financial/budget-vs-actual?${qParams.toString()}`;
-      } else if (currentReportId === "project-bills") {
-        endpoint = `/api/reports/financial/project-bills?${qParams.toString()}`;
-      } else if (currentReportId === "po-register") {
-        endpoint = `/api/reports/procurement/purchase-orders?${qParams.toString()}`;
-      } else if (currentReportId === "vendor-spend") {
-        endpoint = `/api/reports/procurement/vendor-spend?${qParams.toString()}`;
-      } else if (currentReportId === "rate-savings") {
-        endpoint = `/api/reports/procurement/rate-savings?${qParams.toString()}`;
-      } else if (currentReportId === "po-requests-pipeline") {
-        endpoint = `/api/reports/procurement/po-requests?${qParams.toString()}`;
-      } else if (currentReportId === "projects-portfolio") {
-        endpoint = `/api/reports/projects/performance?${qParams.toString()}`;
-      } else if (
-        currentReportId === "materials-catalog" ||
-        currentReportId === "material-consumption"
-      ) {
-        endpoint = `/api/reports/materials/catalog-and-spend?${qParams.toString()}`;
-      } else if (currentReportId === "client-proposals") {
-        endpoint = `/api/reports/sales/proposals?${qParams.toString()}`;
-      } else if (currentReportId === "site-progress") {
-        endpoint = `/api/reports/site/progress?${qParams.toString()}`;
-      } else if (currentReportId === "audit-trail") {
-        endpoint = `/api/reports/audit/activity?${qParams.toString()}`;
-      } else if (currentReportId === "budget-exceed-audit") {
-        endpoint = `/api/reports/financial/budget-vs-actual?${qParams.toString()}`;
-      } else if (currentReportId === "monthly-spend") {
-        endpoint = `/api/reports/dashboard-summary?${qParams.toString()}`;
-      } else if (currentReportId === "vendor-directory") {
-        endpoint = `/api/reports/procurement/vendor-spend?${qParams.toString()}`;
-      } else if (currentReportId === "bom-boq-revisions") {
-        endpoint = `/api/reports/projects/performance?${qParams.toString()}`;
+      if (sortBy) {
+        q.set("sortBy", sortBy);
+        q.set("sortDir", sortDir);
       }
+      if (opts?.exportAll) q.set("export", "all");
+      if (opts?.refresh) q.set("refresh", "1");
+      return q;
+    },
+    [filters, page, pageSize, sortBy, sortDir]
+  );
 
-      const res = await apiFetch(endpoint);
-      if (res.ok) {
-        const data = await res.json();
-        setReportData(data);
-      } else {
-        const errText = await res.text();
-        console.error(`Failed to fetch report [${currentReportId}]:`, res.status, errText);
-        setReportData({ records: [], kpis: {}, summary: {}, error: `Failed to load data (${res.status})` });
+  const getEndpointForReport = useCallback(
+    (reportId: string, qParams: URLSearchParams) => {
+      const rep = ALL_REPORTS_LIST.find((r) => r.id === reportId);
+      if (!rep) return `/api/reports/zoho/${encodeURIComponent(reportId)}?${qParams.toString()}`;
+      if (rep.kind === "boq_local" && BOQ_ENDPOINT_MAP[reportId]) {
+        return `${BOQ_ENDPOINT_MAP[reportId]}?${qParams.toString()}`;
       }
-    } catch (e) {
-      console.warn(`Failed to fetch report [${currentReportId}]:`, e);
-      setReportData({ records: [], kpis: {}, summary: {}, error: "Network error loading report" });
-    } finally {
-      setLoadingData(false);
-    }
-  }, [currentReportId, filters]);
+      return `/api/reports/zoho/${encodeURIComponent(reportId)}?${qParams.toString()}`;
+    },
+    []
+  );
+
+  const fetchReportData = useCallback(
+    async (refresh = false) => {
+      if (!currentReportId) return;
+      setLoadingData(true);
+      try {
+        const q = buildQueryParams({ refresh });
+        const endpoint = getEndpointForReport(currentReportId, q);
+        const res = await apiFetch(endpoint);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          setReportData(data);
+        } else {
+          setReportData({
+            records: [],
+            error: data?.error || data?.message || `Failed to load report (${res.status})`,
+          });
+        }
+      } catch (e: any) {
+        setReportData({
+          records: [],
+          error: e?.message || "Network error while loading report",
+        });
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [currentReportId, buildQueryParams, getEndpointForReport]
+  );
 
   useEffect(() => {
-    fetchReportData();
-  }, [fetchReportData]);
+    if (currentReportId && isAdminOrSoftware) {
+      fetchReportData(false);
+    }
+  }, [currentReportId, isAdminOrSoftware, fetchReportData]);
 
-  // Handle report selection
   const handleSelectReport = (reportId: string) => {
-    setCurrentReportId(reportId);
     setLocation(`/reports/${reportId}`);
   };
 
   const handleBackToCatalog = () => {
-    setCurrentReportId(null);
     setLocation("/reports");
   };
 
   const handleFilterChange = (updates: Partial<FilterState>) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, ...updates }));
   };
 
-  // Identify active report config
-  const activeReport = ALL_REPORTS_LIST.find((r) => r.id === currentReportId);
+  const handleResetFilters = () => {
+    setPage(1);
+    setFilters({
+      ...INITIAL_FILTERS,
+      dateRange: activeReport?.defaultDateRange || "this_fy",
+    });
+  };
 
-  // Column definitions for export and generic tables
-  const getActiveReportColumns = (): ColumnDef[] => {
+  const handleSortChange = (key: string) => {
+    setPage(1);
+    if (sortBy === key) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(key);
+      setSortDir("desc");
+    }
+  };
+
+  // BOQ columns (for BOQ local reports)
+  const getBoqReportColumns = (): ColumnDef[] => {
     switch (currentReportId) {
       case "project-bills":
         return [
@@ -192,8 +289,9 @@ export default function Reports() {
           { header: "Project Name", key: "project_name" },
           { header: "Client", key: "client_name" },
           { header: "Allocated Budget", key: "allocated_budget", format: "currency" },
-          { header: "Actual Spend", key: "actual_po_spend", format: "currency" },
-          { header: "Delivered", key: "delivered_spend", format: "currency" },
+          { header: "Committed PO Spend", key: "actual_po_spend", format: "currency" },
+          { header: "Delivered POs", key: "delivered_spend", format: "currency" },
+          { header: "Actual Billed (Zoho)", key: "actual_billed_amount", format: "currency" },
           { header: "Variance", key: "variance_amount", format: "currency" },
           { header: "Utilization %", key: "budget_utilization_pct", format: "percentage" },
           { header: "Status", key: "project_status" },
@@ -204,20 +302,19 @@ export default function Reports() {
           { header: "PO Date", key: "po_date", format: "date" },
           { header: "Project", key: "project_name" },
           { header: "Vendor", key: "vendor_name" },
-          { header: "Items Count", key: "total_items", format: "number" },
+          { header: "Items", key: "total_items", format: "number" },
           { header: "Subtotal", key: "subtotal", format: "currency" },
           { header: "Tax (GST)", key: "tax", format: "currency" },
           { header: "Total Amount", key: "total", format: "currency" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
         ];
       case "vendor-spend":
-      case "vendor-directory":
         return [
           { header: "Vendor Name", key: "vendor_name" },
           { header: "City", key: "city" },
           { header: "Category", key: "vendor_category" },
           { header: "Orders Count", key: "total_orders", format: "number" },
-          { header: "Total Spent", key: "total_spent", format: "currency" },
+          { header: "Total Committed", key: "total_spent", format: "currency" },
           { header: "Avg Order Value", key: "avg_order_value", format: "currency" },
           { header: "Last Order Date", key: "last_order_date", format: "date" },
         ];
@@ -230,32 +327,29 @@ export default function Reports() {
           { header: "Original Rate", key: "original_rate", format: "currency" },
           { header: "Reduced Rate", key: "reduced_rate", format: "currency" },
           { header: "Saved Amount", key: "reduction_amount", format: "currency" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
           { header: "Approved By", key: "approved_by_name" },
         ];
       case "projects-portfolio":
-      case "bom-boq-revisions":
         return [
           { header: "Project Name", key: "name" },
           { header: "Client", key: "client" },
           { header: "Location", key: "location" },
           { header: "Allocated Budget", key: "allocated_budget", format: "currency" },
           { header: "Contract Revenue", key: "contract_revenue", format: "currency" },
-          { header: "PO Spend", key: "actual_spend", format: "currency" },
+          { header: "Committed PO Spend", key: "actual_spend", format: "currency" },
           { header: "Profit Margin %", key: "profit_margin_pct", format: "percentage" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
         ];
       case "materials-catalog":
-      case "material-consumption":
         return [
           { header: "Material Name", key: "name" },
           { header: "Code", key: "code" },
           { header: "Category", key: "category" },
-          { header: "Subcategory", key: "subcategory" },
           { header: "Unit", key: "unit" },
           { header: "Benchmark Rate", key: "catalog_rate", format: "currency" },
           { header: "Total Qty Procured", key: "total_qty_bought", format: "number" },
-          { header: "Total Spent", key: "total_amount_spent", format: "currency" },
+          { header: "Total Committed", key: "total_amount_spent", format: "currency" },
           { header: "Orders", key: "order_count", format: "number" },
         ];
       case "po-requests-pipeline":
@@ -263,9 +357,9 @@ export default function Reports() {
           { header: "Project Name", key: "project_name" },
           { header: "Requester", key: "requester_name" },
           { header: "Department", key: "department" },
-          { header: "Items Count", key: "items_count", format: "number" },
+          { header: "Items", key: "items_count", format: "number" },
           { header: "Total Qty", key: "total_qty", format: "number" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
           { header: "Created Date", key: "created_at", format: "date" },
         ];
       case "client-proposals":
@@ -274,7 +368,7 @@ export default function Reports() {
           { header: "Client / Vendor", key: "vendor_name" },
           { header: "Version", key: "version_number", format: "number" },
           { header: "Budget", key: "project_budget" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
           { header: "Created At", key: "created_at", format: "date" },
         ];
       case "site-progress":
@@ -285,7 +379,7 @@ export default function Reports() {
           { header: "Summary", key: "summary" },
           { header: "Total Tasks", key: "total_tasks", format: "number" },
           { header: "Completed Tasks", key: "completed_tasks", format: "number" },
-          { header: "Status", key: "status" },
+          { header: "Status", key: "status", format: "status" },
         ];
       case "audit-trail":
         return [
@@ -297,68 +391,104 @@ export default function Reports() {
           { header: "Details", key: "details" },
           { header: "IP Address", key: "ip_address" },
         ];
-      case "monthly-spend":
+      case "executive-summary":
         return [
           { header: "Month", key: "month" },
-          { header: "Orders Count", key: "po_count", format: "number" },
-          { header: "Total Amount Spent", key: "amount", format: "currency" },
+          { header: "Committed POs", key: "po_count", format: "number" },
+          { header: "Committed Value", key: "amount", format: "currency" },
         ];
       default:
-        return [
-          { header: "ID", key: "id" },
-          { header: "Name / Details", key: "name" },
-          { header: "Status", key: "status" },
-          { header: "Amount", key: "total", format: "currency" },
-        ];
+        return [];
     }
   };
 
-  const getExportRows = (): any[] => {
-    if (!reportData) return [];
-    if (Array.isArray(reportData)) return reportData;
-    if (reportData.records) return reportData.records;
-    if (reportData.monthlySpend && currentReportId === "monthly-spend") return reportData.monthlySpend;
-    if (reportData.topVendors && currentReportId === "vendor-spend") return reportData.topVendors;
-    return [];
+  // Fetch COMPLETE filtered dataset (all pages) for Excel / CSV / PDF / Print
+  const fetchCompleteExportData = async () => {
+    if (!currentReportId) return { columns: [], rows: [], summaryCards: [] as any[], subtitle: "" };
+    const q = buildQueryParams({ exportAll: true });
+    const endpoint = getEndpointForReport(currentReportId, q);
+    const res = await apiFetch(endpoint);
+    const full = res.ok ? await res.json() : reportData;
+
+    const columns: ColumnDef[] =
+      activeReport?.kind === "boq_local" ? getBoqReportColumns() : full?.columns || reportData?.columns || [];
+    const rows: any[] =
+      full?.records ||
+      (Array.isArray(full) ? full : full?.monthlySpend || reportData?.records || []);
+    const summaryCards = full?.summaryCards || reportData?.summaryCards || [];
+    const dateLabel =
+      full?.dateWindow?.label ||
+      reportData?.dateWindow?.label ||
+      (filters.financialYear !== "all" ? `FY ${filters.financialYear}` : filters.dateRange);
+    const subtitle = `Period: ${dateLabel} • Total Records: ${rows.length}`;
+    return { columns, rows, summaryCards, subtitle, dateLabel };
   };
 
-  // Export Callbacks
-  const handleExportExcel = () => {
-    const filename = `${activeReport?.title || "Report"}_${filters.dateRange}`;
-    const columns = getActiveReportColumns();
-    const rows = getExportRows();
-    exportToExcel(filename, activeReport?.title || "Report", columns, rows);
+  const runExport = async (mode: "excel" | "csv" | "pdf" | "print") => {
+    if (!currentReportId || !activeReport) return;
+    setExporting(true);
+    try {
+      const { columns, rows, summaryCards, subtitle, dateLabel } = await fetchCompleteExportData();
+      const orgName = zohoMeta.organization?.name || "Concept Trunk Interiors";
+      const fileSlug = `${activeReport.title.replace(/[^a-zA-Z0-9]+/g, "_")}_${dateLabel.replace(/[^a-zA-Z0-9-]+/g, "_")}`;
+
+      if (mode === "excel") {
+        exportToExcel(fileSlug, activeReport.title, columns, rows, {
+          reportTitle: activeReport.title,
+          dateRangeLabel: dateLabel,
+          organizationName: orgName,
+          summaryCards,
+        });
+      } else if (mode === "csv") {
+        exportToCsv(fileSlug, columns, rows);
+      } else if (mode === "pdf") {
+        exportToPdf(fileSlug, activeReport.title, subtitle, columns, rows, true, orgName);
+      } else {
+        printReport(activeReport.title, subtitle, columns, rows, summaryCards, orgName);
+      }
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const handleExportCsv = () => {
-    const filename = `${activeReport?.title || "Report"}_${filters.dateRange}`;
-    const columns = getActiveReportColumns();
-    const rows = getExportRows();
-    exportToCsv(filename, columns, rows);
-  };
-
-  const handleExportPdf = () => {
-    const filename = `${activeReport?.title || "Report"}_${filters.dateRange}`;
-    const columns = getActiveReportColumns();
-    const rows = getExportRows();
-    exportToPdf(
-      filename,
-      activeReport?.title || "BuildEstimate Report",
-      `Filter: ${filters.dateRange} • Total Records: ${rows.length}`,
-      columns,
-      rows,
-      true
-    );
-  };
-
-  // Render view content based on active report
   const renderReportContent = () => {
-    // 1. If no specific report is chosen, show the Zoho Books Reports Master Catalog
-    if (!currentReportId) {
-      return <ReportsCatalog onSelectReport={handleSelectReport} />;
+    if (!currentReportId || !activeReport) {
+      return (
+        <ReportsCatalog
+          onSelectReport={handleSelectReport}
+          orgInfo={{
+            connected: zohoMeta.connected,
+            name: zohoMeta.organization?.name,
+            currencyCode: zohoMeta.organization?.currencyCode,
+            fiscalYearStartMonth: zohoMeta.organization?.fiscalYearStartMonth,
+            isGstRegistered: zohoMeta.organization?.isGstRegistered,
+            gstIn: zohoMeta.organization?.gstIn,
+          }}
+        />
+      );
     }
 
-    // 2. Executive Summary Report
+    // All Zoho Books / Zoho-derived / Unavailable reports
+    if (activeReport.kind !== "boq_local") {
+      return (
+        <ZohoReportView
+          data={reportData as ZohoReportPayload | null}
+          loading={loadingData}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          onSortChange={handleSortChange}
+          onPageChange={(p) => setPage(p)}
+          onPageSizeChange={(ps) => {
+            setPage(1);
+            setPageSize(ps);
+          }}
+          onRetry={() => fetchReportData(true)}
+          onNavigateToReport={handleSelectReport}
+        />
+      );
+    }
+
+    // Existing BOQ & Procurement Reports
     if (currentReportId === "executive-summary") {
       return (
         <ExecutiveSummaryReport
@@ -368,8 +498,6 @@ export default function Reports() {
         />
       );
     }
-
-    // 3. Budget vs Actual Spend Report
     if (currentReportId === "budget-vs-actual") {
       return (
         <BudgetVsActualReport
@@ -380,8 +508,6 @@ export default function Reports() {
         />
       );
     }
-
-    // 4. Purchase Orders Register Report
     if (currentReportId === "po-register") {
       return (
         <PurchaseOrdersReport
@@ -394,12 +520,10 @@ export default function Reports() {
           onStatusChange={(status) => handleFilterChange({ status })}
           selectedVendorId={filters.vendorId}
           onVendorChange={(vendorId) => handleFilterChange({ vendorId })}
-          vendors={vendors}
+          vendors={boqVendors}
         />
       );
     }
-
-    // 5. Vendor Spend Report
     if (currentReportId === "vendor-spend") {
       return (
         <VendorSpendReport
@@ -407,43 +531,31 @@ export default function Reports() {
           loading={loadingData}
           search={filters.search}
           onSearchChange={(search) => handleFilterChange({ search })}
-          onSelectDateRange={(dateRange) => handleFilterChange({ dateRange, startDate: "", endDate: "" })}
+          onSelectDateRange={(dateRange) =>
+            handleFilterChange({ dateRange, startDate: "", endDate: "", financialYear: "all" })
+          }
           onSelectProject={(projectId) => handleFilterChange({ projectId })}
         />
       );
     }
 
-    // 6. Generic Table Reports for all other system modules
-    const records = reportData?.records || (Array.isArray(reportData) ? reportData : reportData?.monthlySpend || []);
-    const columns = getActiveReportColumns();
-
+    const records = reportData?.records || [];
+    const columns = getBoqReportColumns();
     let summaryCards: SummaryCardItem[] = [];
-    if (currentReportId === "project-bills") {
-      const t = reportData?.totals;
-      if (t) {
-        summaryCards = [
-          { label: "Approved PO Amount", value: formatCurrency(t.approved_po_amount), subtext: "Committed (approved / ordered / delivered POs)" },
-          { label: "Actual Billed", value: formatCurrency(t.actual_billed_amount), subtext: "Valid Zoho Books bills (excl. draft & void)" },
-          { label: "Paid", value: formatCurrency(t.paid_amount), subtext: "Paid to vendors", color: "text-emerald-600" },
-          { label: "Outstanding", value: formatCurrency(t.outstanding_amount), subtext: "Billed, still payable", color: "text-rose-600" },
-          { label: "Unbilled PO Balance", value: formatCurrency(t.unbilled_po_balance), subtext: "PO commitment not yet billed", color: "text-amber-600" },
-        ];
-      }
-    }
-    if (currentReportId === "rate-savings") {
-      const totalSaved = reportData?.totalSavings || 0;
+
+    if (currentReportId === "project-bills" && reportData?.totals) {
+      const t = reportData.totals;
       summaryCards = [
-        {
-          label: "Total Negotiated Savings",
-          value: formatCurrency(totalSaved),
-          subtext: "Approved rate reductions vs original rates",
-          color: "text-emerald-600",
-        },
-        {
-          label: "Negotiation Requests",
-          value: records.length,
-          subtext: "Total item rate change requests logged",
-        },
+        { label: "Approved PO Amount", value: formatCurrency(t.approved_po_amount), subtext: "Committed (approved / ordered / delivered POs)" },
+        { label: "Actual Billed", value: formatCurrency(t.actual_billed_amount), subtext: "Valid Zoho Books bills (excl. draft & void)" },
+        { label: "Paid", value: formatCurrency(t.paid_amount), subtext: "Paid to vendors", color: "text-emerald-600" },
+        { label: "Outstanding", value: formatCurrency(t.outstanding_amount), subtext: "Billed, still payable", color: "text-rose-600" },
+        { label: "Unbilled PO Balance", value: formatCurrency(t.unbilled_po_balance), subtext: "PO commitment not yet billed", color: "text-amber-600" },
+      ];
+    } else if (currentReportId === "rate-savings") {
+      summaryCards = [
+        { label: "Total Negotiated Savings", value: formatCurrency(reportData?.totalSavings || 0), color: "text-emerald-600" },
+        { label: "Negotiation Requests", value: records.length },
       ];
     } else if (currentReportId === "projects-portfolio") {
       const totalBudget = records.reduce((s: number, r: any) => s + parseFloat(r.allocated_budget || 0), 0);
@@ -451,32 +563,26 @@ export default function Reports() {
       summaryCards = [
         { label: "Total Projects", value: records.length },
         { label: "Portfolio Budget", value: formatCompactCurrency(totalBudget), subtext: formatCurrency(totalBudget) },
-        { label: "Total PO Spend", value: formatCompactCurrency(totalSpend), color: "text-primary" },
+        { label: "Committed PO Spend", value: formatCompactCurrency(totalSpend), color: "text-primary" },
       ];
-    } else if (currentReportId === "materials-catalog" || currentReportId === "material-consumption") {
+    } else if (currentReportId === "materials-catalog") {
       const totalCatalogSpend = records.reduce((s: number, r: any) => s + parseFloat(r.total_amount_spent || 0), 0);
       summaryCards = [
-        { label: "Listed Materials", value: records.length },
-        { label: "Procured Spend", value: formatCompactCurrency(totalCatalogSpend), color: "text-primary" },
-      ];
-    } else if (currentReportId === "monthly-spend") {
-      const totalMonthlySpend = records.reduce((s: number, r: any) => s + parseFloat(r.amount || 0), 0);
-      const totalMonthlyOrders = records.reduce((s: number, r: any) => s + parseInt(r.po_count || 0), 0);
-      summaryCards = [
-        { label: "Total Period Spend", value: formatCurrency(totalMonthlySpend), color: "text-primary" },
-        { label: "Total Purchase Orders", value: totalMonthlyOrders },
+        { label: "Listed Materials", value: reportData?.pagination?.total ?? records.length },
+        { label: "Committed PO Spend", value: formatCompactCurrency(totalCatalogSpend), color: "text-primary" },
       ];
     }
 
     return (
       <GenericTableReport
-        title={activeReport?.title || "Report Records"}
-        description={activeReport?.description || "Detailed records and historical tracking."}
+        title={activeReport.title}
+        description={activeReport.description}
         columns={columns}
         records={records}
         loading={loadingData}
         summaryCards={summaryCards}
-        searchPlaceholder={`Search ${activeReport?.title || "records"}...`}
+        searchPlaceholder={`Search ${activeReport.title}...`}
+        error={reportData?.error}
       />
     );
   };
@@ -503,23 +609,33 @@ export default function Reports() {
   return (
     <Layout>
       <div className="max-w-[1600px] mx-auto pb-12">
-        {/* Reports Header Bar */}
         <ReportsHeader
           currentReportId={currentReportId}
-          reportTitle={activeReport?.title}
-          reportCategory={activeReport?.category}
+          activeReport={activeReport}
           onBackToCatalog={handleBackToCatalog}
           filters={filters}
           onFilterChange={handleFilterChange}
+          onResetFilters={handleResetFilters}
           projects={projects}
-          onRefresh={fetchReportData}
-          onExportExcel={handleExportExcel}
-          onExportCsv={handleExportCsv}
-          onExportPdf={handleExportPdf}
+          customers={zohoMeta.customers}
+          vendors={zohoMeta.vendors}
+          boqVendors={boqVendors}
+          items={zohoMeta.items}
+          branches={zohoMeta.branches}
+          financialYears={financialYears}
+          dateWindowLabel={reportData?.dateWindow?.label}
+          fetchedAt={reportData?.fetchedAt}
+          cached={reportData?.cached}
+          orgName={zohoMeta.organization?.name}
+          onRefresh={() => (currentReportId ? fetchReportData(true) : loadMetadata(true))}
+          onExportExcel={() => runExport("excel")}
+          onExportCsv={() => runExport("csv")}
+          onExportPdf={() => runExport("pdf")}
+          onPrint={() => runExport("print")}
           loading={loadingData}
+          exporting={exporting}
         />
 
-        {/* Dynamic Report View */}
         {renderReportContent()}
       </div>
     </Layout>

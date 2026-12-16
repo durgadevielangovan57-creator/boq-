@@ -1321,6 +1321,18 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             </div>
           )}
 
+          {/* Zoho Books Integration: Vendor Bills & Monthly GST Reports (Admin & Software Team Only) */}
+          {isAdminOrSoftware && orgAllows('reports') && (
+            <div className="space-y-0.5">
+              <DirectSectionLink
+                href="/zoho-integration"
+                icon={Receipt}
+                label="Zoho Bills & GST"
+                activePaths={["/zoho-integration"]}
+              />
+            </div>
+          )}
+
           {/* Approvals Section — hidden from sidebar per request; the header's
               "Approvals" dropdown now covers all of these (including PO Approvals,
               added there for parity). Block kept intact, just not rendered. */}

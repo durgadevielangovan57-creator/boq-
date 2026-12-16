@@ -92,6 +92,7 @@ import SiteReports from "@/pages/SiteReports";
 import CreateSiteReport from "@/pages/CreateSiteReport";
 import SiteReportDetail from "@/pages/SiteReportDetail";
 import Reports from "@/pages/Reports";
+import ZohoBillsGst from "@/pages/ZohoBillsGst";
 import CompanyRegister from "@/pages/CompanyRegister";
 import CompanyHome from "@/pages/CompanyHome";
 import CompanyRequests from "@/pages/admin/CompanyRequests";
@@ -233,6 +234,10 @@ function Router() {
       {/* ================= REPORTS (ZOHO BOOKS STYLE) ================= */}
       <Route path="/reports" component={Reports} />
       <Route path="/reports/:reportId" component={Reports} />
+
+      {/* ================= ZOHO BOOKS VENDOR BILLS & GST ================= */}
+      <Route path="/zoho-integration" component={ZohoBillsGst} />
+      <Route path="/zoho-integration/:tab" component={ZohoBillsGst} />
 
       {/* ================= FALLBACK ================= */}
       <Route component={NotFound} />

@@ -83,7 +83,7 @@ export function ExecutiveSummaryReport({
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Total PO Spend (Filtered)
+                Committed PO Value (Filtered)
               </span>
               <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600">
                 <DollarSign className="h-4 w-4" />
@@ -94,13 +94,13 @@ export function ExecutiveSummaryReport({
                 {formatCompactCurrency(kpis.filtered_po_total)}
               </div>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                Exact: {formatCurrency(kpis.filtered_po_total)}
+                Zoho Billed (Synced): {formatCurrency(kpis.billed_total || 0)}
               </p>
             </div>
             <div className="mt-3 pt-2.5 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-              <span>Orders: <strong className="text-foreground">{kpis.filtered_po_count || 0} POs</strong></span>
+              <span>Committed: <strong className="text-foreground">{kpis.filtered_po_count || 0} POs</strong></span>
               <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-200 bg-blue-50">
-                Committed
+                Excl. Draft/Revised
               </Badge>
             </div>
           </CardContent>

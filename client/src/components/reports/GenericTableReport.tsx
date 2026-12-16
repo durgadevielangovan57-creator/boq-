@@ -31,6 +31,7 @@ interface GenericTableReportProps {
   searchPlaceholder?: string;
   emptyMessage?: string;
   defaultSortField?: string;
+  error?: string;
 }
 
 export function GenericTableReport({
@@ -43,6 +44,7 @@ export function GenericTableReport({
   searchPlaceholder = "Search records...",
   emptyMessage = "No records found.",
   defaultSortField,
+  error,
 }: GenericTableReportProps) {
   const [search, setSearch] = useState("");
   const [sortField, setSortField] = useState<string>(
@@ -125,6 +127,11 @@ export function GenericTableReport({
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-4 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-medium">
+          {error}
+        </div>
+      )}
       {/* Metric Summary Cards (if provided) */}
       {summaryCards.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
