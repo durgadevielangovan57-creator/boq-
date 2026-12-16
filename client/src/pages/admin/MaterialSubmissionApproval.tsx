@@ -46,7 +46,15 @@ interface MaterialSubmission {
   previous_material_id?: string | null;
   previous_shop_name?: string | null;
   previous_rate?: number | null;
+  po_id?: string | null;
+  po_number?: string | null;
+  po_project_name?: string | null;
+  po_reason?: string | null;
+  requested_by_name?: string | null;
 }
+
+// Requests raised by editing a Purchase Order (rate change / shop change).
+const isPoSource = (src?: string) => src === "po_rate_change" || src === "po_shop_change";
 
 export default function MaterialSubmissionApproval() {
   const { toast } = useToast();
@@ -462,7 +470,17 @@ export default function MaterialSubmissionApproval() {
                             SAME PRICE
                           </Badge>
                         )}
-                        {submission.source !== "generate_bom" && submission.source !== "same_price" && !submission.boq_item_id && submission.previous_material_id && (
+                        {submission.source === "po_rate_change" && (
+                          <Badge variant="outline" className="border-orange-300 bg-orange-50 text-orange-800 text-[10px] px-1.5 py-0">
+                            RATE CHANGED FROM PURCHASE ORDER
+                          </Badge>
+                        )}
+                        {submission.source === "po_shop_change" && (
+                          <Badge variant="outline" className="border-orange-300 bg-orange-50 text-orange-800 text-[10px] px-1.5 py-0">
+                            SHOP CHANGED FROM PURCHASE ORDER
+                          </Badge>
+                        )}
+                        {submission.source !== "generate_bom" && submission.source !== "same_price" && !isPoSource(submission.source) && !submission.boq_item_id && submission.previous_material_id && (
                           <Badge variant="outline" className="border-teal-300 bg-teal-50 text-teal-700 text-[10px] px-1.5 py-0">
                             SHOP MAPPING
                           </Badge>
@@ -476,10 +494,10 @@ export default function MaterialSubmissionApproval() {
                   {/* Supplier/Shop Info */}
                   <div>
                     <p className="text-sm text-gray-600">
-                      {submission.source === "generate_bom" ? "Requested Shop" : "Supplier Shop"}
+                      {submission.source === "generate_bom" || submission.source === "po_shop_change" ? "Requested Shop" : "Supplier Shop"}
                     </p>
                     <p className="font-semibold">{submission.shop_name}</p>
-                    {submission.source === "generate_bom" && submission.previous_shop_name && (
+                    {(submission.source === "generate_bom" || submission.source === "po_shop_change") && submission.previous_shop_name && (
                       <p className="text-xs text-gray-500 mt-0.5">
                         Previous: <span className="line-through">{submission.previous_shop_name}</span>
                       </p>
@@ -489,12 +507,12 @@ export default function MaterialSubmissionApproval() {
                   {/* Rate and Unit */}
                   <div>
                     <p className="text-sm text-gray-600">
-                      {submission.source === "generate_bom" ? "Requested Rate" : "Rate"}
+                      {submission.source === "generate_bom" || isPoSource(submission.source) ? "Requested Rate" : "Rate"}
                     </p>
                     <p className="font-semibold">
                       ₹{Number(submission.rate).toFixed(2)} / {submission.unit}
                     </p>
-                    {submission.source === "generate_bom" && submission.previous_rate !== null && submission.previous_rate !== undefined && (
+                    {(submission.source === "generate_bom" || isPoSource(submission.source)) && submission.previous_rate !== null && submission.previous_rate !== undefined && (
                       <p className="text-xs text-gray-500 mt-0.5">
                         Previous: <span className="line-through">₹{Number(submission.previous_rate).toFixed(2)}</span>
                       </p>
@@ -518,6 +536,49 @@ export default function MaterialSubmissionApproval() {
                     })()}
                   </div>
                 </div>
+
+                {/* Source: Purchase Order - who / which PO / when */}
+                {isPoSource(submission.source) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 pb-6 border-b rounded-md bg-orange-50/50 p-3">
+                    <div className="col-span-full">
+                      <Badge variant="outline" className="border-orange-300 bg-orange-100 text-orange-800 text-[10px] px-1.5 py-0">
+                        Source: Purchase Order
+                      </Badge>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Purchase Order</p>
+                      <p className="font-semibold">{submission.po_number || "-"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Project</p>
+                      <p className="font-semibold">{submission.po_project_name || "-"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Requested By</p>
+                      <p className="font-semibold">{submission.requested_by_name || "-"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Requested On</p>
+                      <p className="font-semibold">{new Date((submission as any).submitted_at || submission.created_at).toLocaleString()}</p>
+                    </div>
+                    <div className="col-span-full text-sm">
+                      <span className="text-gray-600">
+                        {submission.source === "po_shop_change" ? "Shop change: " : "Rate change: "}
+                      </span>
+                      <span className="font-semibold">
+                        {submission.source === "po_shop_change"
+                          ? `${submission.previous_shop_name || "-"} \u2192 ${submission.shop_name || "-"} (new shop-material at \u20B9${Number(submission.rate).toFixed(2)})`
+                          : `\u20B9${Number(submission.previous_rate ?? 0).toFixed(2)} \u2192 \u20B9${Number(submission.rate).toFixed(2)}`}
+                      </span>
+                    </div>
+                    {submission.po_reason && (
+                      <div className="col-span-full">
+                        <p className="text-sm text-gray-600">Reason</p>
+                        <p className="text-sm whitespace-pre-line">{submission.po_reason}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Details */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 pb-6 border-b">

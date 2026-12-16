@@ -31,6 +31,7 @@ import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerMaterialSamePriceRoutes } from "./material_same_price_requests";
+import { registerPoMaterialChangeRequestRoutes, submitPoMaterialChangeRequests } from "./po_material_change_requests";
 import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
@@ -41,6 +42,8 @@ import { registerRichTextRoutes } from "./rich_text_routes";
 import { registerAccessRolesRoutes } from "./access_roles_routes";
 import { accessGate } from "./access_gate";
 import { registerCompanyRoutes } from "./company_routes";
+import { registerOrgBridge } from "./org_bridge";
+import { registerOrgRoutes } from "./org_routes";
 import {
   guardManualPoStatusChange,
   guardManualPoDecision,
@@ -64,6 +67,8 @@ export async function registerRoutes(
 
   // Company registration and subscription (legacy stage 1; only loaded when explicitly enabled)
   if (process.env.SUBSCRIPTIONS_ENABLED === "true") {
+    await registerOrgBridge(app); // company (org) users: must be mounted before the BOQ routes
+    await registerOrgRoutes(app); // company register / login / team / plan / Zoho connect
     await registerCompanyRoutes(app);
   }
 
@@ -117,6 +122,7 @@ export async function registerRoutes(
   await registerMaterialPriceHistoryRoutes(app);
   // Same-price confirmation requests (isolated, additive; intercepts approve/reject ONLY for source=same_price rows)
   await registerMaterialSamePriceRoutes(app);
+  await registerPoMaterialChangeRequestRoutes(app);
   // Vendor-wise rate update via shareable link (isolated, additive; proposals only, rates change only on internal approval)
   await registerVendorRateRequestRoutes(app);
   await registerZohoBooksRoutes(app);
@@ -14377,6 +14383,31 @@ export async function registerRoutes(
         );
       } catch (histErr) {
         console.error("[revise-po] failed to write PO change history:", histErr);
+      }
+
+      // 5.95 Rate / shop changes go to Materials Approval (additive, best-effort: never affects the revision).
+      try {
+        const rcReasons: Record<string, string> = changeReasons && typeof changeReasons === "object" ? changeReasons : {};
+        await submitPoMaterialChangeRequests({
+          po: { id: newPo.id, po_number: newPoNumber, project_name: existingPo.project_name },
+          prevShopId: existingPo.vendor_id ? String(existingPo.vendor_id) : null,
+          newShopId: finalVendorId ? String(finalVendorId) : null,
+          lines: (items || []).map((item: any) => {
+            const orig = existingItems.find((ei: any) => ei.id === item.id) ||
+              existingItems.find((ei: any) => (ei.item || ei.item_name) === (item.item || item.item_name) && (ei.description || "") === (item.description || ""));
+            const nm = String(item.item || item.item_name || "");
+            return {
+              materialId: item.material_id || (orig && orig.material_id) || null,
+              name: nm,
+              prevRate: orig ? parseFloat(orig.rate) : null,
+              newRate: parseFloat(item.rate),
+              reason: rcReasons[`rate_changed|${nm.trim().toLowerCase()}`] || (reason ? String(reason) : null),
+            };
+          }),
+          user,
+        });
+      } catch (poReqErr) {
+        console.error("[revise-po] PO material change requests failed (ignored):", poReqErr);
       }
 
       // 6. Update old PO status

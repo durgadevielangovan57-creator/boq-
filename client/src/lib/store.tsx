@@ -287,6 +287,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
             max_quantity: s.submission.max_quantity,
           },
           submittedBy: s.submission.shop_name || "Supplier",
+          // Requests raised by editing a Purchase Order (rate change / shop change)
+          poChange: (s.submission.source === 'po_rate_change' || s.submission.source === 'po_shop_change') ? {
+            type: s.submission.source,
+            poNumber: s.submission.po_number || '',
+            projectName: s.submission.po_project_name || '',
+            requestedBy: s.submission.requested_by_name || '',
+            reason: s.submission.po_reason || '',
+            previousShopName: s.submission.previous_shop_name || '',
+            requestedShopName: s.submission.requested_shop_name || s.submission.shop_name || '',
+            previousRate: s.submission.previous_rate,
+            requestedRate: s.submission.rate,
+          } : undefined,
           submittedAt: s.submission.submitted_at || s.submission.created_at,
           templateId: s.submission.template_id,
           shopId: s.submission.shop_id,
@@ -560,7 +572,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const approveMaterial = async (id: string, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'po_rate_change' || source === 'po_shop_change') {
       res = await apiFetch(`/material-submissions/${id}/approve`, { method: 'POST' });
     } else {
       res = await apiFetch(`/materials/${id}/approve`, { method: 'POST' });
@@ -581,7 +593,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const rejectMaterial = async (id: string, reason?: string | null, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'po_rate_change' || source === 'po_shop_change') {
       res = await apiFetch(`/material-submissions/${id}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

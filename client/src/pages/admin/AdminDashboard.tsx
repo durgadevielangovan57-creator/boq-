@@ -5042,6 +5042,11 @@ export default function AdminDashboard() {
                                           Same Price
                                         </span>
                                       )}
+                                      {request.poChange && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-800 border border-orange-300">
+                                          {request.poChange.type === 'po_shop_change' ? 'Shop Changed from Purchase Order' : 'Rate Changed from Purchase Order'}
+                                        </span>
+                                      )}
                                       {request.requestType === 'shop_rate_change' && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 border border-indigo-300">
                                           <Store className="h-3 w-3" /> Shop & Rate Change
@@ -5066,6 +5071,38 @@ export default function AdminDashboard() {
                                     </p>
                                   </div>
                                 </div>
+
+                                {request.poChange && (
+                                  <div className="rounded-md border border-orange-200 bg-orange-50 p-3 text-sm space-y-2">
+                                    <div className="text-xs text-orange-800 font-semibold uppercase tracking-wide">Source: Purchase Order</div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                      <div className="rounded-md border border-slate-200 bg-white p-3">
+                                        <p className="text-xs text-slate-500 mb-1">Previous</p>
+                                        {request.poChange.type === 'po_shop_change' && (
+                                          <p className="font-semibold">{request.poChange.previousShopName || "-"}</p>
+                                        )}
+                                        <p className="text-slate-600">₹{Number(request.poChange.previousRate || 0).toLocaleString()}</p>
+                                      </div>
+                                      <div className="rounded-md border border-orange-300 bg-white p-3">
+                                        <p className="text-xs text-orange-700 mb-1">Requested</p>
+                                        {request.poChange.type === 'po_shop_change' && (
+                                          <p className="font-semibold">{request.poChange.requestedShopName || "-"}</p>
+                                        )}
+                                        <p className="text-orange-800 font-semibold">₹{Number(request.poChange.requestedRate || 0).toLocaleString()}{request.material.unit ? ` / ${request.material.unit}` : ""}</p>
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                                      <div><span className="text-slate-500">Shop: </span><span className="font-medium">{request.submittedBy}</span></div>
+                                      <div><span className="text-slate-500">PO number: </span><span className="font-medium">{request.poChange.poNumber || "-"}</span></div>
+                                      <div><span className="text-slate-500">Project: </span><span className="font-medium">{request.poChange.projectName || "-"}</span></div>
+                                      <div><span className="text-slate-500">Requested by: </span><span className="font-medium">{request.poChange.requestedBy || "-"}</span></div>
+                                      <div className="col-span-2"><span className="text-slate-500">Requested on: </span><span className="font-medium">{new Date(request.submittedAt).toLocaleString()}</span></div>
+                                      {request.poChange.reason && (
+                                        <div className="col-span-2 whitespace-pre-line"><span className="text-slate-500">Reason: </span><span className="font-medium">{request.poChange.reason}</span></div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
 
                                 {request.requestType === 'shop_rate_change' ? (
                                   <div className="grid grid-cols-2 gap-3 text-sm mt-2">

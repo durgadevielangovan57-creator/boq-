@@ -3,6 +3,7 @@ import { pool, query } from "../db/client";
 import { authMiddleware, requireRole } from "../middleware";
 import { isZohoConfigured } from "./token_service";
 import { zohoApiRequest, ZOHO_BOOKS_ORGANIZATION_ID } from "./api_client";
+import { submitPoMaterialChangeRequests } from "../po_material_change_requests";
 import { ensurePoChangeHistoryTable, findMissingReasons, pairChanges, recordPoChanges } from "../po_change_history";
 
 /**
@@ -362,6 +363,30 @@ export function registerSyncedPoEditRoutes(app: Express) {
                 throw txErr;
             } finally {
                 client.release();
+            }
+
+            // Rate changes go to Materials Approval (additive, best-effort: never affects the saved edit).
+            try {
+                const vr = await query(`SELECT vendor_id FROM purchase_orders WHERE id::text = $1`, [id]);
+                const shopId = vr.rows[0]?.vendor_id ? String(vr.rows[0].vendor_id) : null;
+                await submitPoMaterialChangeRequests({
+                    po: { id, po_number: po.po_number, project_name: po.project_name },
+                    prevShopId: shopId,
+                    newShopId: shopId,
+                    lines: cleanItems.map((it, i) => {
+                        const row: any = matchedRowFor[i];
+                        return {
+                            materialId: it.materialId,
+                            name: it.item,
+                            prevRate: row ? Number(row.rate) || 0 : null,
+                            newRate: it.rate,
+                            reason: reasonMap[`rate_changed|${norm(it.item)}`] || null,
+                        };
+                    }),
+                    user: (req as any).user,
+                });
+            } catch (poReqErr) {
+                console.error("[zoho-edit-synced] PO material change requests failed (ignored):", poReqErr);
             }
 
             console.log(`[zoho-edit-synced] PO ${po.po_number}: edit saved, Zoho update pending`);
