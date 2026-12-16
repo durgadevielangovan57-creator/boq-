@@ -244,9 +244,19 @@ async function listZohoProjects(refresh = false) {
 
 export async function getProjectMappingOverview(refresh = false) {
   await ensureMappingTable();
+  let zohoWarning: string | null = null;
   const [boqRes, zohoProjects, mapRes] = await Promise.all([
     query(`SELECT id, name, client, status FROM boq_projects ORDER BY name ASC`),
-    listZohoProjects(refresh),
+    listZohoProjects(refresh).catch((err: any) => {
+      if (err instanceof ZohoReportError && ["ZOHO_SCOPE_MISSING", "ZOHO_AUTH_FAILED", "ZOHO_NOT_CONFIGURED"].includes(err.code)) {
+        zohoWarning =
+          `${err.message} Required Zoho Books OAuth scopes for this server's ZOHO_BOOKS_REFRESH_TOKEN: ` +
+          `ZohoBooks.projects.READ (to list Zoho projects), ZohoBooks.bills.READ, ZohoBooks.documents.READ (for bill attachments), ` +
+          `ZohoBooks.invoices.READ, ZohoBooks.creditnotes.READ, ZohoBooks.reports.READ — or ZohoBooks.fullaccess.all.`;
+        return [];
+      }
+      throw err;
+    }),
     query(`SELECT map_type, ref_id, project_id, label, mapped_by, mapped_at FROM zoho_bill_project_map WHERE map_type = 'zoho_project' ORDER BY mapped_at DESC`),
   ]);
 
@@ -290,6 +300,7 @@ export async function getProjectMappingOverview(refresh = false) {
     mappings,
     unmappedBoqProjects,
     unmappedZohoProjects,
+    zohoWarning,
   };
 }
 

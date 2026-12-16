@@ -49,6 +49,7 @@ export interface MappingOverviewData {
   }[];
   unmappedBoqProjects: { boqProjectId: string; boqProjectName: string; client: string; status: string }[];
   unmappedZohoProjects: { zohoProjectId: string; projectName: string; customerName: string; status: string }[];
+  zohoWarning?: string | null;
 }
 
 interface ProjectMappingTabProps {
