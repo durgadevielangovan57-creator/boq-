@@ -32,6 +32,7 @@ import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges,
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerMaterialSamePriceRoutes } from "./material_same_price_requests";
 import { registerPoMaterialChangeRequestRoutes, submitPoMaterialChangeRequests } from "./po_material_change_requests";
+import { registerQuoteMaterialApprovalRoutes } from "./quote_material_approval_routes";
 import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
@@ -123,6 +124,8 @@ export async function registerRoutes(
   // Same-price confirmation requests (isolated, additive; intercepts approve/reject ONLY for source=same_price rows)
   await registerMaterialSamePriceRoutes(app);
   await registerPoMaterialChangeRequestRoutes(app);
+  // Quote -> Materials Rate & New Material Approval (isolated, additive; reuses material_submissions)
+  await registerQuoteMaterialApprovalRoutes(app);
   // Vendor-wise rate update via shareable link (isolated, additive; proposals only, rates change only on internal approval)
   await registerVendorRateRequestRoutes(app);
   await registerZohoBooksRoutes(app);

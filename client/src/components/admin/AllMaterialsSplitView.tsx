@@ -16,6 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Store } from 'lucide-react';
 import { MaterialShopMappingDialog, MappingRow } from '@/components/MaterialShopMappingDialog';
 import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHistory';
+import { QuoteMaterialApprovalHistoryPanel } from '@/components/admin/QuoteMaterialApprovalHistoryPanel';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import apiFetch from '@/lib/api';
 
@@ -457,6 +458,8 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                       <Card className="border-slate-200 shadow-sm">
                         <CardContent className="p-6 space-y-6">
                           <MaterialApprovalHistory materialId={selectedMaterial.id} />
+                          <Separator />
+                          <QuoteMaterialApprovalHistoryPanel materialId={selectedMaterial.id} />
                           <Separator />
                           <div>
                             <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">System Identifiers</p>

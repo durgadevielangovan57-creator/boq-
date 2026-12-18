@@ -51,10 +51,18 @@ interface MaterialSubmission {
   po_project_name?: string | null;
   po_reason?: string | null;
   requested_by_name?: string | null;
+  quote_id?: string | null;
+  quote_number?: string | null;
+  quote_title?: string | null;
+  quote_vendor_name?: string | null;
+  quote_remarks?: string | null;
+  requested_shop_name?: string | null;
 }
 
 // Requests raised by editing a Purchase Order (rate change / shop change).
 const isPoSource = (src?: string) => src === "po_rate_change" || src === "po_shop_change";
+const isQuoteSource = (src?: string) =>
+  src === "quote_rate_update" || src === "quote_shop_material" || src === "quote_new_material";
 
 export default function MaterialSubmissionApproval() {
   const { toast } = useToast();
@@ -480,7 +488,12 @@ export default function MaterialSubmissionApproval() {
                             SHOP CHANGED FROM PURCHASE ORDER
                           </Badge>
                         )}
-                        {submission.source !== "generate_bom" && submission.source !== "same_price" && !isPoSource(submission.source) && !submission.boq_item_id && submission.previous_material_id && (
+                        {isQuoteSource(submission.source) && (
+                          <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] px-1.5 py-0">
+                            FROM QUOTE • {submission.source === "quote_new_material" ? "NEW MATERIAL" : submission.source === "quote_shop_material" ? "NEW SHOP RATE" : "RATE UPDATE"}
+                          </Badge>
+                        )}
+                        {submission.source !== "generate_bom" && submission.source !== "same_price" && !isPoSource(submission.source) && !isQuoteSource(submission.source) && !submission.boq_item_id && submission.previous_material_id && (
                           <Badge variant="outline" className="border-teal-300 bg-teal-50 text-teal-700 text-[10px] px-1.5 py-0">
                             SHOP MAPPING
                           </Badge>
@@ -507,12 +520,12 @@ export default function MaterialSubmissionApproval() {
                   {/* Rate and Unit */}
                   <div>
                     <p className="text-sm text-gray-600">
-                      {submission.source === "generate_bom" || isPoSource(submission.source) ? "Requested Rate" : "Rate"}
+                      {submission.source === "generate_bom" || isPoSource(submission.source) || isQuoteSource(submission.source) ? "Requested Rate" : "Rate"}
                     </p>
                     <p className="font-semibold">
                       ₹{Number(submission.rate).toFixed(2)} / {submission.unit}
                     </p>
-                    {(submission.source === "generate_bom" || isPoSource(submission.source)) && submission.previous_rate !== null && submission.previous_rate !== undefined && (
+                    {(submission.source === "generate_bom" || isPoSource(submission.source) || isQuoteSource(submission.source)) && submission.previous_rate !== null && submission.previous_rate !== undefined && (
                       <p className="text-xs text-gray-500 mt-0.5">
                         Previous: <span className="line-through">₹{Number(submission.previous_rate).toFixed(2)}</span>
                       </p>
@@ -536,6 +549,50 @@ export default function MaterialSubmissionApproval() {
                     })()}
                   </div>
                 </div>
+
+                {/* Source: From Quote - vendor / shop / quote ref / requested rate / submitter */}
+                {isQuoteSource(submission.source) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 pb-6 border-b rounded-md bg-emerald-50/50 p-3">
+                    <div className="col-span-full">
+                      <Badge variant="outline" className="border-emerald-300 bg-emerald-100 text-emerald-800 text-[10px] px-1.5 py-0">
+                        From Quote
+                      </Badge>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Quote Reference</p>
+                      <p className="font-semibold">
+                        {submission.quote_number || "-"}
+                        {submission.quote_title ? ` — ${submission.quote_title}` : ""}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Vendor</p>
+                      <p className="font-semibold">{submission.quote_vendor_name || "-"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Target Shop</p>
+                      <p className="font-semibold">{submission.requested_shop_name || submission.shop_name || "-"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-600">Submitted Employee</p>
+                      <p className="font-semibold">{submission.requested_by_name || "-"}</p>
+                    </div>
+                    <div className="col-span-full text-sm">
+                      <span className="text-gray-600">Rate Comparison: </span>
+                      <span className="font-semibold">
+                        {submission.previous_rate !== null && submission.previous_rate !== undefined
+                          ? `₹${Number(submission.previous_rate).toFixed(2)} → ₹${Number(submission.rate).toFixed(2)}`
+                          : `New at ₹${Number(submission.rate).toFixed(2)}`}
+                      </span>
+                    </div>
+                    {submission.quote_remarks && (
+                      <div className="col-span-full">
+                        <p className="text-sm text-gray-600">Vendor Remarks</p>
+                        <p className="text-sm whitespace-pre-line">{submission.quote_remarks}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Source: Purchase Order - who / which PO / when */}
                 {isPoSource(submission.source) && (

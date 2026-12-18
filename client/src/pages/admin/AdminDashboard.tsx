@@ -86,6 +86,7 @@ import { AllProductsSplitView } from "@/components/admin/AllProductsSplitView";
 import { MaterialPriceValidityPanel } from "@/components/admin/MaterialPriceValidityPanel";
 import { VendorRateUpdatePanel } from "@/components/admin/VendorRateUpdatePanel";
 import { VendorRateProposalsReview } from "@/components/admin/VendorRateProposalsReview";
+import { QuoteMaterialApprovalHistoryPanel } from "@/components/admin/QuoteMaterialApprovalHistoryPanel";
 import OverviewTabBar from "@/components/OverviewTabBar";
 import { usePageRefresh } from "@/lib/pageRefresh";
 import CreationsTabBar from "@/components/CreationsTabBar";
@@ -2890,6 +2891,9 @@ export default function AdminDashboard() {
                 {(user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("manage_materials")) && (
                   <VendorRateProposalsReview canReview={user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("material_approvals")} />
                 )}
+                {(user?.role === "admin" || user?.role === "software_team" || user?.role === "purchase_team" || customModules.has("manage_materials") || customModules.has("material_approvals")) && (
+                  <QuoteMaterialApprovalHistoryPanel />
+                )}
 
                 {showShopsList && (
                   <Card id="shops-list-section" className="p-4 scroll-mt-24">
@@ -5047,6 +5051,11 @@ export default function AdminDashboard() {
                                           {request.poChange.type === 'po_shop_change' ? 'Shop Changed from Purchase Order' : 'Rate Changed from Purchase Order'}
                                         </span>
                                       )}
+                                      {request.quoteChange && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                          From Quote • {request.quoteChange.type === 'quote_new_material' ? 'New Material' : request.quoteChange.type === 'quote_shop_material' ? 'New Shop Rate' : 'Rate Update'}
+                                        </span>
+                                      )}
                                       {request.requestType === 'shop_rate_change' && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 border border-indigo-300">
                                           <Store className="h-3 w-3" /> Shop & Rate Change
@@ -5071,6 +5080,39 @@ export default function AdminDashboard() {
                                     </p>
                                   </div>
                                 </div>
+
+                                {request.quoteChange && (
+                                  <div className="rounded-md border border-emerald-200 bg-emerald-50/70 p-3 text-sm space-y-2">
+                                    <div className="text-xs text-emerald-800 font-semibold uppercase tracking-wide">
+                                      Source: From Quote ({request.quoteChange.quoteNumber || "Quote"})
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                      <div className="rounded-md border border-slate-200 bg-white p-3">
+                                        <p className="text-xs text-slate-500 mb-1">Previous Rate</p>
+                                        <p className="text-slate-700 font-medium">
+                                          {request.quoteChange.previousRate !== null && request.quoteChange.previousRate !== undefined
+                                            ? `₹${Number(request.quoteChange.previousRate).toLocaleString()}${request.material.unit ? ` / ${request.material.unit}` : ""}`
+                                            : (request.quoteChange.type === 'quote_new_material' ? 'New Material' : 'New Shop Association')}
+                                        </p>
+                                      </div>
+                                      <div className="rounded-md border border-emerald-300 bg-white p-3">
+                                        <p className="text-xs text-emerald-700 mb-1">Requested Quote Rate</p>
+                                        <p className="text-emerald-800 font-semibold">
+                                          ₹{Number(request.quoteChange.requestedRate || 0).toLocaleString()}{request.material.unit ? ` / ${request.material.unit}` : ""}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-1 text-xs">
+                                      <div><span className="text-slate-500">Vendor: </span><span className="font-medium">{request.quoteChange.vendorName || "-"}</span></div>
+                                      <div><span className="text-slate-500">Shop: </span><span className="font-medium">{request.quoteChange.shopName || request.submittedBy || "-"}</span></div>
+                                      <div><span className="text-slate-500">Quote Ref: </span><span className="font-medium">{request.quoteChange.quoteNumber || "-"}{request.quoteChange.quoteTitle ? ` — ${request.quoteChange.quoteTitle}` : ""}</span></div>
+                                      <div><span className="text-slate-500">Submitted Employee: </span><span className="font-medium">{request.quoteChange.requestedBy || "-"}</span></div>
+                                      {request.quoteChange.remarks && (
+                                        <div className="col-span-full"><span className="text-slate-500">Vendor Remarks: </span><span className="font-medium">{request.quoteChange.remarks}</span></div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
 
                                 {request.poChange && (
                                   <div className="rounded-md border border-orange-200 bg-orange-50 p-3 text-sm space-y-2">

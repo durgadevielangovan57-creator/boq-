@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
     Plus, Trash2, Send, BarChart3, ArrowLeft, Search as SearchIcon, Upload, FileSpreadsheet,
-    Download, Link as LinkIcon, Copy, Loader2, FolderKanban, Users, Package, Save, Check, ChevronsUpDown, X, Pencil, Eye, Maximize2, Minimize2
+    Download, Link as LinkIcon, Copy, Loader2, FolderKanban, Users, Package, Save, Check, ChevronsUpDown, X, Pencil, Eye, Maximize2, Minimize2, ShieldCheck
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -23,6 +23,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 import { MaterialPickerDialog, PickedMaterial } from "./MaterialPickerDialog";
+import { QuoteMaterialSubmitDialog } from "./QuoteMaterialSubmitDialog";
 
 function emptyItem() {
     return { itemName: "", description: "", uom: "", quantity: 1, spec: "" };
@@ -1136,6 +1137,7 @@ function QuoteComparisonView({ quoteId, onBack }: { quoteId: string; onBack: () 
     const [quote, setQuote] = useState<any>(null);
     const [recipients, setRecipients] = useState<any[]>([]);
     const [downloading, setDownloading] = useState(false);
+    const [submitRatesOpen, setSubmitRatesOpen] = useState(false);
     const pdfRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -1298,6 +1300,15 @@ function QuoteComparisonView({ quoteId, onBack }: { quoteId: string; onBack: () 
                     <CardDescription>Compare rates submitted by each vendor for this quote.</CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSubmitRatesOpen(true)}
+                        disabled={responses.length === 0}
+                        className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                    >
+                        <ShieldCheck className="h-4 w-4 mr-1" /> Submit Rates to Materials
+                    </Button>
                     <Button variant="outline" size="sm" onClick={downloadExcel}><FileSpreadsheet className="h-4 w-4 mr-1" /> Excel</Button>
                     <Button variant="outline" size="sm" onClick={downloadPdf} disabled={downloading}>
                         {downloading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Download className="h-4 w-4 mr-1" />} PDF
@@ -1374,6 +1385,7 @@ function QuoteComparisonView({ quoteId, onBack }: { quoteId: string; onBack: () 
                     )}
                 </div>
                 {vendorIds.length > 0 && createPortal(pdfTable, document.body)}
+                <QuoteMaterialSubmitDialog open={submitRatesOpen} onOpenChange={setSubmitRatesOpen} quoteIds={[quoteId]} />
             </CardContent>
         </Card>
     );
@@ -1405,6 +1417,7 @@ function BomVendorQuoteDetail({ quoteId, onBack }: { quoteId: string; onBack: ()
     const [history, setHistory] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [downloading, setDownloading] = useState(false);
+    const [submitRatesOpen, setSubmitRatesOpen] = useState(false);
     const pdfRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -1659,6 +1672,14 @@ function BomVendorQuoteDetail({ quoteId, onBack }: { quoteId: string; onBack: ()
             <div className="flex items-center justify-between">
                 <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft className="h-4 w-4 mr-1" /> Back to Quotes</Button>
                 <div className="flex gap-2">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSubmitRatesOpen(true)}
+                        className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                    >
+                        <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Submit Rates to Materials
+                    </Button>
                     <Button variant="outline" size="sm" onClick={copyLink}><LinkIcon className="h-3.5 w-3.5 mr-1" /> Copy Link</Button>
                     <Button variant="outline" size="sm" onClick={sendWhatsApp}>Send via WhatsApp</Button>
                     <Button variant="outline" size="sm" onClick={downloadExcel}><Download className="h-3.5 w-3.5 mr-1" /> Excel</Button>
@@ -1759,6 +1780,7 @@ function BomVendorQuoteDetail({ quoteId, onBack }: { quoteId: string; onBack: ()
                 </CardContent>
             </Card>
             {createPortal(bomPdfTable, document.body)}
+            <QuoteMaterialSubmitDialog open={submitRatesOpen} onOpenChange={setSubmitRatesOpen} quoteIds={[quoteId]} />
         </div>
     );
 }
@@ -1778,6 +1800,7 @@ function ActionIconButton({ label, onClick, variant = "outline", destructive = f
                     {label === "Send" && <Send className="h-3.5 w-3.5" />}
                     {label === "Compare" && <BarChart3 className="h-3.5 w-3.5" />}
                     {label === "Edit" && <Pencil className="h-3.5 w-3.5" />}
+                    {label === "Submit Rates to Materials" && <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />}
                     {label === "Delete" && <Trash2 className={`h-3.5 w-3.5 ${destructive ? "text-destructive" : ""}`} />}
                 </Button>
             </TooltipTrigger>
@@ -1785,6 +1808,9 @@ function ActionIconButton({ label, onClick, variant = "outline", destructive = f
         </Tooltip>
     );
 }
+
+// Send button is only HIDDEN (dialog, API and code untouched). Set to true to show it again.
+const SHOW_SEND_BUTTON = false;
 
 export function QuotesTab() {
     const { toast } = useToast();
@@ -1798,6 +1824,7 @@ export function QuotesTab() {
     const [editQuoteId, setEditQuoteId] = useState<string | null>(null);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [bulkDeleting, setBulkDeleting] = useState(false);
+    const [submitQuoteIds, setSubmitQuoteIds] = useState<string[] | null>(null);
 
     // List filters (search / status / type / project)
     const [searchText, setSearchText] = useState("");
@@ -1979,10 +2006,20 @@ export function QuotesTab() {
                 const actionButtons = (
                     <div className="flex items-center justify-end gap-2">
                         {someSelected && (
-                            <Button variant="destructive" onClick={bulkRemove} disabled={bulkDeleting}>
-                                {bulkDeleting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />}
-                                Delete Selected ({selectedIds.size})
-                            </Button>
+                            <>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setSubmitQuoteIds(Array.from(selectedIds))}
+                                    className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                                >
+                                    <ShieldCheck className="h-4 w-4 mr-1" />
+                                    Submit Rates to Materials ({selectedIds.size})
+                                </Button>
+                                <Button variant="destructive" onClick={bulkRemove} disabled={bulkDeleting}>
+                                    {bulkDeleting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />}
+                                    Delete Selected ({selectedIds.size})
+                                </Button>
+                            </>
                         )}
                         <Button variant="outline" onClick={() => setProjectQuoteOpen(true)}>
                             <FolderKanban className="h-4 w-4 mr-1" /> Project Comparison Quote
@@ -2110,6 +2147,7 @@ export function QuotesTab() {
                                             {q.quote_kind === "bom_vendor" ? (
                                                 <div className="flex items-center justify-end gap-1.5">
                                                     <ActionIconButton label="View" onClick={() => setBomDetailId(q.id)} />
+                                                    <ActionIconButton label="Submit Rates to Materials" onClick={() => setSubmitQuoteIds([q.id])} />
                                                     <ActionIconButton label="Copy Link" onClick={() => {
                                                         const link = `${window.location.origin}/quote/bom/${q.open_token}`;
                                                         navigator.clipboard?.writeText(link);
@@ -2119,9 +2157,10 @@ export function QuotesTab() {
                                                 </div>
                                             ) : (
                                                 <div className="flex items-center justify-end gap-1.5">
-                                                    <ActionIconButton label="Send" onClick={() => setSendTarget(q)} />
+                                                    {SHOW_SEND_BUTTON && <ActionIconButton label="Send" onClick={() => setSendTarget(q)} />}
                                                     <ActionIconButton label="Copy Link" onClick={() => copyLink(q.id)} />
                                                     <ActionIconButton label="Compare" onClick={() => setComparisonId(q.id)} />
+                                                    <ActionIconButton label="Submit Rates to Materials" onClick={() => setSubmitQuoteIds([q.id])} />
                                                     <ActionIconButton label="Edit" onClick={() => setEditQuoteId(q.id)} />
                                                     <ActionIconButton label="Delete" variant="ghost" destructive onClick={() => remove(q.id)} />
                                                 </div>
@@ -2139,6 +2178,11 @@ export function QuotesTab() {
             <ProjectComparisonQuoteDialog open={projectQuoteOpen} onOpenChange={setProjectQuoteOpen} onCreated={load} />
             <EditQuoteDialog quoteId={editQuoteId || ""} onOpenChange={() => setEditQuoteId(null)} onSaved={load} />
             {sendTarget && <SendQuoteDialog quote={sendTarget} open={!!sendTarget} onOpenChange={(o) => !o && setSendTarget(null)} onSent={load} />}
+            <QuoteMaterialSubmitDialog
+                open={!!submitQuoteIds && submitQuoteIds.length > 0}
+                onOpenChange={(o) => { if (!o) setSubmitQuoteIds(null); }}
+                quoteIds={submitQuoteIds || []}
+            />
         </div>
     );
 }
