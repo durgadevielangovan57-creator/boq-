@@ -41,7 +41,9 @@ import {
     UserPlus,
     CloudUpload,
     FileText,
+    Calculator,
 } from "lucide-react";
+import { BoqProgressBillingTab } from "@/components/invoices/BoqProgressBillingTab";
 
 /**
  * Invoices (Zoho Books) - brand-new, self-contained page.
@@ -160,7 +162,7 @@ export default function Invoices() {
         }
     }, [status, search, page]);
 
-    const [tab, setTab] = useState<"drafts" | "zoho">("drafts");
+    const [tab, setTab] = useState<"progress" | "drafts" | "zoho">("progress");
 
     // ---- local drafts list
     const [drafts, setDrafts] = useState<DraftRow[]>([]);
@@ -558,25 +560,36 @@ export default function Invoices() {
                         <p className="text-muted-foreground mt-1">Create invoices as drafts here, then move them to Zoho Books when ready.</p>
                     </div>
                     <div className="flex gap-2">
-                        <Button variant="outline" onClick={() => (tab === "zoho" ? load() : loadDrafts())} disabled={tab === "zoho" ? loading : draftsLoading}>
-                            <RefreshCw className={`h-4 w-4 mr-2 ${(tab === "zoho" ? loading : draftsLoading) ? "animate-spin" : ""}`} /> Refresh
-                        </Button>
+                        {tab !== "progress" && (
+                            <Button variant="outline" onClick={() => (tab === "zoho" ? load() : loadDrafts())} disabled={tab === "zoho" ? loading : draftsLoading}>
+                                <RefreshCw className={`h-4 w-4 mr-2 ${(tab === "zoho" ? loading : draftsLoading) ? "animate-spin" : ""}`} /> Refresh
+                            </Button>
+                        )}
                         <Can module="invoices" action="create">
-                            <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" /> New Invoice</Button>
+                            <Button variant="outline" onClick={() => setTab("progress")}><Calculator className="h-4 w-4 mr-2" /> Auto-Draft from BOQ</Button>
+                            <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" /> New Manual Invoice</Button>
                         </Can>
                     </div>
                 </div>
 
-                <div className="flex gap-1 border-b">
+                <div className="flex flex-wrap gap-1 border-b">
+                    <button type="button" onClick={() => setTab("progress")}
+                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer ${tab === "progress" ? "border-indigo-600 text-indigo-700" : "border-transparent text-muted-foreground"}`}>
+                        BOQ Progress Billing
+                    </button>
                     <button type="button" onClick={() => setTab("drafts")}
-                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === "drafts" ? "border-indigo-600 text-indigo-700" : "border-transparent text-muted-foreground"}`}>
-                        Drafts (BOQ){drafts.filter((d) => d.status === "draft").length ? ` · ${drafts.filter((d) => d.status === "draft").length}` : ""}
+                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer ${tab === "drafts" ? "border-indigo-600 text-indigo-700" : "border-transparent text-muted-foreground"}`}>
+                        Manual Drafts (BOQ){drafts.filter((d) => d.status === "draft").length ? ` · ${drafts.filter((d) => d.status === "draft").length}` : ""}
                     </button>
                     <button type="button" onClick={() => setTab("zoho")}
-                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === "zoho" ? "border-indigo-600 text-indigo-700" : "border-transparent text-muted-foreground"}`}>
+                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer ${tab === "zoho" ? "border-indigo-600 text-indigo-700" : "border-transparent text-muted-foreground"}`}>
                         In Zoho Books
                     </button>
                 </div>
+
+                {tab === "progress" && (
+                    <BoqProgressBillingTab onOpenZohoInvoice={openDetail} />
+                )}
 
                 {tab === "drafts" && (
                     <Card>

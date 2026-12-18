@@ -856,18 +856,34 @@ export default function PurchaseOrders() {
     const handleBulkDelete = async () => {
         setIsDeletingBulk(true);
         try {
-            const promises = Array.from(selectedPoIds).map(id =>
-                apiFetch(`/api/purchase-orders/${id}`, { method: "DELETE" })
+            const ids = Array.from(selectedPoIds);
+            const results = await Promise.all(
+                ids.map(async (id) => {
+                    const r = await apiFetch(`/api/purchase-orders/${id}`, { method: "DELETE" });
+                    const body = r.ok ? null : await r.json().catch(() => ({}));
+                    return { id, ok: r.ok, message: body?.message as string | undefined };
+                })
             );
-            await Promise.all(promises);
+            const deletedIds = new Set(results.filter((r) => r.ok).map((r) => r.id));
+            const failed = results.filter((r) => !r.ok);
 
-            toast({
-                title: "Deleted",
-                description: `Successfully deleted ${selectedPoIds.size} Annexures.`,
-            });
+            if (deletedIds.size > 0) {
+                toast({
+                    title: "Deleted",
+                    description: `Successfully deleted ${deletedIds.size} Annexure${deletedIds.size > 1 ? "s" : ""}.`,
+                });
+            }
+            if (failed.length > 0) {
+                toast({
+                    title: `${failed.length} not deleted`,
+                    description: failed[0].message || "Some Annexures could not be deleted.",
+                    variant: "destructive",
+                });
+            }
 
-            setPurchaseOrders((prev) => prev.filter((po) => !selectedPoIds.has(po.id)));
-            setSelectedPoIds(new Set());
+            setPurchaseOrders((prev) => prev.filter((po) => !deletedIds.has(po.id)));
+            // Keep the ones that could not be deleted selected so the user can see them.
+            setSelectedPoIds(new Set(failed.map((r) => r.id)));
             setShowBulkDeleteDialog(false);
         } catch (error) {
             toast({

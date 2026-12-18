@@ -56,7 +56,9 @@ import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 import { DirectPoBudgetNotice, type DirectPoCheck } from "@/components/DirectPoBudgetNotice";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
-import { diffPoLines, keyLines, PoLine } from "@/lib/poChanges";
+import { diffPoLines, keyLines, cleanReason, PoLine } from "@/lib/poChanges";
+import { useAddOrSeparateChoice } from "@/components/AddOrSeparatePoDialog";
+import { appendToSyncedPo, startSeparatePo, additionsAsChanges, SEPARATE_PO_DRAFT_KEY, type PoAddition } from "@/lib/syncedPoAdditions";
 import {
     Plus,
     Trash2,
@@ -265,6 +267,8 @@ export default function CreatePurchaseOrder() {
     const [isSyncedEdit, setIsSyncedEdit] = useState<boolean>(false);
     const [syncedOriginalLines, setSyncedOriginalLines] = useState<PoLine[]>([]);
     const { askReasons, reasonDialog } = usePoChangeReasons();
+    const { askChoice, choiceDialog } = useAddOrSeparateChoice();
+    const [syncedHeaderBaseline, setSyncedHeaderBaseline] = useState<{ deliveryDate: string; paymentTerms: string; deliveryAddress: string; notes: string }>({ deliveryDate: "", paymentTerms: "", deliveryAddress: "", notes: "" });
     const [syncedBaseline, setSyncedBaseline] = useState<Record<string, { name: string; qty: number; amount: number }>>({});
     const [poDate, setPoDate] = useState<string>(
         new Date().toISOString().split("T")[0]
@@ -412,6 +416,38 @@ export default function CreatePurchaseOrder() {
                     }
                 }
 
+                // Coming from "Create a separate PO" on a synced PO: pre-fill the items and vendor.
+                if (!editPoId) {
+                    try {
+                        const raw = sessionStorage.getItem(SEPARATE_PO_DRAFT_KEY);
+                        if (raw) {
+                            sessionStorage.removeItem(SEPARATE_PO_DRAFT_KEY);
+                            const d = JSON.parse(raw);
+                            if (d?.vendorId) setVendorId(String(d.vendorId));
+                            if (Array.isArray(d?.items) && d.items.length > 0) {
+                                setItems(
+                                    d.items.map((a: any, idx: number) => ({
+                                        id: `item-draft-${idx}-${Date.now()}`,
+                                        materialId: a.materialId || null,
+                                        item: a.item || "",
+                                        description: a.description || "",
+                                        hsnCode: a.hsnCode || "",
+                                        sacCode: a.sacCode || "",
+                                        qty: Number(a.qty) || 1,
+                                        unit: normalizeUnit(a.unit),
+                                        rate: Number(a.rate) || 0,
+                                        discountPercent: Number(a.discountPercent) || 0,
+                                        gstPercentage: a.gstPercentage !== undefined && a.gstPercentage !== null ? Number(a.gstPercentage) : 18,
+                                    }))
+                                );
+                                toast({ title: "Separate PO", description: "The additional items are filled in. Review and save this new PO." });
+                            }
+                        }
+                    } catch {
+                        /* ignore a bad draft */
+                    }
+                }
+
                 // If editing existing PO, fetch its data
                 if (editPoId) {
                     const editRes = await apiFetch(`/api/manual-purchase-orders/${editPoId}`);
@@ -459,6 +495,12 @@ export default function CreatePurchaseOrder() {
                                 base[k] = cur;
                             }
                             setSyncedBaseline(base);
+                            setSyncedHeaderBaseline({
+                                deliveryDate: po.delivery_date ? new Date(po.delivery_date).toISOString().split("T")[0] : "",
+                                paymentTerms: po.payment_terms || "Net 30 Days",
+                                deliveryAddress: po.delivery_address || po.shipping_address || "",
+                                notes: po.notes || po.comments || "",
+                            });
                             setSyncedOriginalLines(
                                 keyLines(existingItems, (i: any) => ({ materialId: i.material_id, name: i.item || "", qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }))
                             );
@@ -914,9 +956,40 @@ export default function CreatePurchaseOrder() {
 
         // Edit-after-sync: save the edit, then update the SAME Zoho PO (never creates a new one).
         if (isSyncedEdit && editPoId) {
-            // Friendly pre-check of the "no increase" rule (the server enforces it too).
+            // A NEW item, or MORE quantity of an item already on the PO, is an ADDITION. Existing
+            // lines are kept exactly as they were (an increased line goes back to its original
+            // quantity; only the extra quantity becomes a new line).
+            const keyed = keyLines(items, (i) => ({ materialId: i.materialId, name: i.item, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }));
+            const origByKey = new Map(syncedOriginalLines.map((l) => [l.key, l]));
+            const additions: PoAddition[] = [];
+            const baseItems: POItem[] = [];
+            items.forEach((itm, idx) => {
+                const o = origByKey.get(keyed[idx].key);
+                const q = Number(itm.qty) || 0;
+                const toAddition = (qty: number, extra: boolean): PoAddition => ({
+                    materialId: itm.materialId || null,
+                    item: itm.item,
+                    description: itm.description || null,
+                    unit: itm.unit || "Nos",
+                    hsnCode: itm.hsnCode || null,
+                    sacCode: itm.sacCode || null,
+                    qty,
+                    rate: Number(itm.rate) || 0,
+                    discountPercent: Number(itm.discountPercent) || 0,
+                    gstPercentage: Number(itm.gstPercentage) || 0,
+                    extraOfExisting: extra,
+                });
+                if (!o) additions.push(toAddition(q, false));
+                else if (q > o.qty + 0.005) {
+                    additions.push(toAddition(q - o.qty, true));
+                    baseItems.push({ ...itm, qty: o.qty });
+                } else baseItems.push(itm);
+            });
+
+            // Friendly pre-check of the "no increase" rule on what stays on the existing lines
+            // (the server enforces it too). Extra quantity is an addition, so it is not blocked.
             const after: Record<string, { qty: number; amount: number }> = {};
-            for (const itm of items) {
+            for (const itm of baseItems) {
                 const k = itm.materialId ? `id:${itm.materialId}` : `name:${itm.item.trim().toLowerCase()}`;
                 const cur = after[k] || { qty: 0, amount: 0 };
                 cur.qty += Number(itm.qty) || 0;
@@ -942,59 +1015,102 @@ export default function CreatePurchaseOrder() {
                 return;
             }
 
+            if (additions.length > 0) {
+                const choice = await askChoice(poNumber, additions);
+                if (choice === null) return; // cancelled - nothing is saved, the form stays as it is
+                if (choice === "separate") {
+                    startSeparatePo(projectId, vendorId, additions);
+                    return;
+                }
+            }
+
             // Ask for a reason only for a new item, a removed item or a quantity increase.
-            const changes = diffPoLines(
-                syncedOriginalLines,
-                keyLines(items, (i) => ({ materialId: i.materialId, name: i.item, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }))
-            );
-            const changeReasons = await askReasons(changes);
+            const toLine = (i: POItem) => ({ materialId: i.materialId, name: i.item, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 });
+            const baseDiff = diffPoLines(syncedOriginalLines, keyLines(baseItems, toLine));
+            const changeReasons = await askReasons([...baseDiff, ...additionsAsChanges(additions)]);
             if (changeReasons === null) return; // cancelled - nothing is lost, the form stays as it is
+
+            const hb = syncedHeaderBaseline;
+            const headerChanged =
+                (deliveryDate || "") !== hb.deliveryDate ||
+                (paymentTerms || "") !== hb.paymentTerms ||
+                (deliveryAddress || "") !== hb.deliveryAddress ||
+                (notes || "") !== hb.notes;
+            // With no additions this is exactly the normal edit-and-sync. With additions, the
+            // existing PO is only edited when something other than the additions changed.
+            const needBaseEdit = additions.length === 0 || baseDiff.length > 0 || headerChanged;
+            if (additions.length > 0 && needBaseEdit && baseItems.length === 0) {
+                toast({ title: "Validation Error", description: "Keep at least one existing item on the PO.", variant: "destructive" });
+                return;
+            }
 
             try {
                 setIsSaving(true);
-                const editRes = await apiFetch(`/api/manual-purchase-orders/${editPoId}/edit-synced`, {
-                    method: "PUT",
-                    body: JSON.stringify({
-                        changeReasons,
-                        deliveryDate: deliveryDate || null,
-                        paymentTerms,
-                        deliveryAddress,
-                        notes,
-                        items: items.map((itm) => ({
-                            materialId: itm.materialId || null,
-                            item: itm.item,
-                            description: itm.description || null,
-                            hsnCode: itm.hsnCode || null,
-                            sacCode: itm.sacCode || null,
-                            qty: Number(itm.qty) || 0,
-                            unit: itm.unit || "Nos",
-                            rate: Number(itm.rate) || 0,
-                            discountPercent: Number(itm.discountPercent) || 0,
-                            gstPercentage: Number(itm.gstPercentage) || 0,
-                        })),
-                    }),
-                });
-                if (!editRes.ok) {
-                    const errData = await editRes.json().catch(() => ({}));
-                    toast({
-                        title: "Changes not saved",
-                        description: errData.message || "Failed to save changes to the Purchase Order.",
-                        variant: "destructive",
+                if (needBaseEdit) {
+                    const editRes = await apiFetch(`/api/manual-purchase-orders/${editPoId}/edit-synced`, {
+                        method: "PUT",
+                        body: JSON.stringify({
+                            changeReasons,
+                            deliveryDate: deliveryDate || null,
+                            paymentTerms,
+                            deliveryAddress,
+                            notes,
+                            items: baseItems.map((itm) => ({
+                                materialId: itm.materialId || null,
+                                item: itm.item,
+                                description: itm.description || null,
+                                hsnCode: itm.hsnCode || null,
+                                sacCode: itm.sacCode || null,
+                                qty: Number(itm.qty) || 0,
+                                unit: itm.unit || "Nos",
+                                rate: Number(itm.rate) || 0,
+                                discountPercent: Number(itm.discountPercent) || 0,
+                                gstPercentage: Number(itm.gstPercentage) || 0,
+                            })),
+                        }),
                     });
-                    return; // stay on the page so nothing the user typed is lost
+                    if (!editRes.ok) {
+                        const errData = await editRes.json().catch(() => ({}));
+                        toast({
+                            title: "Changes not saved",
+                            description: errData.message || "Failed to save changes to the Purchase Order.",
+                            variant: "destructive",
+                        });
+                        return; // stay on the page so nothing the user typed is lost
+                    }
+
+                    setIsSyncingZoho(true);
+                    const syncRes = await apiFetch(`/api/zoho-books/purchase-orders/${editPoId}/sync`, { method: "POST" });
+                    const syncData = await syncRes.json().catch(() => ({}));
+                    if (syncRes.ok) {
+                        toast({ title: "Updated in Zoho Books", description: `Changes to ${poNumber} are now in Zoho Books.` });
+                    } else {
+                        toast({
+                            title: "Saved, but Zoho Books was not updated yet",
+                            description:
+                                (syncData.message || "The Zoho update failed.") +
+                                (additions.length > 0
+                                    ? " The new items were NOT added yet. Use “Retry Zoho Update” on the PO page, then add them again."
+                                    : " Use “Retry Zoho Update” on the PO page."),
+                            variant: "destructive",
+                        });
+                        setLocation(`/purchase-orders/${editPoId}`);
+                        return;
+                    }
                 }
 
-                setIsSyncingZoho(true);
-                const syncRes = await apiFetch(`/api/zoho-books/purchase-orders/${editPoId}/sync`, { method: "POST" });
-                const syncData = await syncRes.json().catch(() => ({}));
-                if (syncRes.ok) {
-                    toast({ title: "Updated in Zoho Books", description: `Changes to ${poNumber} are now in Zoho Books.` });
-                } else {
-                    toast({
-                        title: "Saved, but Zoho Books was not updated yet",
-                        description: (syncData.message || "The Zoho update failed.") + " Use “Retry Zoho Update” on the PO page.",
-                        variant: "destructive",
-                    });
+                if (additions.length > 0) {
+                    const r = await appendToSyncedPo(editPoId, additions, cleanReason(Object.values(changeReasons).join("\n")));
+                    if (!r.saved) {
+                        toast({ title: "Items not added", description: r.message, variant: "destructive" });
+                        if (!needBaseEdit) return; // nothing was saved: stay on the page
+                    } else {
+                        toast({
+                            title: r.synced ? "Added and synced" : "Saved here, not yet in Zoho Books",
+                            description: r.message,
+                            variant: r.synced ? undefined : "destructive",
+                        });
+                    }
                 }
                 setLocation(`/purchase-orders/${editPoId}`);
             } catch (err: any) {
@@ -1324,6 +1440,7 @@ export default function CreatePurchaseOrder() {
     return (
         <Layout>
             {reasonDialog}
+            {choiceDialog}
             <div className="space-y-6 pb-20">
                 <ProcurementTabBar active="purchase-orders" />
 

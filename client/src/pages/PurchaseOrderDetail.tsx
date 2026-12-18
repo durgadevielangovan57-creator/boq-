@@ -72,6 +72,8 @@ import { useAuth } from "@/lib/auth-context";
 import html2pdf from "html2pdf.js";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
+import { useAddOrSeparateChoice } from "@/components/AddOrSeparatePoDialog";
+import { appendToSyncedPo, startSeparatePo, additionsAsChanges, type PoAddition } from "@/lib/syncedPoAdditions";
 import { PoChangeLogPreview, PoApprovalChanges, fetchPoChanges, type PoChangeData } from "@/components/PoChangeLog";
 import { diffPoLines, cleanReason } from "@/lib/poChanges";
 
@@ -657,6 +659,7 @@ export default function PurchaseOrderDetail({
     const [isSyncEditMode, setIsSyncEditMode] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
     const { askReasons, reasonDialog } = usePoChangeReasons();
+    const { askChoice, choiceDialog } = useAddOrSeparateChoice();
     const [showAddItemDialog, setShowAddItemDialog] = useState(false);
     const [isLoadingMaterials, setIsLoadingMaterials] = useState(false);
 
@@ -973,9 +976,10 @@ export default function PurchaseOrderDetail({
                 // Now start our revision
                 startRevision(false);
             } else {
+                const errBody = await res.json().catch(() => ({}));
                 toast({
                     title: "Error",
-                    description: "Failed to delete previous revision.",
+                    description: errBody.message || "Failed to delete previous revision.",
                     variant: "destructive",
                 });
                 setIsSubmitting(false);
@@ -1079,6 +1083,106 @@ export default function PurchaseOrderDetail({
             editedItems.map((i) => ({ key: i.id, name: i.item || i.item_name || "", qty: parseFloat(i.qty) || 0, rate: parseFloat(i.rate) || 0 }))
         );
 
+    // Edit & Sync: a NEW item, or MORE quantity of an item already on the PO, is an ADDITION.
+    // The existing lines are kept exactly as they were (an increased line goes back to its original
+    // quantity; only the extra quantity becomes a new line).
+    const splitSyncAdditions = () => {
+        const orig = new Map(initialItems.map((i) => [i.id, i]));
+        const additions: PoAddition[] = [];
+        const baseItems: PurchaseOrderItem[] = [];
+        const toAddition = (it: PurchaseOrderItem, qty: number, extra: boolean): PoAddition => ({
+            materialId: it.material_id || null,
+            item: it.item || it.item_name || "",
+            description: it.description || null,
+            unit: it.unit || "Nos",
+            hsnCode: it.hsn_code || null,
+            sacCode: it.sac_code || null,
+            qty,
+            rate: parseFloat(it.rate) || 0,
+            discountPercent: parseFloat(String(it.discount_percent ?? 0)) || 0,
+            gstPercentage: it.tax_rate ?? 18,
+            extraOfExisting: extra,
+        });
+        for (const it of editedItems) {
+            const o = orig.get(it.id);
+            const q = parseFloat(it.qty) || 0;
+            if (!o) {
+                additions.push(toAddition(it, q, false));
+            } else if (q > (parseFloat(o.qty) || 0) + 0.005) {
+                additions.push(toAddition(it, q - (parseFloat(o.qty) || 0), true));
+                baseItems.push({ ...it, qty: o.qty });
+            } else {
+                baseItems.push(it);
+            }
+        }
+        return { additions, baseItems };
+    };
+
+    const saveSyncEditWithAdditions = async (additions: PoAddition[], baseItems: PurchaseOrderItem[]) => {
+        if (!po) return;
+        const choice = await askChoice(po.po_number, additions);
+        if (choice === null) return; // cancelled: nothing is saved, the edit stays open
+        if (choice === "separate") {
+            startSeparatePo(po.project_id, po.vendor_id, additions);
+            return;
+        }
+        const line = (i: PurchaseOrderItem) => ({ key: i.id, name: i.item || i.item_name || "", qty: parseFloat(i.qty) || 0, rate: parseFloat(i.rate) || 0 });
+        const baseDiff = diffPoLines(initialItems.map(line), baseItems.map(line));
+        const reasons = await askReasons([...baseDiff, ...additionsAsChanges(additions)]);
+        if (reasons === null) return;
+
+        const origDate = po.delivery_date ? new Date(po.delivery_date).toISOString().split("T")[0] : "";
+        const headerChanged =
+            editableDeliveryDate !== origDate ||
+            (paymentTerms || "") !== (po.payment_terms || "") ||
+            (shippingAddress || "") !== (po.shipping_address || "");
+
+        let baseSaved = false;
+        if (baseDiff.length > 0 || headerChanged) {
+            if (baseItems.length === 0) {
+                toast({ title: "Error", description: "Keep at least one existing item on the PO.", variant: "destructive" });
+                return;
+            }
+            const outcome = await submitSyncEdit(reasons, baseItems, true);
+            if (outcome === "failed") return;
+            baseSaved = true;
+            if (outcome === "saved_not_synced") {
+                toast({
+                    title: "New items not added yet",
+                    description: "Your other changes are saved but not yet in Zoho Books. Use \u201cRetry Zoho Update\u201d first, then add the new items again.",
+                    variant: "destructive",
+                });
+                setIsReviseMode(false);
+                setIsSyncEditMode(false);
+                await fetchPODetail();
+                return;
+            }
+        }
+
+        setIsSubmitting(true);
+        try {
+            const r = await appendToSyncedPo(po.id, additions, cleanReason(Object.values(reasons).join("\n")));
+            if (!r.saved) {
+                toast({ title: "Items not added", description: r.message, variant: "destructive" });
+                if (!baseSaved) return; // nothing was saved: stay on the edit screen
+            } else {
+                toast({
+                    title: r.synced ? "Added and synced" : "Saved here, not yet in Zoho Books",
+                    description: r.message,
+                    variant: r.synced ? undefined : "destructive",
+                });
+            }
+            setIsReviseMode(false);
+            setIsSyncEditMode(false);
+            await fetchPODetail();
+            onChanged?.();
+        } catch (err: any) {
+            toast({ title: "Error", description: err?.message || "Failed to add the items.", variant: "destructive" });
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     const handleSaveRevisionClick = async () => {
         if (editedItems.length === 0) {
             toast({ title: "Error", description: "PO must have at least one item.", variant: "destructive" });
@@ -1093,6 +1197,14 @@ export default function PurchaseOrderDetail({
         if (!paymentTerms) {
             toast({ title: "Error", description: "Payment Terms are mandatory.", variant: "destructive" });
             return;
+        }
+
+        if (isSyncEditMode) {
+            const { additions, baseItems } = splitSyncAdditions();
+            if (additions.length > 0) {
+                await saveSyncEditWithAdditions(additions, baseItems);
+                return;
+            }
         }
 
         const changes = computeChanges();
@@ -1114,8 +1226,12 @@ export default function PurchaseOrderDetail({
     };
 
     // Edit & Sync Changes: save in place, then push ONLY the changes to the same Zoho Books PO.
-    const submitSyncEdit = async (reasons: Record<string, string>) => {
-        if (!po) return;
+    const submitSyncEdit = async (
+        reasons: Record<string, string>,
+        itemsOverride?: PurchaseOrderItem[],
+        keepEditing = false
+    ): Promise<"failed" | "saved_not_synced" | "synced"> => {
+        if (!po) return "failed";
         setIsSubmitting(true);
         try {
             const res = await apiFetch(`/api/purchase-orders/${po.id}/edit-synced`, {
@@ -1126,7 +1242,7 @@ export default function PurchaseOrderDetail({
                     paymentTerms,
                     deliveryAddress: shippingAddress || null,
                     changeReasons: reasons,
-                    items: editedItems.map((it) => ({
+                    items: (itemsOverride ?? editedItems).map((it) => ({
                         materialId: it.material_id || null,
                         item: it.item || it.item_name,
                         description: it.description || null,
@@ -1143,7 +1259,7 @@ export default function PurchaseOrderDetail({
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 toast({ title: "Changes not saved", description: data.message || "Failed to save changes.", variant: "destructive" });
-                return;
+                return "failed";
             }
             const syncRes = await apiFetch(`/api/zoho-books/purchase-orders/${po.id}/sync`, { method: "POST" });
             const syncData = await syncRes.json().catch(() => ({}));
@@ -1156,11 +1272,15 @@ export default function PurchaseOrderDetail({
                     variant: "destructive",
                 });
             }
-            setIsReviseMode(false);
-            setIsSyncEditMode(false);
-            await fetchPODetail();
+            if (!keepEditing) {
+                setIsReviseMode(false);
+                setIsSyncEditMode(false);
+                await fetchPODetail();
+            }
+            return syncRes.ok ? "synced" : "saved_not_synced";
         } catch (err: any) {
             toast({ title: "Error", description: err?.message || "Failed to save changes.", variant: "destructive" });
+            return "failed";
         } finally {
             setIsSubmitting(false);
         }
@@ -2203,6 +2323,7 @@ export default function PurchaseOrderDetail({
 
                 {/* Reason dialog (only for new item / removed item / quantity increase) */}
                 {reasonDialog}
+                {choiceDialog}
 
                 <PoHistoryDialog
                     open={showHistory}

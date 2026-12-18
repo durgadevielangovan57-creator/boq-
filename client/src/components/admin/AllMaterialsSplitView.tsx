@@ -17,6 +17,7 @@ import { Store } from 'lucide-react';
 import { MaterialShopMappingDialog, MappingRow } from '@/components/MaterialShopMappingDialog';
 import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHistory';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import apiFetch from '@/lib/api';
 
 interface AllMaterialsSplitViewProps {
   materials: any[]; localShops: any[]; categories: string[];
@@ -91,11 +92,28 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
     { id: 2, bomName: "BOM-Retail-A", project: "Retail Store Expansion", qty: 120, unit: selectedMaterial?.unit || 'pcs', date: "2026-04-02", status: "Pending", section: "Interior" }
   ], [selectedMaterial]);
   const mockBOQUsage = useMemo(() => [{ id: 1, boqName: "BOQ-Office-Reno", project: "Office Renovation", qty: 300, unit: selectedMaterial?.unit || 'pcs', date: "2026-01-20", status: "Finalized", section: "Fitout" }], [selectedMaterial]);
-  const mockHistory = useMemo(() => [
-    { id: 1, action: "Rate updated", from: "₹1,200", to: "₹1,250", by: "Admin User", date: "2026-05-01T10:30:00" },
-    { id: 2, action: "Vendor changed", from: "Shop A", to: "Shop B", by: "Purchase Team", date: "2026-02-15T14:20:00" },
-    { id: 3, action: "Material created", from: "", to: "", by: "Admin User", date: selectedMaterial?.created_at || "2025-11-10T09:00:00" }
-  ], [selectedMaterial]);
+  // REAL rate history of the selected material (who / what / when), from the price-history log.
+  // Newest first. null = not loaded yet.
+  const [priceHistory, setPriceHistory] = useState<any[] | null>(null);
+  const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
+  const [priceHistoryError, setPriceHistoryError] = useState(false);
+  useEffect(() => {
+    const id = selectedMaterial?.id;
+    if (!id) { setPriceHistory(null); return; }
+    let cancelled = false;
+    setPriceHistoryLoading(true);
+    setPriceHistoryError(false);
+    apiFetch(`/api/material-prices/${id}/history`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('history failed'))))
+      .then((d) => { if (!cancelled) setPriceHistory(Array.isArray(d.history) ? d.history : []); })
+      .catch(() => { if (!cancelled) { setPriceHistory(null); setPriceHistoryError(true); } })
+      .finally(() => { if (!cancelled) setPriceHistoryLoading(false); });
+    return () => { cancelled = true; };
+    // refetch when another material is opened or its rate changes (e.g. after Edit Material -> Save)
+  }, [selectedMaterial?.id, selectedMaterial?.rate]);
+  const inr = (n: any) => (n === null || n === undefined || n === '' || isNaN(Number(n)) ? '-' : `\u20B9${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+  // Date the rate was last set/changed/confirmed = newest history entry (falls back to the created date).
+  const lastRateDate: string | null = priceHistory && priceHistory.length > 0 ? priceHistory[0].changed_at : (selectedMaterial?.created_at || null);
 
   return (
     <div className={`flex flex-col md:flex-row border rounded-xl overflow-hidden bg-background shadow-sm transition-all duration-300 ${isFullScreen ? 'fixed inset-4 z-50 shadow-2xl' : 'h-[800px]'}`}>
@@ -352,8 +370,8 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                             <div className="flex flex-col"><span className="text-xs text-slate-500 mb-1">SAC Code</span><span className="text-sm font-medium">{selectedMaterial.sacCode || selectedMaterial.sac_code || selectedMaterial.template_sac_code || '-'}</span></div>
                             <div className="flex flex-col">
                               <span className="text-xs text-slate-500 mb-1">Last Rate Update</span>
-                              <div className={`text-sm font-medium flex items-center gap-1.5 ${!selectedMaterial.created_at ? 'text-slate-500' : differenceInDays(new Date(), new Date(selectedMaterial.created_at)) > 90 ? 'text-amber-600' : 'text-green-600'}`}>
-                                {selectedMaterial.created_at ? (<>{differenceInDays(new Date(), new Date(selectedMaterial.created_at)) > 90 ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}{format(new Date(selectedMaterial.created_at), 'dd MMM yyyy')} ({differenceInDays(new Date(), new Date(selectedMaterial.created_at))} days ago)</>) : 'Date not recorded'}
+                              <div className={`text-sm font-medium flex items-center gap-1.5 ${!lastRateDate ? 'text-slate-500' : differenceInDays(new Date(), new Date(lastRateDate)) > 90 ? 'text-amber-600' : 'text-green-600'}`}>
+                                {priceHistoryLoading && priceHistory === null ? (<span className="text-slate-400">Loading...</span>) : lastRateDate ? (<>{differenceInDays(new Date(), new Date(lastRateDate)) > 90 ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}{format(new Date(lastRateDate), 'dd MMM yyyy')} ({differenceInDays(new Date(), new Date(lastRateDate))} days ago)</>) : 'Date not recorded'}
                               </div>
                             </div>
                           </div>
@@ -412,16 +430,25 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300 max-w-2xl">
                       <h3 className="font-semibold text-slate-800 flex items-center gap-2"><Activity className="h-4 w-4 text-slate-400" /> Modification Timeline</h3>
                       <div className="relative border-l-2 border-slate-100 ml-3 space-y-8">
-                        {mockHistory.map((item, i) => (
-                          <div key={item.id} className="relative pl-6">
-                            <span className={`absolute -left-[9px] top-1 h-4 w-4 rounded-full border-4 border-white ${i === 0 ? 'bg-blue-500' : 'bg-slate-300'}`} />
-                            <div className="flex flex-col">
-                              <span className="text-sm font-bold text-slate-800">{item.action}</span>
-                              {item.from || item.to ? (<span className="text-sm text-slate-500 mt-1">Changed from <span className="line-through">{item.from}</span> to <span className="font-semibold text-slate-700">{item.to}</span></span>) : null}
-                              <div className="flex items-center gap-2 mt-2 text-xs text-slate-400 font-medium"><span>By {item.by}</span><span>•</span><Clock className="h-3 w-3" /><span>{format(new Date(item.date), 'dd MMM yyyy, HH:mm')}</span></div>
+                        {priceHistoryLoading && priceHistory === null && (<p className="pl-6 text-sm text-slate-400">Loading history...</p>)}
+                        {priceHistoryError && (<p className="pl-6 text-sm text-red-500">Could not load the history. Please try again.</p>)}
+                        {!priceHistoryLoading && !priceHistoryError && priceHistory !== null && priceHistory.length === 0 && (<p className="pl-6 text-sm text-slate-400">No history recorded for this material yet.</p>)}
+                        {(priceHistory || []).map((item: any, i: number) => {
+                          const isCreate = item.source === 'created' || item.source === 'initial';
+                          const title = isCreate ? 'Material added' : item.source === 'confirmed' ? 'Rate confirmed as still valid' : 'Rate updated';
+                          return (
+                            <div key={item.id} className="relative pl-6">
+                              <span className={`absolute -left-[9px] top-1 h-4 w-4 rounded-full border-4 border-white ${i === 0 ? 'bg-blue-500' : 'bg-slate-300'}`} />
+                              <div className="flex flex-col">
+                                <span className="text-sm font-bold text-slate-800">{title}</span>
+                                {isCreate ? (<span className="text-sm text-slate-500 mt-1">Original rate <span className="font-semibold text-slate-700">{inr(item.new_rate)}</span></span>)
+                                  : item.source === 'confirmed' ? (<span className="text-sm text-slate-500 mt-1">Rate stays <span className="font-semibold text-slate-700">{inr(item.new_rate)}</span>{item.note ? ` \u2013 ${item.note}` : ''}</span>)
+                                    : (<span className="text-sm text-slate-500 mt-1">Changed from <span className="line-through">{inr(item.previous_rate)}</span> to <span className="font-semibold text-slate-700">{inr(item.new_rate)}</span></span>)}
+                                <div className="flex items-center gap-2 mt-2 text-xs text-slate-400 font-medium"><span>{isCreate ? 'Added by' : item.source === 'confirmed' ? 'Confirmed by' : 'Edited by'} {item.changed_by || 'not recorded'}</span><span>&bull;</span><Clock className="h-3 w-3" /><span>{format(new Date(item.changed_at), 'dd MMM yyyy, HH:mm')}</span>{item.shop_name ? (<><span>&bull;</span><span>{item.shop_name}</span></>) : null}</div>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
