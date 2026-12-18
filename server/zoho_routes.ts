@@ -8,6 +8,7 @@ import { findZohoItemMatch, searchZohoBooksItems, createZohoBooksItem, getZohoIt
 import { guardManualPoZohoSync, guardPoApprovedForZohoSync } from "./manual_po_workflow";
 import { registerZohoDescriptionBackfillRoutes } from "./zoho/description_backfill";
 import { registerSyncedPoEditRoutes, ZOHO_EDITABLE_PO_STATUSES } from "./zoho/synced_po_edit";
+import { registerSyncedPoAddItemsRoutes } from "./zoho/synced_po_add_items";
 import { vendorNeedsReverseCharge, isReverseChargeRequiredError, pickReverseChargeTaxId } from "./zoho/reverse_charge";
 import {
     ensureZohoSettingsSchema,
@@ -108,6 +109,8 @@ export async function registerZohoBooksRoutes(app: Express) {
     registerZohoDescriptionBackfillRoutes(app);
     // Edit-after-sync for direct POs (changes are pushed to the SAME Zoho PO, never a new one).
     registerSyncedPoEditRoutes(app);
+    // Add MORE items to an already-synced PO without touching any existing line (append only).
+    registerSyncedPoAddItemsRoutes(app);
     // Zoho Books status of every PO (read only) - lets the PO list show e.g. "Rejected".
     app.get(
         "/api/zoho-books/purchase-orders/zoho-statuses",

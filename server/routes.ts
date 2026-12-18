@@ -13785,9 +13785,22 @@ export async function registerRoutes(
         // 3. Before creating new POs, remove any existing POs for this specific version
         // This prevents duplicating POs if the user clicks "Confirm & Generate" again.
         const existingPOs = await query(
-          "SELECT id FROM purchase_orders WHERE project_id = $1 AND version_id = $2",
+          "SELECT id, po_number, zoho_purchase_order_id, zoho_sync_status FROM purchase_orders WHERE project_id = $1 AND version_id = $2",
           [projectId, versionId]
         );
+        // POs already in Zoho Books are never deleted. Regenerating would have to delete them,
+        // so stop here, before anything is removed.
+        const syncedExisting = existingPOs.rows.filter(
+          (r: any) => r.zoho_purchase_order_id || r.zoho_sync_status === "synced"
+        );
+        if (syncedExisting.length > 0) {
+          return res.status(409).json({
+            message: `Cannot regenerate the POs for this version: ${syncedExisting
+              .map((r: any) => r.po_number)
+              .join(", ")} ${syncedExisting.length > 1 ? "are" : "is"} already synced to Zoho Books and cannot be deleted. Nothing was changed.`,
+            zohoSynced: true,
+          });
+        }
 
         for (const row of existingPOs.rows) {
           await query("DELETE FROM purchase_order_items WHERE po_id = $1", [row.id]);
@@ -15158,6 +15171,19 @@ export async function registerRoutes(
   app.delete("/api/purchase-orders/:id", authMiddleware, async (req: Request, res: Response) => {
     const { id } = req.params;
     try {
+      // A PO that is in Zoho Books must never be deleted here: its Zoho copy would be left
+      // behind with no record of it in this app.
+      const zohoGuard = await query(
+        "SELECT po_number, zoho_purchase_order_id, zoho_sync_status FROM purchase_orders WHERE id::text = $1",
+        [id]
+      );
+      const guardRow = zohoGuard.rows[0];
+      if (guardRow && (guardRow.zoho_purchase_order_id || guardRow.zoho_sync_status === "synced")) {
+        return res.status(409).json({
+          message: `${guardRow.po_number} is already synced to Zoho Books, so it cannot be deleted. Nothing was deleted.`,
+          zohoSynced: true,
+        });
+      }
       await query("BEGIN");
       try {
         // Remove child items first

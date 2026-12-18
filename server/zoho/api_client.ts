@@ -24,6 +24,40 @@ export const ZOHO_DEFAULT_TAX_EXEMPTION_ID =
     process.env.ZOHO_DEFAULT_TAX_EXEMPTION_ID || "";
 
 /**
+ * Zoho Books rejects any text field (item name, description, notes, terms, ...)
+ * containing the characters "<" or ">" with: "The characters < and > are not
+ * supported. Please remove them and try again." Sanitize every string in an
+ * outgoing body so a stray "<" in a material name or description can't fail a sync.
+ *  - Real HTML tags ("<b>", "</p>", "<br/>") are removed; other "<text>" becomes "(text)".
+ *  - "<=" / ">=" become "at most" / "at least"; remaining "<" / ">" become
+ *    "less than" / "greater than" so the meaning survives (e.g. "Pipe <10mm").
+ * Returns a new value; the input is never mutated (payloads are reused across retries).
+ */
+export function sanitizeZohoText(value: string): string {
+    if (!/[<>]/.test(value)) return value;
+    return value
+        .replace(/<\/?(?:b|i|u|p|br|hr|div|span|strong|em|ul|ol|li|a|table|tr|td|th|h[1-6])\b[^<>]*>/gi, " ")
+        .replace(/<([A-Za-z][\w .-]{0,40})>/g, "($1)")
+        .replace(/<=/g, " at most ")
+        .replace(/>=/g, " at least ")
+        .replace(/</g, " less than ")
+        .replace(/>/g, " greater than ")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+}
+
+export function sanitizeZohoBody<T>(body: T): T {
+    if (typeof body === "string") return sanitizeZohoText(body) as unknown as T;
+    if (Array.isArray(body)) return body.map((v) => sanitizeZohoBody(v)) as unknown as T;
+    if (body && typeof body === "object" && Object.getPrototypeOf(body) === Object.prototype) {
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(body as Record<string, any>)) out[k] = sanitizeZohoBody(v);
+        return out as T;
+    }
+    return body;
+}
+
+/**
  * Backend-only helper for calling the Zoho Books v3 API. Handles attaching
  * the (server-cached) OAuth access token and org id, and retries once after
  * refreshing the token on a 401. Never accepts or logs a raw token from the
@@ -49,7 +83,7 @@ export async function zohoApiRequest(
                 Authorization: `Zoho-oauthtoken ${token}`,
                 "Content-Type": "application/json",
             },
-            body: init.body ? JSON.stringify(init.body) : undefined,
+            body: init.body ? JSON.stringify(sanitizeZohoBody(init.body)) : undefined,
         });
 
     let res = await doFetch(accessToken);

@@ -19,6 +19,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
+import zlib from "zlib";
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -442,35 +443,247 @@ async function getMappedZohoProject(boqProjectId: string) {
   };
 }
 
-export async function listMappedProjectBills(boqProjectId: string) {
-  const mapping = await getMappedZohoProject(boqProjectId);
-  const headers = await fetchAllZohoPaged(
-    `/bills?project_id=${encodeURIComponent(mapping.zohoProjectId)}&sort_column=date&sort_order=D`,
-    "bills",
-    25
-  );
+const periodBillsCache = new Map<string, { expiresAt: number; data: any }>();
 
-  // Fetch bill details in paced batches of 4 so we inspect documents[] & accurate attachment counts
-  const detailedBills: any[] = [];
-  for (let i = 0; i < headers.length; i += 4) {
-    const batch = headers.slice(i, i + 4);
-    const details = await Promise.all(
-      batch.map(async (h) => {
-        try {
-          const r = await zohoReportGet(`/bills/${encodeURIComponent(h.bill_id)}`);
-          return r?.bill || h;
-        } catch {
-          return h;
-        }
-      })
-    );
-    detailedBills.push(...details);
-    if (i + 4 < headers.length) await sleep(150);
+export async function listBillsWithAttachmentsAndPos(args: {
+  scope: "project" | "all";
+  boqProjectId?: string;
+  financialYear?: string;
+  month?: number | string;
+  fromDate?: string;
+  toDate?: string;
+  allDates?: boolean;
+  refresh?: boolean;
+}) {
+  const orgScope = String(getCurrentZohoOrgId() ?? ZOHO_BOOKS_ORGANIZATION_ID ?? "global");
+  const hasDateFilter = Boolean(args.fromDate || args.toDate || args.month || args.financialYear);
+  const resolvedPeriod =
+    !args.allDates && (args.scope === "all" || hasDateFilter)
+      ? resolveIndianGstPeriod({
+          financialYear: args.financialYear,
+          month: args.month,
+          fromDate: args.fromDate,
+          toDate: args.toDate,
+        })
+      : null;
+
+  const mapping =
+    args.scope === "project"
+      ? await getMappedZohoProject(String(args.boqProjectId || ""))
+      : null;
+
+  const cacheKey = `${orgScope}:${args.scope}:${mapping?.boqProjectId || "all"}:${resolvedPeriod?.fromDate || "all"}:${resolvedPeriod?.toDate || "all"}`;
+  if (!args.refresh) {
+    const hit = periodBillsCache.get(cacheKey);
+    if (hit && Date.now() < hit.expiresAt) {
+      return hit.data;
+    }
   }
 
-  const bills = detailedBills.map((b: any) => {
+  const queryParts = ["sort_column=date", "sort_order=D"];
+  if (mapping) {
+    queryParts.push(`project_id=${encodeURIComponent(mapping.zohoProjectId)}`);
+  }
+  if (resolvedPeriod) {
+    queryParts.push(`date_start=${encodeURIComponent(resolvedPeriod.fromDate)}`);
+    queryParts.push(`date_end=${encodeURIComponent(resolvedPeriod.toDate)}`);
+  }
+
+  const headers = await fetchAllZohoPaged(`/bills?${queryParts.join("&")}`, "bills", 25);
+
+  // Check read-only local zoho_bills cache first so large multi-month listings stay fast (< 5s)
+  const headerIds = headers.map((h) => String(h.bill_id)).filter(Boolean);
+  const cachedDetailById = new Map<string, any>();
+  if (headerIds.length > 0) {
+    const dbCached = await query(
+      `SELECT zoho_bill_id, sub_total, tax_total, zoho_project_id, zoho_project_name, zoho_purchaseorder_ids, raw
+         FROM zoho_bills
+        WHERE zoho_bill_id = ANY($1)`,
+      [headerIds]
+    ).catch(() => ({ rows: [] as any[] }));
+    for (const r of dbCached.rows) {
+      if (r.raw && typeof r.raw === "object") {
+        cachedDetailById.set(String(r.zoho_bill_id), r.raw);
+      } else {
+        cachedDetailById.set(String(r.zoho_bill_id), {
+          sub_total: r.sub_total,
+          tax_total: r.tax_total,
+          project_id: r.zoho_project_id,
+          project_name: r.zoho_project_name,
+          purchaseorder_ids: Array.isArray(r.zoho_purchaseorder_ids) ? r.zoho_purchaseorder_ids : [],
+        });
+      }
+    }
+  }
+
+  const missingHeaders = headers.filter((h) => !cachedDetailById.has(String(h.bill_id)));
+  if (missingHeaders.length <= 150) {
+    // Fetch live bill details in paced batches of 4 when count is bounded (single project or single month)
+    for (let i = 0; i < missingHeaders.length; i += 4) {
+      const batch = missingHeaders.slice(i, i + 4);
+      await Promise.all(
+        batch.map(async (h) => {
+          try {
+            const r = await zohoReportGet(`/bills/${encodeURIComponent(h.bill_id)}`);
+            if (r?.bill) cachedDetailById.set(String(h.bill_id), r.bill);
+          } catch {
+            // keep header fallback
+          }
+        })
+      );
+      if (i + 4 < missingHeaders.length) await sleep(150);
+    }
+  }
+
+  const detailedBills = headers.map((h) => {
+    const det = cachedDetailById.get(String(h.bill_id));
+    return det ? { ...h, ...det } : h;
+  });
+
+  // Load BOQ project mappings so "all" scope resolves mapped BOQ project names cleanly
+  const mapRowsRes = await query(
+    `SELECT m.ref_id AS zoho_project_id, m.project_id AS boq_project_id, p.name AS boq_project_name
+       FROM zoho_bill_project_map m
+       JOIN boq_projects p ON p.id = m.project_id
+      WHERE m.map_type = 'zoho_project'`
+  );
+  const mappedZohoToBoq = new Map<string, { boqProjectId: string; boqProjectName: string }>();
+  for (const r of mapRowsRes.rows) {
+    mappedZohoToBoq.set(String(r.zoho_project_id), {
+      boqProjectId: String(r.boq_project_id),
+      boqProjectName: String(r.boq_project_name || ""),
+    });
+  }
+
+  // Load BOQ Purchase Orders (for mapped project + any Zoho PO ID or PO number referenced by these bills) — strictly SELECT only
+  const allZohoPoIds = Array.from(
+    new Set(
+      detailedBills
+        .flatMap((b: any) => [
+          ...(Array.isArray(b.purchaseorder_ids) ? b.purchaseorder_ids : []),
+          ...(b.purchaseorder_id ? [b.purchaseorder_id] : []),
+        ])
+        .map(String)
+        .filter(Boolean)
+    )
+  );
+  const allRefPoNumbers = Array.from(
+    new Set(
+      detailedBills
+        .map((b: any) => String(b.purchaseorder_number || b.reference_number || "").trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+
+  const poWhere: string[] = [];
+  const poParams: any[] = [];
+  if (mapping) {
+    poParams.push(mapping.boqProjectId);
+    poWhere.push(`project_id = $${poParams.length}`);
+  }
+  if (allZohoPoIds.length > 0) {
+    poParams.push(allZohoPoIds);
+    poWhere.push(`zoho_purchase_order_id = ANY($${poParams.length})`);
+  }
+  if (allRefPoNumbers.length > 0) {
+    poParams.push(allRefPoNumbers);
+    poWhere.push(`LOWER(po_number) = ANY($${poParams.length})`);
+  }
+
+  const poRows =
+    poWhere.length > 0
+      ? (
+          await query(
+            `SELECT id::text AS po_id, po_number, project_id, vendor_name, subtotal, tax, total, status, zoho_purchase_order_id
+               FROM purchase_orders
+              WHERE status <> 'revised' AND (${poWhere.join(" OR ")})
+              ORDER BY po_date DESC NULLS LAST, created_at DESC`,
+            poParams
+          )
+        ).rows
+      : [];
+
+  const poByZohoId = new Map<string, any>();
+  const poByNumber = new Map<string, any>();
+  const projectPos: any[] = [];
+  for (const row of poRows) {
+    const poObj = {
+      poId: String(row.po_id),
+      poNumber: String(row.po_number || ""),
+      projectId: String(row.project_id || ""),
+      vendorName: String(row.vendor_name || ""),
+      subtotal: round2(num(row.subtotal)),
+      tax: round2(num(row.tax)),
+      total: round2(num(row.total)),
+      status: String(row.status || ""),
+      zohoPurchaseOrderId: row.zoho_purchase_order_id ? String(row.zoho_purchase_order_id) : null,
+    };
+    if (mapping && poObj.projectId === mapping.boqProjectId) projectPos.push(poObj);
+    if (poObj.zohoPurchaseOrderId) poByZohoId.set(poObj.zohoPurchaseOrderId, poObj);
+    if (poObj.poNumber) poByNumber.set(poObj.poNumber.trim().toLowerCase(), poObj);
+  }
+
+  const cumPoBilled = new Map<string, number>();
+  const billDraftLinks = detailedBills.map((b: any) => {
+    const zPoIds = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(b.purchaseorder_ids) ? b.purchaseorder_ids : []),
+          ...(b.purchaseorder_id ? [b.purchaseorder_id] : []),
+        ]
+          .map(String)
+          .filter(Boolean)
+      )
+    );
+    const linkedMap = new Map<string, any>();
+    for (const zid of zPoIds) {
+      const hit = poByZohoId.get(zid);
+      if (hit) linkedMap.set(hit.poId, hit);
+    }
+    if (linkedMap.size === 0) {
+      const refNum = String(b.purchaseorder_number || b.reference_number || "").trim().toLowerCase();
+      if (refNum && poByNumber.has(refNum)) {
+        const hit = poByNumber.get(refNum);
+        linkedMap.set(hit.poId, hit);
+      }
+    }
+    const linkedPos = Array.from(linkedMap.values());
+    const status = String(b.status || "").toLowerCase();
+    const total = round2(num(b.total));
+    if (!["draft", "void"].includes(status)) {
+      for (const p of linkedPos) {
+        cumPoBilled.set(p.poId, round2((cumPoBilled.get(p.poId) || 0) + total));
+      }
+    }
+    return { b, zPoIds, linkedPos, status, total };
+  });
+
+  const bills = billDraftLinks.map(({ b, zPoIds, linkedPos, status, total }) => {
     const docs: any[] = Array.isArray(b.documents) ? b.documents : [];
     const hasAttachment = docs.length > 0 || Boolean(b.attachment_name) || Boolean(b.has_attachment);
+    const linkedPoTotal =
+      linkedPos.length > 0 ? round2(linkedPos.reduce((s, p) => s + num(p.total), 0)) : null;
+    const poVariance = linkedPoTotal !== null ? round2(total - linkedPoTotal) : null;
+    const anyPoCumOver = linkedPos.some((p) => (cumPoBilled.get(p.poId) || 0) > num(p.total) + 1);
+    let poMatchStatus: "exact_match" | "within_po" | "over_billed" | "no_po_linked" = "no_po_linked";
+    if (linkedPoTotal !== null) {
+      if (total > linkedPoTotal + 1 || anyPoCumOver) {
+        poMatchStatus = "over_billed";
+      } else if (Math.abs(total - linkedPoTotal) <= 1) {
+        poMatchStatus = "exact_match";
+      } else {
+        poMatchStatus = "within_po";
+      }
+    }
+    const lineItems = Array.isArray(b.line_items) ? b.line_items : [];
+    const firstLiProjectId = lineItems.find((li: any) => li?.project_id)?.project_id;
+    const zProjId = String(b.project_id || firstLiProjectId || "");
+    const boqMapHit = zProjId ? mappedZohoToBoq.get(zProjId) : undefined;
+    const projectLabel =
+      mapping?.boqProjectName ||
+      boqMapHit?.boqProjectName ||
+      String(b.project_name || lineItems.find((li: any) => li?.project_name)?.project_name || "-");
+
     return {
       billId: String(b.bill_id),
       billNumber: String(b.bill_number || "-"),
@@ -480,10 +693,12 @@ export async function listMappedProjectBills(boqProjectId: string) {
       vendorGstin: String(b.gst_no || ""),
       billDate: String(b.date || ""),
       dueDate: String(b.due_date || ""),
-      status: String(b.status || "").toLowerCase(),
+      status,
+      projectName: projectLabel,
+      zohoProjectId: zProjId,
       subTotal: round2(num(b.sub_total ?? b.total)),
       taxTotal: round2(num(b.tax_total)),
-      total: round2(num(b.total)),
+      total,
       balance: round2(num(b.balance)),
       hasAttachment,
       attachmentCount: docs.length || (hasAttachment ? 1 : 0),
@@ -494,40 +709,145 @@ export async function listMappedProjectBills(boqProjectId: string) {
         fileType: String(d.file_type || ""),
         fileSize: num(d.file_size),
       })),
+      zohoPurchaseOrderIds: zPoIds,
+      linkedPos: linkedPos.map((p) => ({
+        poId: p.poId,
+        poNumber: p.poNumber,
+        total: p.total,
+        status: p.status,
+      })),
+      linkedPoTotal,
+      poVariance,
+      poMatchStatus,
     };
   });
 
   const withAttachments = bills.filter((b) => b.hasAttachment);
   const missingAttachments = bills.filter((b) => !b.hasAttachment);
+  const overBilledCount = bills.filter((b) => b.poMatchStatus === "over_billed").length;
+  const noPoLinkedCount = bills.filter((b) => b.poMatchStatus === "no_po_linked").length;
+  const matchedPoCount = bills.filter((b) => b.poMatchStatus === "exact_match" || b.poMatchStatus === "within_po").length;
 
-  return {
+  const result = {
+    scope: args.scope,
+    period: resolvedPeriod,
     mapping,
+    projectPos,
     summary: {
       totalBillsFound: bills.length,
       billsWithAttachments: withAttachments.length,
       billsWithoutAttachments: missingAttachments.length,
       totalBilledAmount: round2(bills.filter((b) => !["draft", "void"].includes(b.status)).reduce((s, b) => s + b.total, 0)),
+      overBilledCount,
+      noPoLinkedCount,
+      matchedPoCount,
     },
     bills,
     missingAttachments,
   };
+
+  periodBillsCache.set(cacheKey, { expiresAt: Date.now() + 90_000, data: result });
+  return result;
 }
 
-export async function prepareProjectBillsZip(args: {
-  boqProjectId: string;
+export async function listMappedProjectBills(boqProjectId: string) {
+  return listBillsWithAttachmentsAndPos({ scope: "project", boqProjectId });
+}
+
+export function buildPeriodBillsReportTable(listing: any) {
+  const scopeLabel =
+    listing.mapping?.boqProjectName || "All Organization Projects (Zoho Books)";
+  const periodText = listing.period ? listing.period.periodLabel : "All Dates";
+  return {
+    reportKey: "vendor-bills-register",
+    title: "Vendor Bills & Attachment Status Register",
+    subtitle: `${scopeLabel} | Period: ${periodText}`,
+    sourceNote: "Live Zoho Books vendor bills matched with BOQ Purchase Orders (read-only).",
+    columns: [
+      { header: "Bill #", key: "billNumber", format: "text" as const },
+      { header: "Date", key: "billDate", format: "date" as const },
+      { header: "Vendor", key: "vendorName", format: "text" as const },
+      { header: "GSTIN", key: "vendorGstin", format: "text" as const },
+      { header: "Project", key: "projectName", format: "text" as const },
+      { header: "Linked PO #", key: "linkedPoNumber", format: "text" as const },
+      { header: "PO Total", key: "linkedPoTotal", format: "currency" as const },
+      { header: "Taxable", key: "subTotal", format: "currency" as const },
+      { header: "Tax", key: "taxTotal", format: "currency" as const },
+      { header: "Bill Total", key: "total", format: "currency" as const },
+      { header: "PO Variance", key: "poVariance", format: "currency" as const },
+      { header: "PO Check", key: "poMatchLabel", format: "text" as const },
+      { header: "Status", key: "status", format: "status" as const },
+      { header: "Attachment", key: "attachmentLabel", format: "text" as const },
+    ],
+    rows: (listing.bills || []).map((b: any) => ({
+      billNumber: b.billNumber,
+      billDate: b.billDate,
+      vendorName: b.vendorName,
+      vendorGstin: b.vendorGstin || "-",
+      projectName: b.projectName || "-",
+      linkedPoNumber: (b.linkedPos || []).map((p: any) => p.poNumber).join(", ") || "-",
+      linkedPoTotal: b.linkedPoTotal ?? 0,
+      subTotal: b.subTotal,
+      taxTotal: b.taxTotal,
+      total: b.total,
+      poVariance: b.poVariance ?? 0,
+      poMatchLabel:
+        b.poMatchStatus === "over_billed"
+          ? "Over-Billed vs PO"
+          : b.poMatchStatus === "exact_match"
+          ? "Matches PO"
+          : b.poMatchStatus === "within_po"
+          ? "Within PO"
+          : "No PO Linked",
+      status: b.status,
+      attachmentLabel: b.hasAttachment ? `Attached (${b.attachmentCount})` : "Missing",
+    })),
+  };
+}
+
+export async function prepareBillsZip(args: {
+  scope?: "project" | "all";
+  boqProjectId?: string;
+  financialYear?: string;
+  month?: number | string;
+  fromDate?: string;
+  toDate?: string;
+  allDates?: boolean;
   userId: string;
   onlyBillIds?: string[];
+  includeReportInZip?: boolean;
 }) {
-  const listing = await listMappedProjectBills(args.boqProjectId);
+  const effectiveScope = args.scope || (args.boqProjectId ? "project" : "all");
+  const listing = await listBillsWithAttachmentsAndPos({
+    scope: effectiveScope,
+    boqProjectId: args.boqProjectId,
+    financialYear: args.financialYear,
+    month: args.month,
+    fromDate: args.fromDate,
+    toDate: args.toDate,
+    allDates: args.allDates,
+  });
   const targetSet = args.onlyBillIds?.length ? new Set(args.onlyBillIds.map(String)) : null;
   const candidateBills = targetSet
-    ? listing.bills.filter((b) => targetSet.has(b.billId))
+    ? listing.bills.filter((b: any) => targetSet.has(b.billId))
     : listing.bills;
 
-  const withAttachments = candidateBills.filter((b) => b.hasAttachment);
-  const missingAttachments = candidateBills.filter((b) => !b.hasAttachment);
+  const withAttachments = candidateBills.filter((b: any) => b.hasAttachment);
+  const missingAttachments = candidateBills.filter((b: any) => !b.hasAttachment);
 
   const zipEntries: ZipEntry[] = [];
+  const usedNames = new Map<string, number>();
+  const ensureUniqueEntryName = (desired: string) => {
+    const key = desired.toLowerCase();
+    const count = usedNames.get(key) || 0;
+    usedNames.set(key, count + 1);
+    if (count === 0) return desired;
+    const dot = desired.lastIndexOf(".");
+    return dot > 0
+      ? `${desired.slice(0, dot)}_dup${count + 1}${desired.slice(dot)}`
+      : `${desired}_dup${count + 1}`;
+  };
+
   const downloadedFiles: { billId: string; billNumber: string; vendorName: string; filename: string; sizeBytes: number }[] = [];
   const failedDownloads: { billId: string; billNumber: string; vendorName: string; billDate: string; error: string }[] = [];
   let succeededBills = 0;
@@ -535,21 +855,36 @@ export async function prepareProjectBillsZip(args: {
   for (const bill of withAttachments) {
     let billHadSuccess = false;
     try {
-      if (bill.documents.length > 0) {
-        for (let idx = 0; idx < bill.documents.length; idx++) {
-          const doc = bill.documents[idx];
+      let docs = Array.isArray(bill.documents) ? bill.documents : [];
+      if (docs.length === 0) {
+        await sleep(100);
+        const det = await zohoReportGet(`/bills/${encodeURIComponent(bill.billId)}`).catch(() => null);
+        const rawDocs: any[] = Array.isArray(det?.bill?.documents) ? det.bill.documents : [];
+        docs = rawDocs.map((d) => ({
+          documentId: String(d.document_id),
+          fileName: String(d.file_name || "attachment"),
+          fileType: String(d.file_type || ""),
+          fileSize: num(d.file_size),
+        }));
+      }
+
+      if (docs.length > 0) {
+        for (let idx = 0; idx < docs.length; idx++) {
+          const doc = docs[idx];
           await sleep(120);
           const bin = await zohoBinaryGet(`/documents/${encodeURIComponent(doc.documentId)}`);
           if (!bin.ok || bin.buffer.length === 0) {
             throw new Error(`Zoho returned HTTP ${bin.status} for document ${doc.fileName}`);
           }
           const ext = resolveAttachmentExt(doc.fileName || bin.filename, bin.contentType);
-          const outName = formatAttachmentFilename(
-            bill.vendorName,
-            bill.billNumber,
-            bill.billDate,
-            ext,
-            bill.documents.length > 1 ? idx + 1 : undefined
+          const outName = ensureUniqueEntryName(
+            formatAttachmentFilename(
+              bill.vendorName,
+              bill.billNumber,
+              bill.billDate,
+              ext,
+              docs.length > 1 ? idx + 1 : undefined
+            )
           );
           zipEntries.push({ name: outName, data: bin.buffer });
           downloadedFiles.push({
@@ -568,7 +903,9 @@ export async function prepareProjectBillsZip(args: {
           throw new Error(`Zoho returned HTTP ${bin.status} for bill attachment`);
         }
         const ext = resolveAttachmentExt(bill.attachmentNames[0] || bin.filename, bin.contentType);
-        const outName = formatAttachmentFilename(bill.vendorName, bill.billNumber, bill.billDate, ext);
+        const outName = ensureUniqueEntryName(
+          formatAttachmentFilename(bill.vendorName, bill.billNumber, bill.billDate, ext)
+        );
         zipEntries.push({ name: outName, data: bin.buffer });
         downloadedFiles.push({
           billId: bill.billId,
@@ -595,14 +932,21 @@ export async function prepareProjectBillsZip(args: {
   let zipFilename = "";
   let totalDownloadedBytes = downloadedFiles.reduce((s, f) => s + f.sizeBytes, 0);
 
-  if (zipEntries.length > 0) {
-    // Include a plain-text manifest inside the ZIP summarizing downloaded vs missing bills
+  const includeReport = Boolean(args.includeReportInZip);
+  if (zipEntries.length > 0 || (includeReport && candidateBills.length > 0)) {
+    if (includeReport && candidateBills.length > 0) {
+      const tbl = buildPeriodBillsReportTable({ ...listing, bills: candidateBills });
+      zipEntries.push({ name: `_Vendor_Bills_Register.xlsx`, data: renderGstTableExcelBuffer(tbl) });
+      zipEntries.push({ name: `_Vendor_Bills_Register.pdf`, data: renderGstTablePdfBuffer(tbl) });
+    }
     const manifestLines = [
-      `BOQ Project: ${listing.mapping.boqProjectName}`,
-      `Zoho Project: ${listing.mapping.zohoProjectName} (${listing.mapping.zohoProjectId})`,
+      listing.mapping
+        ? `BOQ Project: ${listing.mapping.boqProjectName} (Zoho: ${listing.mapping.zohoProjectName})`
+        : `Scope: All Organization Projects`,
+      listing.period ? `Period: ${listing.period.periodLabel} (${listing.period.fyLabel})` : `Period: All Dates`,
       `Generated: ${new Date().toLocaleString("en-IN")}`,
       `Total Bills Found: ${candidateBills.length}`,
-      `Bills With Attachments Downloaded: ${succeededBills} (${zipEntries.length} file(s))`,
+      `Bills With Attachments Downloaded: ${succeededBills} (${downloadedFiles.length} file(s))`,
       `Bills Without Attachments (Missing): ${missingAttachments.length}`,
       `Failed Attachment Downloads: ${failedDownloads.length}`,
       "",
@@ -610,7 +954,7 @@ export async function prepareProjectBillsZip(args: {
         ? [
             "--- Bills Without Vendor Attachments ---",
             ...missingAttachments.map(
-              (m) => `- ${m.billNumber} | ${m.vendorName} | ${m.billDate} | Rs. ${m.total.toFixed(2)}`
+              (m: any) => `- ${m.billNumber} | ${m.vendorName} | ${m.billDate} | ${m.projectName || "-"} | Rs. ${m.total.toFixed(2)}`
             ),
           ]
         : []),
@@ -618,8 +962,13 @@ export async function prepareProjectBillsZip(args: {
     zipEntries.push({ name: "_Manifest_Summary.txt", data: Buffer.from(manifestLines.join("\n"), "utf8") });
 
     const zipBuf = buildZipBuffer(zipEntries);
-    const projSlug = sanitizeFilenamePart(listing.mapping.boqProjectName, "Project");
-    zipFilename = `Vendor_Bills_${projSlug}_${new Date().toISOString().slice(0, 10)}.zip`;
+    const scopeSlug = listing.mapping
+      ? sanitizeFilenamePart(listing.mapping.boqProjectName, "Project")
+      : "All_Projects";
+    const periodSlug = listing.period
+      ? `${listing.period.monthName}_${listing.period.calendarYear}_${listing.period.fromDate}_to_${listing.period.toDate}`
+      : new Date().toISOString().slice(0, 10);
+    zipFilename = `Vendor_Bills_${scopeSlug}_${periodSlug}.zip`;
     const stored = storeTempZip(zipFilename, zipBuf, args.userId);
     downloadToken = stored.token;
     totalDownloadedBytes = downloadedFiles.reduce((s, f) => s + f.sizeBytes, 0);
@@ -627,6 +976,7 @@ export async function prepareProjectBillsZip(args: {
 
   return {
     mapping: listing.mapping,
+    period: listing.period,
     summary: {
       totalBillsFound: candidateBills.length,
       billsWithAttachments: withAttachments.length,
@@ -644,6 +994,19 @@ export async function prepareProjectBillsZip(args: {
   };
 }
 
+export async function prepareProjectBillsZip(args: {
+  boqProjectId: string;
+  userId: string;
+  onlyBillIds?: string[];
+  financialYear?: string;
+  month?: number | string;
+  fromDate?: string;
+  toDate?: string;
+  includeReportInZip?: boolean;
+}) {
+  return prepareBillsZip({ ...args, scope: "project" });
+}
+
 export async function fetchZohoBillDocumentPdf(billId: string) {
   const det = await zohoReportGet(`/bills/${encodeURIComponent(billId)}`).catch(() => null);
   const b = det?.bill || {};
@@ -658,6 +1021,391 @@ export async function fetchZohoBillDocumentPdf(billId: string) {
     ".pdf"
   );
   return { filename, buffer: bin.buffer };
+}
+
+function extractPlainTextFromPdfBuffer(buf: Buffer): string {
+  const raw = buf.toString("latin1");
+  const chunks: string[] = [];
+  const decodePdfTextOps = (src: string) => {
+    const matches = src.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj|\[([^\]]*)\]\s*TJ/g) || [];
+    for (const m of matches) {
+      const inner = m.replace(/\]\s*TJ$|\)\s*Tj$/g, "").replace(/^\[|\(/g, "");
+      const parenParts = inner.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g);
+      if (parenParts) {
+        chunks.push(parenParts.map((p) => p.slice(1, -1).replace(/\\([()\\])/g, "$1")).join(" "));
+      } else {
+        chunks.push(inner.replace(/\\([()\\])/g, "$1"));
+      }
+    }
+  };
+  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match: RegExpExecArray | null;
+  while ((match = streamRe.exec(raw)) !== null) {
+    const streamBuf = Buffer.from(match[1], "latin1");
+    let decoded = "";
+    try {
+      decoded = zlib.inflateSync(streamBuf).toString("latin1");
+    } catch {
+      decoded = match[1];
+    }
+    decodePdfTextOps(decoded);
+  }
+  if (chunks.length === 0) decodePdfTextOps(raw);
+  return chunks.join(" ").replace(/\s+/g, " ").trim().slice(0, 12000);
+}
+
+async function parseVendorAttachmentWithAi(args: {
+  buffer: Buffer;
+  contentType: string;
+  fileName: string;
+}) {
+  const apiKey = process.env.OPENAI_API_KEY || "";
+  const ct = args.contentType.toLowerCase();
+  const isPdf = ct.includes("pdf") || args.fileName.toLowerCase().endsWith(".pdf");
+  const isImage =
+    ct.includes("image/jpeg") ||
+    ct.includes("image/jpg") ||
+    ct.includes("image/png") ||
+    ct.includes("image/webp") ||
+    /\.(jpe?g|png|webp)$/i.test(args.fileName);
+
+  const pdfTextFallback = isPdf ? extractPlainTextFromPdfBuffer(args.buffer) : "";
+  if (!apiKey) {
+    return {
+      extractionMethod: pdfTextFallback ? "pdf_text_fallback" : "unavailable",
+      extracted: null as any,
+      rawTextSnippet: pdfTextFallback.slice(0, 800),
+      note: "OPENAI_API_KEY is not configured; automatic visual/PDF invoice field extraction requires an OpenAI API key.",
+    };
+  }
+  if (args.buffer.length > 15 * 1024 * 1024) {
+    return {
+      extractionMethod: "skipped_too_large",
+      extracted: null as any,
+      rawTextSnippet: "",
+      note: "Attachment exceeds 15 MB inspection limit. Download the attachment manually to inspect.",
+    };
+  }
+
+  const promptText =
+    "Extract exact invoice details from this vendor bill/invoice document. Return ONLY valid JSON with keys: " +
+    `{ "invoiceNumber": string, "invoiceDate": string, "vendorName": string, "vendorGstin": string, ` +
+    `"subtotal": number, "taxTotal": number, "grandTotal": number, "confidence": "high"|"medium"|"low", ` +
+    `"lineItems": [{ "name": string, "qty": number, "rate": number, "amount": number }] }. ` +
+    "Use 0 for missing numeric amounts and \"\" for missing strings. Never invent numbers not visible in the document.";
+
+  const mime = isPdf
+    ? "application/pdf"
+    : ct.includes("png")
+    ? "image/png"
+    : ct.includes("webp")
+    ? "image/webp"
+    : "image/jpeg";
+  const dataUri = `data:${mime};base64,${args.buffer.toString("base64")}`;
+
+  const contentParts: any[] = [{ type: "text", text: promptText }];
+  if (isImage) {
+    contentParts.push({ type: "image_url", image_url: { url: dataUri } });
+  } else if (isPdf) {
+    contentParts.push({
+      type: "file",
+      file: { filename: args.fileName || "vendor_bill.pdf", file_data: dataUri },
+    });
+  } else {
+    return {
+      extractionMethod: "unsupported_format",
+      extracted: null as any,
+      rawTextSnippet: "",
+      note: `Unsupported attachment format (${args.contentType}). Only PDF and JPEG/PNG/WebP images can be scanned automatically.`,
+    };
+  }
+
+  let parsedJson: any = null;
+  let method = isPdf ? "openai_pdf" : "openai_vision";
+  let lastErr = "";
+
+  try {
+    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: contentParts }],
+      }),
+    });
+    const j: any = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      const txt = j?.choices?.[0]?.message?.content || "{}";
+      parsedJson = JSON.parse(txt);
+    } else {
+      lastErr = j?.error?.message || `OpenAI HTTP ${resp.status}`;
+    }
+  } catch (e: any) {
+    lastErr = e?.message || "OpenAI call failed";
+  }
+
+  // Fallback to extracted PDF text if Chat Completions PDF file block was rejected on this account
+  if (!parsedJson && isPdf && pdfTextFallback.length > 30) {
+    try {
+      method = "openai_pdf_text_fallback";
+      const resp2 = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          temperature: 0,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "user", content: `${promptText}\n\nPDF EXTRACTED TEXT:\n${pdfTextFallback}` },
+          ],
+        }),
+      });
+      const j2: any = await resp2.json().catch(() => ({}));
+      if (resp2.ok) {
+        parsedJson = JSON.parse(j2?.choices?.[0]?.message?.content || "{}");
+        lastErr = "";
+      }
+    } catch {
+      // keep earlier error
+    }
+  }
+
+  return {
+    extractionMethod: parsedJson ? method : "failed",
+    extracted: parsedJson,
+    rawTextSnippet: pdfTextFallback.slice(0, 600),
+    note: parsedJson
+      ? undefined
+      : lastErr || "Could not extract text/numbers from this attachment. Download and verify visually.",
+  };
+}
+
+export async function checkBillAttachmentAgainstPo(args: {
+  billId: string;
+  boqProjectId?: string;
+  poId?: string;
+}) {
+  const det = await zohoReportGet(`/bills/${encodeURIComponent(args.billId)}`);
+  const b = det?.bill;
+  if (!b) throw new ZohoReportError("NOT_FOUND", "Zoho bill not found.", 404);
+
+  const zohoPoIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(b.purchaseorder_ids) ? b.purchaseorder_ids : []),
+        ...(b.purchaseorder_id ? [b.purchaseorder_id] : []),
+      ]
+        .map(String)
+        .filter(Boolean)
+    )
+  );
+
+  // Locate target BOQ PO (explicit poId -> Zoho PO link -> PO number match)
+  let poRow: any = null;
+  if (args.poId) {
+    const r = await query(
+      `SELECT id::text AS po_id, po_number, project_id, vendor_name, subtotal, tax, total, status, po_date, zoho_purchase_order_id
+         FROM purchase_orders WHERE id::text = $1 LIMIT 1`,
+      [args.poId]
+    );
+    poRow = r.rows[0] || null;
+  } else if (zohoPoIds.length > 0) {
+    const r = await query(
+      `SELECT id::text AS po_id, po_number, project_id, vendor_name, subtotal, tax, total, status, po_date, zoho_purchase_order_id
+         FROM purchase_orders WHERE status <> 'revised' AND zoho_purchase_order_id = ANY($1)
+         ORDER BY po_date DESC NULLS LAST LIMIT 1`,
+      [zohoPoIds]
+    );
+    poRow = r.rows[0] || null;
+  }
+  if (!poRow) {
+    const refPo = String(b.purchaseorder_number || b.reference_number || "").trim();
+    if (refPo) {
+      const r = await query(
+        `SELECT id::text AS po_id, po_number, project_id, vendor_name, subtotal, tax, total, status, po_date, zoho_purchase_order_id
+           FROM purchase_orders WHERE status <> 'revised' AND LOWER(po_number) = LOWER($1) LIMIT 1`,
+        [refPo]
+      );
+      poRow = r.rows[0] || null;
+    }
+  }
+
+  let poItems: any[] = [];
+  if (poRow) {
+    const ir = await query(
+      `SELECT item, description, unit, qty, rate, amount FROM purchase_order_items WHERE po_id::text = $1 ORDER BY created_at ASC`,
+      [poRow.po_id]
+    );
+    poItems = ir.rows.map((it: any) => ({
+      name: String(it.item || it.description || "-"),
+      unit: String(it.unit || ""),
+      qty: num(it.qty),
+      rate: round2(num(it.rate)),
+      amount: round2(num(it.amount)),
+    }));
+  }
+
+  const docs: any[] = Array.isArray(b.documents) ? b.documents : [];
+  let attachmentInfo: {
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
+    extractionMethod: string;
+    extracted: any;
+    note?: string;
+  } | null = null;
+
+  if (docs.length > 0 || b.attachment_name || b.has_attachment) {
+    const bin =
+      docs.length > 0
+        ? await zohoBinaryGet(`/documents/${encodeURIComponent(docs[0].document_id)}`)
+        : await zohoBinaryGet(`/bills/${encodeURIComponent(args.billId)}/attachment`);
+    const fileName = docs[0]?.file_name || b.attachment_name || bin.filename || "attachment";
+    if (bin.ok && bin.buffer.length > 0) {
+      const scan = await parseVendorAttachmentWithAi({
+        buffer: bin.buffer,
+        contentType: bin.contentType,
+        fileName,
+      });
+      attachmentInfo = {
+        fileName,
+        contentType: bin.contentType,
+        sizeBytes: bin.buffer.length,
+        extractionMethod: scan.extractionMethod,
+        extracted: scan.extracted,
+        note: scan.note,
+      };
+    } else {
+      attachmentInfo = {
+        fileName,
+        contentType: bin.contentType,
+        sizeBytes: 0,
+        extractionMethod: "download_failed",
+        extracted: null,
+        note: `Could not download attachment from Zoho (HTTP ${bin.status}).`,
+      };
+    }
+  }
+
+  const zohoBill = {
+    billId: String(b.bill_id),
+    billNumber: String(b.bill_number || "-"),
+    billDate: String(b.date || ""),
+    vendorName: String(b.vendor_name || "-"),
+    vendorGstin: String(b.gst_no || ""),
+    subTotal: round2(num(b.sub_total ?? b.total)),
+    taxTotal: round2(num(b.tax_total)),
+    total: round2(num(b.total)),
+    status: String(b.status || "").toLowerCase(),
+    lineItems: (Array.isArray(b.line_items) ? b.line_items : []).map((li: any) => ({
+      name: String(li.name || li.description || "-"),
+      qty: num(li.quantity),
+      rate: round2(num(li.rate)),
+      amount: round2(num(li.item_total)),
+    })),
+  };
+
+  const poData = poRow
+    ? {
+        poId: String(poRow.po_id),
+        poNumber: String(poRow.po_number),
+        vendorName: String(poRow.vendor_name || "-"),
+        subtotal: round2(num(poRow.subtotal)),
+        tax: round2(num(poRow.tax)),
+        total: round2(num(poRow.total)),
+        status: String(poRow.status || ""),
+        lineItems: poItems,
+      }
+    : null;
+
+  const att = attachmentInfo?.extracted || null;
+  const checks: { field: string; status: "match" | "warning" | "mismatch" | "info"; detail: string }[] = [];
+
+  if (!poData) {
+    checks.push({
+      field: "BOQ PO Link",
+      status: "warning",
+      detail: "No BOQ PO is linked to this Zoho Bill yet. Select a PO from the dropdown below to compare.",
+    });
+  } else {
+    const diffZohoPo = round2(zohoBill.total - poData.total);
+    if (Math.abs(diffZohoPo) <= 1) {
+      checks.push({
+        field: "Zoho Bill vs PO Total",
+        status: "match",
+        detail: `Zoho Bill (Rs. ${zohoBill.total.toFixed(2)}) matches PO ${poData.poNumber} (Rs. ${poData.total.toFixed(2)}).`,
+      });
+    } else if (diffZohoPo > 1) {
+      checks.push({
+        field: "Zoho Bill vs PO Total",
+        status: "mismatch",
+        detail: `Zoho Bill (Rs. ${zohoBill.total.toFixed(2)}) exceeds PO ${poData.poNumber} (Rs. ${poData.total.toFixed(2)}) by Rs. ${diffZohoPo.toFixed(2)}.`,
+      });
+    } else {
+      checks.push({
+        field: "Zoho Bill vs PO Total",
+        status: "info",
+        detail: `Zoho Bill (Rs. ${zohoBill.total.toFixed(2)}) is Rs. ${Math.abs(diffZohoPo).toFixed(2)} less than PO ${poData.poNumber} (partial bill / lower qty).`,
+      });
+    }
+  }
+
+  if (!attachmentInfo) {
+    checks.push({
+      field: "Vendor Attachment",
+      status: "warning",
+      detail: "No vendor invoice file is attached to this bill in Zoho Books.",
+    });
+  } else if (!att) {
+    checks.push({
+      field: "Attachment Scan",
+      status: "warning",
+      detail: attachmentInfo.note || "Could not scan attachment contents automatically.",
+    });
+  } else {
+    const attTotal = round2(num(att.grandTotal));
+    const diffAttZoho = round2(attTotal - zohoBill.total);
+    if (attTotal > 0) {
+      checks.push({
+        field: "Attachment vs Zoho Entry",
+        status: Math.abs(diffAttZoho) <= 2 ? "match" : "mismatch",
+        detail:
+          Math.abs(diffAttZoho) <= 2
+            ? `Uploaded file total (Rs. ${attTotal.toFixed(2)}) matches Zoho bill total (Rs. ${zohoBill.total.toFixed(2)}).`
+            : `Uploaded file shows Rs. ${attTotal.toFixed(2)}, while Zoho entry is Rs. ${zohoBill.total.toFixed(2)} (difference Rs. ${diffAttZoho.toFixed(2)}).`,
+      });
+    }
+    if (poData && attTotal > 0) {
+      const diffAttPo = round2(attTotal - poData.total);
+      checks.push({
+        field: "Attachment vs BOQ PO",
+        status: Math.abs(diffAttPo) <= 2 ? "match" : diffAttPo > 2 ? "mismatch" : "info",
+        detail:
+          Math.abs(diffAttPo) <= 2
+            ? `Uploaded file total (Rs. ${attTotal.toFixed(2)}) matches PO ${poData.poNumber} total (Rs. ${poData.total.toFixed(2)}).`
+            : diffAttPo > 2
+            ? `Uploaded vendor invoice (Rs. ${attTotal.toFixed(2)}) exceeds PO ${poData.poNumber} (Rs. ${poData.total.toFixed(2)}) by Rs. ${diffAttPo.toFixed(2)}.`
+            : `Uploaded vendor invoice (Rs. ${attTotal.toFixed(2)}) is Rs. ${Math.abs(diffAttPo).toFixed(2)} below PO ${poData.poNumber}.`,
+      });
+    }
+  }
+
+  return {
+    zohoBill,
+    po: poData,
+    attachment: attachmentInfo,
+    checks,
+    disclaimer:
+      "Read-only automated comparison for verification only. Always visually confirm the downloaded original invoice before approving payment.",
+  };
 }
 
 // ---------------------------------------------------------------------------

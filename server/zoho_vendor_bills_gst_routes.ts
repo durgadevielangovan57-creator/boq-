@@ -5,10 +5,14 @@ import { ZohoReportError } from "./zoho/reports_service";
 import {
   buildMonthlyGstPackageZip,
   buildMonthlyGstSuite,
+  buildPeriodBillsReportTable,
+  checkBillAttachmentAgainstPo,
   consumeTempZip,
   fetchZohoBillDocumentPdf,
   getProjectMappingOverview,
+  listBillsWithAttachmentsAndPos,
   listMappedProjectBills,
+  prepareBillsZip,
   prepareProjectBillsZip,
   reconcileGstr2bAgainstBills,
   removeProjectMapping,
@@ -63,9 +67,106 @@ export async function registerZohoVendorBillsGstRoutes(app: Express) {
     }
   });
 
-  // 2. Project-Wise Vendor Bills & Attachment ZIP
+  // 2. Project-Wise & Period-Wise Vendor Bills, Attachment ZIP & Bills Register Export
+  app.get("/api/zoho-vendor-bills-gst/bills/by-period", ...guard, async (req: Request, res: Response) => {
+    try {
+      const q = req.query as Record<string, string>;
+      const scope = q.scope === "project" ? "project" : "all";
+      res.json(
+        await listBillsWithAttachmentsAndPos({
+          scope,
+          boqProjectId: q.boqProjectId ? String(q.boqProjectId) : undefined,
+          financialYear: q.financialYear,
+          month: q.month,
+          fromDate: q.fromDate,
+          toDate: q.toDate,
+          allDates: q.allDates === "1",
+          refresh: q.refresh === "1",
+        })
+      );
+    } catch (err) {
+      handleErr(res, err, "Failed to retrieve vendor bills for period");
+    }
+  });
+
+  app.post("/api/zoho-vendor-bills-gst/bills/by-period/download-zip", ...guard, async (req: Request, res: Response) => {
+    try {
+      const b = req.body || {};
+      const onlyBillIds = Array.isArray(b.onlyBillIds) ? b.onlyBillIds.map(String) : undefined;
+      const out = await prepareBillsZip({
+        scope: b.scope === "project" ? "project" : "all",
+        boqProjectId: b.boqProjectId ? String(b.boqProjectId) : undefined,
+        financialYear: b.financialYear,
+        month: b.month,
+        fromDate: b.fromDate,
+        toDate: b.toDate,
+        allDates: Boolean(b.allDates),
+        userId: String(req.user?.id || req.user?.username || "user"),
+        onlyBillIds,
+        includeReportInZip: b.includeReportInZip !== false,
+      });
+      res.json(out);
+    } catch (err) {
+      handleErr(res, err, "Failed to package period vendor bill attachments");
+    }
+  });
+
+  app.get("/api/zoho-vendor-bills-gst/bills/by-period/export", ...guard, async (req: Request, res: Response) => {
+    try {
+      const q = req.query as Record<string, string>;
+      const format = (q.format || "xlsx").toLowerCase();
+      const listing = await listBillsWithAttachmentsAndPos({
+        scope: q.scope === "project" ? "project" : "all",
+        boqProjectId: q.boqProjectId ? String(q.boqProjectId) : undefined,
+        financialYear: q.financialYear,
+        month: q.month,
+        fromDate: q.fromDate,
+        toDate: q.toDate,
+        allDates: q.allDates === "1",
+      });
+      const tbl = buildPeriodBillsReportTable(listing);
+      const tag = listing.period
+        ? `${listing.period.monthName}_${listing.period.calendarYear}`
+        : new Date().toISOString().slice(0, 10);
+      const baseName = `Vendor_Bills_Register_${tag}`;
+
+      if (format === "pdf") {
+        const buf = renderGstTablePdfBuffer(tbl);
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename="${baseName}.pdf"`);
+        return res.send(buf);
+      }
+      if (format === "csv") {
+        const buf = renderGstTableCsvBuffer(tbl);
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="${baseName}.csv"`);
+        return res.send(buf);
+      }
+      const buf = renderGstTableExcelBuffer(tbl);
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="${baseName}.xlsx"`);
+      return res.send(buf);
+    } catch (err) {
+      handleErr(res, err, "Failed to export vendor bills register");
+    }
+  });
+
   app.get("/api/zoho-vendor-bills-gst/projects/:boqProjectId/bills", ...guard, async (req: Request, res: Response) => {
     try {
+      const q = req.query as Record<string, string>;
+      if (q.fromDate || q.toDate || q.month || q.financialYear || q.refresh === "1") {
+        return res.json(
+          await listBillsWithAttachmentsAndPos({
+            scope: "project",
+            boqProjectId: String(req.params.boqProjectId),
+            financialYear: q.financialYear,
+            month: q.month,
+            fromDate: q.fromDate,
+            toDate: q.toDate,
+            refresh: q.refresh === "1",
+          })
+        );
+      }
       res.json(await listMappedProjectBills(String(req.params.boqProjectId)));
     } catch (err) {
       handleErr(res, err, "Failed to retrieve vendor bills for mapped project");
@@ -74,11 +175,17 @@ export async function registerZohoVendorBillsGstRoutes(app: Express) {
 
   app.post("/api/zoho-vendor-bills-gst/projects/:boqProjectId/download-zip", ...guard, async (req: Request, res: Response) => {
     try {
-      const onlyBillIds = Array.isArray(req.body?.onlyBillIds) ? req.body.onlyBillIds.map(String) : undefined;
+      const b = req.body || {};
+      const onlyBillIds = Array.isArray(b.onlyBillIds) ? b.onlyBillIds.map(String) : undefined;
       const out = await prepareProjectBillsZip({
         boqProjectId: String(req.params.boqProjectId),
         userId: String(req.user?.id || req.user?.username || "user"),
         onlyBillIds,
+        financialYear: b.financialYear,
+        month: b.month,
+        fromDate: b.fromDate,
+        toDate: b.toDate,
+        includeReportInZip: Boolean(b.includeReportInZip),
       });
       res.json(out);
     } catch (err) {
@@ -94,6 +201,20 @@ export async function registerZohoVendorBillsGstRoutes(app: Express) {
       res.send(buffer);
     } catch (err) {
       handleErr(res, err, "Failed to download Zoho bill PDF");
+    }
+  });
+
+  app.post("/api/zoho-vendor-bills-gst/bills/:billId/check-attachment-po", ...guard, async (req: Request, res: Response) => {
+    try {
+      const b = req.body || {};
+      const result = await checkBillAttachmentAgainstPo({
+        billId: String(req.params.billId),
+        boqProjectId: b.boqProjectId ? String(b.boqProjectId) : undefined,
+        poId: b.poId ? String(b.poId) : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      handleErr(res, err, "Failed to compare vendor attachment against PO");
     }
   });
 

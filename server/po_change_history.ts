@@ -151,7 +151,7 @@ export async function recordPoChanges(
     changes: PoChange[],
     reasons: Record<string, string> | undefined,
     fallbackReason: string,
-    action: "edit_synced" | "revise",
+    action: "edit_synced" | "revise" | "add_items",
     user: { id?: string; fullName?: string; username?: string } | undefined
 ) {
     if (changes.length === 0) return;

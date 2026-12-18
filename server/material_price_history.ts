@@ -232,6 +232,32 @@ export async function registerMaterialPriceHistoryRoutes(app: Express) {
     // Fill in "updated by" after the existing material update has finished.
     // Does not alter the request/response in any way.
     app.use((req: Request, res: Response, next) => {
+        // New material: remember who added it (the DB trigger writes the 'created' row but
+        // cannot know the user). Read-only wrapper; the response is never altered.
+        if (req.method === "POST" && /^\/api\/materials\/?$/.test(req.path)) {
+            let createdId: string | null = null;
+            const origJson = res.json.bind(res);
+            (res as any).json = (body: any) => {
+                try {
+                    const id = body?.material?.id ?? body?.id;
+                    if (id) createdId = String(id);
+                } catch { /* ignore */ }
+                return origJson(body);
+            };
+            res.on("finish", () => {
+                if (!createdId || res.statusCode < 200 || res.statusCode >= 300) return;
+                query(
+                    `UPDATE material_price_history SET changed_by = $2
+                     WHERE id = (
+                         SELECT id FROM material_price_history
+                         WHERE material_id = $1 AND source = 'created' AND changed_by IS NULL
+                         ORDER BY changed_at ASC LIMIT 1
+                     )`,
+                    [createdId, userName(req)],
+                ).catch((e) => console.warn("[material-price-history] creator attribute failed:", e?.message));
+            });
+            return next();
+        }
         if (req.method !== "PUT") return next();
         const m = /^\/api\/materials\/([^/?]+)\/?$/.exec(req.path);
         if (!m) return next();
@@ -244,7 +270,7 @@ export async function registerMaterialPriceHistoryRoutes(app: Express) {
                 `UPDATE material_price_history SET changed_by = $2
                  WHERE id = (
                      SELECT id FROM material_price_history
-                     WHERE material_id = $1 AND changed_by IS NULL
+                     WHERE material_id = $1 AND changed_by IS NULL AND source = 'updated'
                      ORDER BY changed_at DESC LIMIT 1
                  )`,
                 [materialId, who],
