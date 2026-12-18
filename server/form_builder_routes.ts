@@ -134,6 +134,11 @@ async function ensureFormBuilderTables(): Promise<void> {
     await pool.query(`ALTER TABLE et_fb_quote_items ADD COLUMN IF NOT EXISTS original_rate NUMERIC`);
     await pool.query(`ALTER TABLE et_fb_quote_items ADD COLUMN IF NOT EXISTS vendor_rate NUMERIC`);
     await pool.query(`ALTER TABLE et_fb_quote_items ADD COLUMN IF NOT EXISTS rate_changed BOOLEAN NOT NULL DEFAULT false`);
+    // True once the VENDOR has typed a rate for the material (the vendor page never shows our own
+    // rate, so "vendor_rate" alone cannot tell a typed rate from the internal starting value).
+    await pool.query(`ALTER TABLE et_fb_quote_items ADD COLUMN IF NOT EXISTS vendor_rate_entered BOOLEAN NOT NULL DEFAULT false`);
+    // Quotes opened before this column existed: a rate the vendor had changed counts as entered.
+    await pool.query(`UPDATE et_fb_quote_items SET vendor_rate_entered = true WHERE rate_changed = true AND vendor_rate_entered = false`);
 
     // Full audit trail: every time a vendor changes a material's rate on a bom_vendor quote.
     await pool.query(`
@@ -789,7 +794,14 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
                 quote.status = "Viewed";
             }
             const itemsRes = await query(`SELECT * FROM et_fb_quote_items WHERE quote_id = $1 ORDER BY sort_order ASC`, [quote.id]);
-            res.json({ quote, items: itemsRes.rows });
+            // The vendor must not see our own (old) rate. Send only what the vendor typed:
+            // vendor_rate is null until they enter one (a submitted quote shows what they submitted).
+            const items = itemsRes.rows.map((it: any) => {
+                const { original_rate, rate_changed, vendor_rate_entered, vendor_rate, ...rest } = it;
+                const showRate = vendor_rate_entered === true || quote.status === "Submitted";
+                return { ...rest, vendor_rate: showRate ? vendor_rate : null, rate_changed: false };
+            });
+            res.json({ quote, items });
         } catch (err: any) {
             console.error("[fb public bom-quote:get]", err);
             res.status(500).json({ message: "Failed to load quote" });
@@ -817,7 +829,7 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
             const changed = Math.abs(newRate - originalRate) > 0.0001;
 
             await query(
-                `UPDATE et_fb_quote_items SET vendor_rate = $1, rate_changed = $2 WHERE id = $3`,
+                `UPDATE et_fb_quote_items SET vendor_rate = $1, rate_changed = $2, vendor_rate_entered = true WHERE id = $3`,
                 [newRate, changed, itemId]
             );
             await query(
@@ -843,6 +855,15 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
             const quote = quoteRes.rows[0];
             if (!quote) return res.status(404).json({ message: "This quote link is invalid or has expired." });
             if (quote.status === "Submitted") return res.status(400).json({ message: "This quote has already been submitted." });
+
+            // Every material needs a rate typed by the vendor (the vendor never sees our own rate).
+            const missing = await query(
+                `SELECT COUNT(*)::int AS n FROM et_fb_quote_items WHERE quote_id = $1 AND vendor_rate_entered = false`,
+                [quote.id]
+            );
+            if ((missing.rows[0]?.n || 0) > 0) {
+                return res.status(400).json({ message: "Please enter a rate for every material before submitting." });
+            }
 
             await query(
                 `UPDATE et_fb_quotes SET status = 'Submitted', submitted_by = $1, submitted_at = now(), updated_at = now() WHERE id = $2`,

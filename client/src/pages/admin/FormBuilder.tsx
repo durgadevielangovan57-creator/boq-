@@ -366,32 +366,51 @@ function SummarySheetManager() {
     );
 }
 
+// Only the Quotes section is shown for now. Form Templates and Summary Sheets are just HIDDEN
+// (their code, data and APIs are untouched). Set to true to bring both tabs back.
+const SHOW_FORM_TEMPLATES_AND_SUMMARY_SHEETS = false;
+
 export default function AdminFormBuilder() {
     return (
         <Layout>
             <div className="p-6 space-y-6 tg-page">
                 <ProcurementTabBar active="form-builder" />
-                <div>
-                    <h1 className="text-2xl font-bold flex items-center gap-2"><LayoutTemplate className="h-6 w-6" /> Form Builder</h1>
-                    <p className="text-muted-foreground text-sm">Build custom forms, summary sheets, and quotes once, then reuse them across your tenders.</p>
-                </div>
+                {SHOW_FORM_TEMPLATES_AND_SUMMARY_SHEETS ? (
+                    <div>
+                        <h1 className="text-2xl font-bold flex items-center gap-2"><LayoutTemplate className="h-6 w-6" /> Form Builder</h1>
+                        <p className="text-muted-foreground text-sm">Build custom forms, summary sheets, and quotes once, then reuse them across your tenders.</p>
+                    </div>
+                ) : (
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                            <h1 className="text-2xl font-bold flex items-center gap-2"><ReceiptText className="h-6 w-6" /> Quotes</h1>
+                            <p className="text-muted-foreground text-sm">Build quotes once, then reuse them across your tenders.</p>
+                        </div>
+                        {/* QuotesTab renders its action buttons (Project Comparison Quote / New Quote) here */}
+                        <div id="quotes-header-actions" />
+                    </div>
+                )}
 
-                <Tabs defaultValue="forms">
-                    <TabsList>
-                        <TabsTrigger value="forms" className="flex gap-2"><LayoutTemplate className="h-4 w-4" /> Form Templates</TabsTrigger>
-                        <TabsTrigger value="summary" className="flex gap-2"><FileSpreadsheet className="h-4 w-4" /> Summary Sheets</TabsTrigger>
-                        <TabsTrigger value="quotes" className="flex gap-2"><ReceiptText className="h-4 w-4" /> Quotes</TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="forms" className="mt-4">
-                        <FormTemplateManager />
-                    </TabsContent>
-                    <TabsContent value="summary" className="mt-4">
-                        <SummarySheetManager />
-                    </TabsContent>
-                    <TabsContent value="quotes" className="mt-4">
-                        <QuotesTab />
-                    </TabsContent>
-                </Tabs>
+                {!SHOW_FORM_TEMPLATES_AND_SUMMARY_SHEETS ? (
+                    <QuotesTab />
+                ) : (
+                    <Tabs defaultValue="forms">
+                        <TabsList>
+                            <TabsTrigger value="forms" className="flex gap-2"><LayoutTemplate className="h-4 w-4" /> Form Templates</TabsTrigger>
+                            <TabsTrigger value="summary" className="flex gap-2"><FileSpreadsheet className="h-4 w-4" /> Summary Sheets</TabsTrigger>
+                            <TabsTrigger value="quotes" className="flex gap-2"><ReceiptText className="h-4 w-4" /> Quotes</TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="forms" className="mt-4">
+                            <FormTemplateManager />
+                        </TabsContent>
+                        <TabsContent value="summary" className="mt-4">
+                            <SummarySheetManager />
+                        </TabsContent>
+                        <TabsContent value="quotes" className="mt-4">
+                            <QuotesTab />
+                        </TabsContent>
+                    </Tabs>
+                )}
             </div>
         </Layout>
     );

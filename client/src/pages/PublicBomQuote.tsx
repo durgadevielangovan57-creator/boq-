@@ -15,18 +15,17 @@ type QuoteItem = {
     item_name: string;
     unit: string;
     quantity: string | number;
-    original_rate: string | number;
-    vendor_rate: string | number;
-    rate_changed: boolean;
+    // The vendor is never sent our own (old) rate. vendor_rate is null until the vendor enters one.
+    vendor_rate: string | number | null;
 };
 
 const num = (v: any) => Number(v) || 0;
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 // Fully public route (no login, no sidebar): {app}/quote/bom/:token
-// The vendor sees only their shop's materials for this BOM, with the current
-// Sale Rate prefilled. They can edit a rate (auto-saved + highlighted), then
-// use "Check & Submit" to review a before/after summary and finalize.
+// The vendor sees only their shop's materials for this BOM (our own rate is NOT shown).
+// They type their rate for each material (auto-saved), then use "Check & Submit" to
+// review their rates and finalize.
 export default function PublicBomQuote() {
     const { token } = useParams<{ token: string }>();
     const [quote, setQuote] = useState<any>(null);
@@ -48,7 +47,7 @@ export default function PublicBomQuote() {
                 setItems(d.items || []);
                 setSubmittedBy(d.quote?.submitted_by || d.quote?.bom_shop_name || "");
                 const dr: Record<string, string> = {};
-                (d.items || []).forEach((it: QuoteItem) => { dr[it.id] = String(it.vendor_rate ?? it.original_rate ?? ""); });
+                (d.items || []).forEach((it: QuoteItem) => { dr[it.id] = it.vendor_rate === null || it.vendor_rate === undefined ? "" : String(it.vendor_rate); });
                 setDraftRates(dr);
             })
             .catch(() => setError("This quote link is invalid or has expired."))
@@ -63,7 +62,7 @@ export default function PublicBomQuote() {
         if (isSubmitted) return;
         const newRate = Number(newValue);
         if (!newValue.trim() || isNaN(newRate) || newRate < 0) return;
-        if (newRate === num(item.vendor_rate)) return;
+        if (item.vendor_rate !== null && item.vendor_rate !== undefined && newRate === num(item.vendor_rate)) return;
         setSavingId(item.id);
         try {
             const res = await apiFetch(`/api/fb/public/quotes/bom/${token}/save-rate`, {
@@ -72,7 +71,7 @@ export default function PublicBomQuote() {
                 body: JSON.stringify({ itemId: item.id, vendorRate: newRate, changedBy: submittedBy || quote?.bom_shop_name }),
             });
             if (!res.ok) throw new Error();
-            setItems((prev) => prev.map((it) => it.id === item.id ? { ...it, vendor_rate: newRate, rate_changed: Math.abs(newRate - num(item.original_rate)) > 0.0001 } : it));
+            setItems((prev) => prev.map((it) => it.id === item.id ? { ...it, vendor_rate: newRate } : it));
             setQuote((q: any) => q ? { ...q, status: q.status === "Submitted" ? q.status : "Vendor Updated" } : q);
         } catch {
             setError("Failed to save that rate change. Please try again.");
@@ -81,16 +80,35 @@ export default function PublicBomQuote() {
         }
     };
 
-    const totals = useMemo(() => {
-        let before = 0, after = 0, changedCount = 0;
-        items.forEach((it) => {
-            const qty = num(it.quantity);
-            before += qty * num(it.original_rate);
-            after += qty * num(it.vendor_rate);
-            if (it.rate_changed) changedCount++;
-        });
-        return { before, after, changedCount };
-    }, [items]);
+    // Total = sum of (quantity x the rate the vendor typed) for every material.
+    const draftNum = (id: string) => {
+        const v = (draftRates[id] ?? "").trim();
+        return v === "" || isNaN(Number(v)) || Number(v) < 0 ? null : Number(v);
+    };
+    const total = useMemo(
+        () => items.reduce((sum, it) => sum + num(it.quantity) * (draftNum(it.id) ?? 0), 0),
+        [items, draftRates] // eslint-disable-line react-hooks/exhaustive-deps
+    );
+    const missingRateIds = items.filter((it) => draftNum(it.id) === null).map((it) => it.id);
+    const [showMissing, setShowMissing] = useState(false);
+
+    // Save every typed rate that is not saved yet, then open the review (or point at missing rates).
+    const handleCheck = async () => {
+        setError("");
+        for (const it of items) {
+            const v = draftNum(it.id);
+            if (v !== null && (it.vendor_rate === null || it.vendor_rate === undefined || v !== num(it.vendor_rate))) {
+                await saveRate(it, String(v));
+            }
+        }
+        if (missingRateIds.length > 0) {
+            setShowMissing(true);
+            setError("Please enter your rate for every material before submitting.");
+            return;
+        }
+        setShowMissing(false);
+        setReviewOpen(true);
+    };
 
     const handleSubmit = async () => {
         setSubmitting(true);
@@ -137,7 +155,7 @@ export default function PublicBomQuote() {
                     <CardContent className="pt-4 space-y-1.5">
                         <Label>Your Shop / Company Name</Label>
                         <Input value={submittedBy} onChange={(e) => setSubmittedBy(e.target.value)} placeholder="Enter your shop name" disabled={isSubmitted} />
-                        <p className="text-xs text-muted-foreground pt-1">Review the materials and rates below. The Sale Rate is prefilled — edit a rate only if you want to propose a different price.</p>
+                        <p className="text-xs text-muted-foreground pt-1">Enter your rate for each material below, then use Check &amp; Submit.</p>
                     </CardContent>
                 </Card>
 
@@ -153,11 +171,8 @@ export default function PublicBomQuote() {
                             </TableHeader>
                             <TableBody>
                                 {items.map((it) => (
-                                    <TableRow key={it.id} className={it.rate_changed ? "bg-amber-50" : ""}>
-                                        <TableCell className="font-medium">
-                                            {it.item_name}
-                                            {it.rate_changed && <Badge variant="outline" className="ml-2 text-[10px] border-amber-400 text-amber-700">Rate changed</Badge>}
-                                        </TableCell>
+                                    <TableRow key={it.id}>
+                                        <TableCell className="font-medium">{it.item_name}</TableCell>
                                         <TableCell>{it.unit || "-"}</TableCell>
                                         <TableCell className="text-right">
                                             {isSubmitted ? (
@@ -166,7 +181,8 @@ export default function PublicBomQuote() {
                                                 <Input
                                                     type="number"
                                                     inputMode="decimal"
-                                                    className={`h-8 w-24 text-right ml-auto ${it.rate_changed ? "border-amber-400 bg-amber-50" : ""}`}
+                                                    className={`h-8 w-24 text-right ml-auto ${showMissing && draftNum(it.id) === null ? "border-red-400 bg-red-50" : ""}`}
+                                                    placeholder="Enter rate"
                                                     value={draftRates[it.id] ?? ""}
                                                     onChange={(e) => setDraftRates((prev) => ({ ...prev, [it.id]: e.target.value }))}
                                                     onBlur={(e) => saveRate(it, e.target.value)}
@@ -179,9 +195,6 @@ export default function PublicBomQuote() {
                                 ))}
                             </TableBody>
                         </Table>
-                        <div className="flex justify-end pt-3 text-sm font-bold">
-                            Total: {money(totals.after)}
-                        </div>
                     </CardContent>
                 </Card>
 
@@ -196,7 +209,7 @@ export default function PublicBomQuote() {
                         </CardContent>
                     </Card>
                 ) : (
-                    <Button className="w-full" size="lg" onClick={() => setReviewOpen(true)} disabled={items.length === 0}>
+                    <Button className="w-full" size="lg" onClick={handleCheck} disabled={items.length === 0}>
                         <Lock className="h-4 w-4 mr-2" /> Check &amp; Submit
                     </Button>
                 )}
@@ -212,16 +225,12 @@ export default function PublicBomQuote() {
                         {items.map((it) => (
                             <div key={it.id} className="flex items-center justify-between border-b py-1.5">
                                 <span className="truncate pr-2">{it.item_name}</span>
-                                <span className={it.rate_changed ? "text-amber-700 font-semibold" : "text-muted-foreground"}>
-                                    {money(num(it.original_rate))} {it.rate_changed ? `→ ${money(num(it.vendor_rate))}` : "(unchanged)"}
-                                </span>
+                                <span className="font-semibold shrink-0">{money(draftNum(it.id) ?? 0)} / {it.unit || "unit"}</span>
                             </div>
                         ))}
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-sm pt-2 border-t">
-                        <div><p className="text-xs text-muted-foreground">Changed</p><p className="font-bold">{totals.changedCount}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Total Before</p><p className="font-bold">{money(totals.before)}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Total After</p><p className="font-bold">{money(totals.after)}</p></div>
+                    <div className="grid grid-cols-1 gap-2 text-sm pt-2 border-t">
+                        <div><p className="text-xs text-muted-foreground">Materials</p><p className="font-bold">{items.length}</p></div>
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setReviewOpen(false)} disabled={submitting}>Back</Button>

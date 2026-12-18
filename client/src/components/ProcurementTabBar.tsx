@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { cn } from "@/lib/utils";
-import { FileText, Truck, LayoutTemplate, Gavel, ClipboardCheck } from "lucide-react";
+import { FileText, Truck, ReceiptText, Gavel, ClipboardCheck } from "lucide-react";
 import { useData } from "@/lib/store";
 import { useAuth } from "@/lib/auth-context";
 import { isOrgModuleAllowed } from "@shared/plans";
@@ -11,8 +11,11 @@ export type ProcurementTabKey = "purchase-orders" | "delivery-tracker" | "form-b
 
 /**
  * Tabs of the Procurement flow, in the order they should appear:
- *   1. Purchase Orders  2. Delivery Tracker  3. Form Builder  4. Tenders
- *   5. Raise PO Request  6. My Requests
+ *   1. Purchase Orders  2. Quotes  3. Delivery Tracker  4. Tenders
+ *   (Raise PO Request and My Requests are only HIDDEN from the bar: their pages, routes,
+ *   permissions and sidebar logic are untouched. Remove `hidden: true` to show them again.)
+ *   "Quotes" is the old Form Builder tab (same route and permission); only its Quotes
+ *   section is shown (see pages/admin/FormBuilder.tsx).
  *
  * `moduleKey` matches the permission module key used by the sidebar so the same
  * admin-managed per-user permissions decide which tabs a user can see.
@@ -23,13 +26,15 @@ export const PROCUREMENT_TABS: {
     href: string;
     icon: any;
     moduleKey: string;
+    /** Hidden from the tab bar only. Nothing else about the page changes. */
+    hidden?: boolean;
 }[] = [
         { key: "purchase-orders", label: "Purchase Orders", href: "/purchase-orders", icon: FileText, moduleKey: "purchase_orders" },
+        { key: "form-builder", label: "Quotes", href: "/admin/form-builder", icon: ReceiptText, moduleKey: "form_builder" },
         { key: "delivery-tracker", label: "Delivery Tracker", href: "/delivery-tracker", icon: Truck, moduleKey: "delivery_tracker" },
-        { key: "form-builder", label: "Form Builder", href: "/admin/form-builder", icon: LayoutTemplate, moduleKey: "form_builder" },
         { key: "tenders", label: "Tenders", href: "/admin/tenders", icon: Gavel, moduleKey: "tenders" },
-        { key: "raise-po-request", label: "Raise PO Request", href: "/raise-po-request", icon: FileText, moduleKey: "raise_po_request" },
-        { key: "my-po-requests", label: "My Requests", href: "/my-po-requests", icon: ClipboardCheck, moduleKey: "my_po_requests" },
+        { key: "raise-po-request", label: "Raise PO Request", href: "/raise-po-request", icon: FileText, moduleKey: "raise_po_request", hidden: true },
+        { key: "my-po-requests", label: "My Requests", href: "/my-po-requests", icon: ClipboardCheck, moduleKey: "my_po_requests", hidden: true },
     ];
 
 /** Same default role conditions the sidebar used for each of the six links. */
@@ -82,7 +87,7 @@ export default function ProcurementTabBar({ active }: { active: ProcurementTabKe
     };
 
     // Always keep the current tab visible, even if permissions are still loading.
-    const tabs = PROCUREMENT_TABS.filter((tab) => tab.key === active || isVisible(tab.moduleKey));
+    const tabs = PROCUREMENT_TABS.filter((tab) => !tab.hidden && (tab.key === active || isVisible(tab.moduleKey)));
 
     if (tabs.length < 2) return null;
 

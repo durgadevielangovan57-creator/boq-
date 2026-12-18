@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
     Plus, Trash2, Send, BarChart3, ArrowLeft, Search as SearchIcon, Upload, FileSpreadsheet,
-    Download, Link as LinkIcon, Copy, Loader2, FolderKanban, Users, Package, Save, Check, ChevronsUpDown, X, Pencil, Eye
+    Download, Link as LinkIcon, Copy, Loader2, FolderKanban, Users, Package, Save, Check, ChevronsUpDown, X, Pencil, Eye, Maximize2, Minimize2
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -40,6 +40,7 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
     const [saving, setSaving] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [pickerForRow, setPickerForRow] = useState<number | null>(null);
+    const [expanded, setExpanded] = useState(false); // full-screen toggle for the dialog
 
     // Excel/CSV Import — column mapping dialog state (mirrors the "Import and Map"
     // flow used in Create Sketch Plan, so any column layout can be mapped instead of
@@ -55,6 +56,7 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
 
     useEffect(() => {
         if (open) {
+            setExpanded(false);
             setTitle("");
             setDescription("");
             setValidUntil("");
@@ -201,9 +203,16 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="sm:max-w-[900px] max-h-[85vh] overflow-y-auto">
-                    <DialogHeader><DialogTitle>New Quote</DialogTitle></DialogHeader>
-                    <div className="space-y-4 py-2">
+                <DialogContent className={expanded
+                    ? "w-screen h-screen max-w-none sm:max-w-none max-h-none flex flex-col overflow-hidden m-0 rounded-none"
+                    : "sm:max-w-[900px] max-h-[85vh] overflow-y-auto"}>
+                    <DialogHeader className="pr-10 flex-row items-center justify-between space-y-0">
+                        <DialogTitle>New Quote</DialogTitle>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setExpanded((v) => !v)} title={expanded ? "Shrink" : "Full screen"}>
+                            {expanded ? <><Minimize2 className="h-3.5 w-3.5 mr-1" /> Shrink</> : <><Maximize2 className="h-3.5 w-3.5 mr-1" /> Expand</>}
+                        </Button>
+                    </DialogHeader>
+                    <div className={expanded ? "space-y-4 py-2 flex-1 overflow-y-auto pr-2" : "space-y-4 py-2"}>
                         <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-1.5">
                                 <Label>Title</Label>
@@ -234,15 +243,15 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
                                         <TableRow>
                                             <TableHead>Item</TableHead>
                                             <TableHead>Spec</TableHead>
-                                            <TableHead>UOM</TableHead>
-                                            <TableHead>Quantity</TableHead>
+                                            <TableHead className="w-[90px]">UOM</TableHead>
+                                            <TableHead className="w-[90px]">Quantity</TableHead>
                                             <TableHead className="w-10" />
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
                                         {items.map((it, idx) => (
                                             <TableRow key={idx}>
-                                                <TableCell className="min-w-[200px]">
+                                                <TableCell className="min-w-[240px]">
                                                     <div className="flex items-center gap-1">
                                                         <Input value={it.itemName} onChange={(e) => setItem(idx, { itemName: e.target.value })} placeholder="Item name" />
                                                         <Button type="button" variant="outline" size="icon" className="shrink-0" title="Pick from Materials Master" onClick={() => openPickerForRow(idx)}>
@@ -250,10 +259,11 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
                                                         </Button>
                                                     </div>
                                                 </TableCell>
-                                                <TableCell className="min-w-[160px]"><Input value={it.spec} onChange={(e) => setItem(idx, { spec: e.target.value })} placeholder="Specification" /></TableCell>
-                                                <TableCell className="min-w-[100px]"><Input value={it.uom} onChange={(e) => setItem(idx, { uom: e.target.value })} placeholder="e.g. Kg" /></TableCell>
-                                                <TableCell className="min-w-[100px]">
+                                                <TableCell className="min-w-[220px]"><Input value={it.spec} onChange={(e) => setItem(idx, { spec: e.target.value })} placeholder="Specification" /></TableCell>
+                                                <TableCell className="w-[90px]"><Input className="px-2" value={it.uom} onChange={(e) => setItem(idx, { uom: e.target.value })} placeholder="e.g. Kg" /></TableCell>
+                                                <TableCell className="w-[90px]">
                                                     <Input
+                                                        className="px-2"
                                                         type="number"
                                                         min="0"
                                                         onKeyDown={(e) => ["-", "e", "E", "+"].includes(e.key) && e.preventDefault()}
@@ -1789,6 +1799,18 @@ export function QuotesTab() {
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [bulkDeleting, setBulkDeleting] = useState(false);
 
+    // List filters (search / status / type / project)
+    const [searchText, setSearchText] = useState("");
+    const [statusFilter, setStatusFilter] = useState("all");
+    const [typeFilter, setTypeFilter] = useState("all");
+    const [projectFilter, setProjectFilter] = useState("all");
+    const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+    const [allProjects, setAllProjects] = useState<{ id: string; name: string }[]>([]);
+    // If the page header provides <div id="quotes-header-actions" />, the action buttons render
+    // there (same line as the page heading); otherwise they stay in their own row as before.
+    const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
+    useEffect(() => { setActionsHost(document.getElementById("quotes-header-actions")); }, []);
+
     // Bumped on every load() call so a slow/late-arriving response from an
     // earlier call can never clobber the result of a newer one (race guard).
     const loadSeq = useRef(0);
@@ -1826,6 +1848,48 @@ export function QuotesTab() {
 
     useEffect(() => { load(); }, []);
 
+    useEffect(() => {
+        apiFetch("/api/fb/projects").then((r) => r.json()).then((d) => setAllProjects((d.projects || []).map((p: any) => ({ id: String(p.id), name: p.name })))).catch(() => { });
+    }, []);
+
+    // Project ids a quote belongs to: BOM vendor quotes -> bom_project_id, comparison quotes -> project_ids.
+    const quoteProjectIds = (q: any): string[] => {
+        const ids: string[] = [];
+        if (q.bom_project_id) ids.push(String(q.bom_project_id));
+        let pj = q.project_ids;
+        if (typeof pj === "string") { try { pj = JSON.parse(pj); } catch { pj = []; } }
+        if (Array.isArray(pj)) pj.forEach((x: any) => ids.push(String(x)));
+        return ids;
+    };
+
+    // Only offer projects that actually have at least one quote, plus a count.
+    const projectOptions = (() => {
+        const counts = new Map<string, number>();
+        quotes.forEach((q) => quoteProjectIds(q).forEach((id) => counts.set(id, (counts.get(id) || 0) + 1)));
+        return Array.from(counts.entries()).map(([id, count]) => {
+            const name = allProjects.find((p) => p.id === id)?.name
+                || quotes.find((q) => String(q.bom_project_id) === id)?.bom_project_name
+                || "Unknown project";
+            return { id, name, count };
+        }).sort((a, b) => a.name.localeCompare(b.name));
+    })();
+
+    const statusOptions = Array.from(new Set(quotes.map((q) => q.status).filter(Boolean))) as string[];
+
+    const filteredQuotes = quotes.filter((q) => {
+        if (statusFilter !== "all" && q.status !== statusFilter) return false;
+        if (typeFilter !== "all" && (q.quote_kind || "standard") !== typeFilter) return false;
+        if (projectFilter !== "all" && !quoteProjectIds(q).includes(projectFilter)) return false;
+        const t = searchText.trim().toLowerCase();
+        if (t) {
+            const hay = `${q.quote_number || ""} ${q.title || ""} ${q.bom_shop_name || ""} ${q.bom_project_name || ""}`.toLowerCase();
+            if (!hay.includes(t)) return false;
+        }
+        return true;
+    });
+    const filtersActive = !!searchText.trim() || statusFilter !== "all" || typeFilter !== "all" || projectFilter !== "all";
+    const clearFilters = () => { setSearchText(""); setStatusFilter("all"); setTypeFilter("all"); setProjectFilter("all"); };
+
     const remove = async (id: string) => {
         if (!confirm("Delete this quote?")) return;
         await apiFetch(`/api/fb/quotes/${id}`, { method: "DELETE" });
@@ -1840,13 +1904,16 @@ export function QuotesTab() {
         });
     };
 
-    const allSelected = quotes.length > 0 && quotes.every((q) => selectedIds.has(q.id));
+    // Select-all applies to the rows currently visible (after filters).
+    const allSelected = filteredQuotes.length > 0 && filteredQuotes.every((q) => selectedIds.has(q.id));
     const someSelected = quotes.some((q) => selectedIds.has(q.id));
 
     const toggleSelectAll = () => {
         setSelectedIds((prev) => {
-            if (allSelected) return new Set();
-            return new Set(quotes.map((q) => q.id));
+            const next = new Set(prev);
+            if (allSelected) filteredQuotes.forEach((q) => next.delete(q.id));
+            else filteredQuotes.forEach((q) => next.add(q.id));
+            return next;
         });
     };
 
@@ -1908,18 +1975,23 @@ export function QuotesTab() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-end gap-2">
-                {someSelected && (
-                    <Button variant="destructive" onClick={bulkRemove} disabled={bulkDeleting}>
-                        {bulkDeleting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />}
-                        Delete Selected ({selectedIds.size})
-                    </Button>
-                )}
-                <Button variant="outline" onClick={() => setProjectQuoteOpen(true)}>
-                    <FolderKanban className="h-4 w-4 mr-1" /> Project Comparison Quote
-                </Button>
-                <Button className="tg-create-btn" onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Quote</Button>
-            </div>
+            {(() => {
+                const actionButtons = (
+                    <div className="flex items-center justify-end gap-2">
+                        {someSelected && (
+                            <Button variant="destructive" onClick={bulkRemove} disabled={bulkDeleting}>
+                                {bulkDeleting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />}
+                                Delete Selected ({selectedIds.size})
+                            </Button>
+                        )}
+                        <Button variant="outline" onClick={() => setProjectQuoteOpen(true)}>
+                            <FolderKanban className="h-4 w-4 mr-1" /> Project Comparison Quote
+                        </Button>
+                        <Button className="tg-create-btn" onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Quote</Button>
+                    </div>
+                );
+                return actionsHost ? createPortal(actionButtons, actionsHost) : actionButtons;
+            })()}
 
             <Card className="tg-card">
                 <CardHeader>
@@ -1927,6 +1999,67 @@ export function QuotesTab() {
                     <CardDescription>Build a quote with your items, send it to vendors, and let them simply fill in their rates.</CardDescription>
                 </CardHeader>
                 <CardContent>
+                    <div className="flex flex-wrap items-center gap-2 mb-4">
+                        <div className="relative w-full sm:w-64">
+                            <SearchIcon className="h-4 w-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                            <Input className="pl-8 h-9" placeholder="Search quote #, title, shop…" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+                        </div>
+
+                        <Popover open={projectPickerOpen} onOpenChange={setProjectPickerOpen}>
+                            <PopoverTrigger asChild>
+                                <Button variant="outline" role="combobox" className="h-9 w-[240px] justify-between font-normal">
+                                    <span className="truncate">
+                                        {projectFilter === "all" ? "All projects" : (projectOptions.find((p) => p.id === projectFilter)?.name || "Project")}
+                                    </span>
+                                    <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-[280px] p-0" align="start">
+                                <Command>
+                                    <CommandInput placeholder="Search projects..." />
+                                    <CommandList>
+                                        <CommandEmpty>No project found.</CommandEmpty>
+                                        <CommandGroup>
+                                            <CommandItem value="all projects" onSelect={() => { setProjectFilter("all"); setProjectPickerOpen(false); }}>
+                                                <Check className={`mr-2 h-4 w-4 ${projectFilter === "all" ? "opacity-100" : "opacity-0"}`} />
+                                                <span className="flex-1">All projects</span>
+                                            </CommandItem>
+                                            {projectOptions.map((p) => (
+                                                <CommandItem key={p.id} value={`${p.name} ${p.id}`} onSelect={() => { setProjectFilter(p.id); setProjectPickerOpen(false); }}>
+                                                    <Check className={`mr-2 h-4 w-4 ${projectFilter === p.id ? "opacity-100" : "opacity-0"}`} />
+                                                    <span className="flex-1 truncate">{p.name}</span>
+                                                    <Badge variant="secondary" className="text-[10px] ml-2">{p.count}</Badge>
+                                                </CommandItem>
+                                            ))}
+                                        </CommandGroup>
+                                    </CommandList>
+                                </Command>
+                            </PopoverContent>
+                        </Popover>
+
+                        <Select value={typeFilter} onValueChange={setTypeFilter}>
+                            <SelectTrigger className="h-9 w-[180px]"><SelectValue placeholder="Type" /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All types</SelectItem>
+                                <SelectItem value="standard">Standard</SelectItem>
+                                <SelectItem value="bom_vendor">Vendor Quote (BOM)</SelectItem>
+                                <SelectItem value="project_comparison">Project Comparison</SelectItem>
+                            </SelectContent>
+                        </Select>
+
+                        <Select value={statusFilter} onValueChange={setStatusFilter}>
+                            <SelectTrigger className="h-9 w-[160px]"><SelectValue placeholder="Status" /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All statuses</SelectItem>
+                                {statusOptions.map((st) => <SelectItem key={st} value={st}>{st}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+
+                        {filtersActive && (
+                            <Button variant="ghost" size="sm" className="h-9" onClick={clearFilters}><X className="h-4 w-4 mr-1" /> Clear</Button>
+                        )}
+                        <span className="text-xs text-muted-foreground ml-auto">{filteredQuotes.length} of {quotes.length} quote(s)</span>
+                    </div>
                     <Table>
                         <TableHeader>
                             <TableRow>
@@ -1950,8 +2083,10 @@ export function QuotesTab() {
                                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                             ) : quotes.length === 0 ? (
                                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No quotes yet.</TableCell></TableRow>
+                            ) : filteredQuotes.length === 0 ? (
+                                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No quotes match the selected filters.</TableCell></TableRow>
                             ) : (
-                                quotes.map((q) => (
+                                filteredQuotes.map((q) => (
                                     <TableRow key={q.id} data-state={selectedIds.has(q.id) ? "selected" : undefined}>
                                         <TableCell>
                                             <Checkbox
