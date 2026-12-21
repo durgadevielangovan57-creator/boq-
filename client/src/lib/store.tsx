@@ -286,7 +286,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
             min_quantity: s.submission.min_quantity,
             max_quantity: s.submission.max_quantity,
           },
-          submittedBy: s.submission.shop_name || "Supplier",
+          submittedBy: s.submission.source === 'material_edit' ? (s.submission.requested_by_name || "Unknown") : (s.submission.shop_name || "Supplier"),
+          // Edit of an EXISTING material made by a non-admin: old vs new values for the admin to review
+          editChange: s.submission.source === 'material_edit' ? (() => {
+            let p: any = s.submission.edit_payload;
+            if (typeof p === 'string') { try { p = JSON.parse(p); } catch { p = null; } }
+            return {
+              requestedBy: s.submission.requested_by_name || '',
+              changes: p?.changes || {},
+              previous: p?.previous || {},
+              labels: p?.labels || {},
+              previousShopName: s.submission.previous_shop_name || '',
+              requestedShopName: s.submission.requested_shop_name || '',
+              previousRate: s.submission.previous_rate,
+              requestedRate: s.submission.rate,
+              unit: s.submission.unit || '',
+            };
+          })() : undefined,
           // Requests raised by editing a Purchase Order (rate change / shop change)
           poChange: (s.submission.source === 'po_rate_change' || s.submission.source === 'po_shop_change') ? {
             type: s.submission.source,
@@ -585,7 +601,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const approveMaterial = async (id: string, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'po_rate_change' || source === 'po_shop_change' || source === 'quote_rate_update' || source === 'quote_shop_material' || source === 'quote_new_material') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'material_edit' || source === 'po_rate_change' || source === 'po_shop_change' || source === 'quote_rate_update' || source === 'quote_shop_material' || source === 'quote_new_material') {
       res = await apiFetch(`/material-submissions/${id}/approve`, { method: 'POST' });
     } else {
       res = await apiFetch(`/materials/${id}/approve`, { method: 'POST' });
@@ -606,7 +622,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const rejectMaterial = async (id: string, reason?: string | null, source?: string) => {
     let res;
-    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'po_rate_change' || source === 'po_shop_change' || source === 'quote_rate_update' || source === 'quote_shop_material' || source === 'quote_new_material') {
+    if (source === 'submission' || source === 'generate_bom' || source === 'new_material' || source === 'same_price' || source === 'material_edit' || source === 'po_rate_change' || source === 'po_shop_change' || source === 'quote_rate_update' || source === 'quote_shop_material' || source === 'quote_new_material') {
       res = await apiFetch(`/material-submissions/${id}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

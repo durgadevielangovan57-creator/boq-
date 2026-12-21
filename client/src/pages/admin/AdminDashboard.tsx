@@ -78,6 +78,7 @@ import {
   Edit,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useAccess } from "@/lib/access";
 import { postJSON, apiFetch } from "@/lib/api";
 import { Link, useLocation } from "wouter";
 import * as XLSX from "xlsx";
@@ -1647,6 +1648,49 @@ export default function AdminDashboard() {
     const newRate = newMaterial.rate ?? null;
     const rateChanged = oldRate != null && newRate != null && Number(oldRate) !== Number(newRate);
 
+    // Anyone other than admin / software team does NOT save directly: the change is sent to the
+    // admin on the Material Approvals page (old vs new shown) and is saved only if approved.
+    if (!(user?.role === "admin" || user?.role === "software_team" || isVoltAmpele)) {
+      const changes: any = {};
+      if (newMaterial.name !== undefined) changes.name = newMaterial.name;
+      if (newMaterial.code !== undefined) changes.code = newMaterial.code;
+      if (newMaterial.rate !== undefined) changes.rate = newMaterial.rate;
+      if (newMaterial.shopId !== undefined) changes.shop_id = newMaterial.shopId === "" ? null : newMaterial.shopId;
+      if (newMaterial.unit !== undefined) changes.unit = newMaterial.unit;
+      if (newMaterial.category !== undefined) changes.category = newMaterial.category;
+      if (newMaterial.brandName !== undefined) changes.brandname = newMaterial.brandName;
+      if (newMaterial.modelNumber !== undefined) changes.modelnumber = newMaterial.modelNumber;
+      if (newMaterial.subCategory !== undefined) changes.subcategory = newMaterial.subCategory;
+      if (newMaterial.product !== undefined) changes.product = newMaterial.product;
+      if (newMaterial.technicalSpecification !== undefined) changes.technicalspecification = newMaterial.technicalSpecification;
+      if (newMaterial.dimensions !== undefined) changes.dimensions = newMaterial.dimensions;
+      if (newMaterial.finish !== undefined) changes.finishtype = newMaterial.finish;
+      if (newMaterial.metalType !== undefined) changes.metaltype = newMaterial.metalType;
+      if (newMaterial.image !== undefined) changes.image = newMaterial.image;
+      if (newMaterial.attributes !== undefined) changes.attributes = newMaterial.attributes;
+      if (newMaterial.minQuantity !== undefined) changes.min_quantity = newMaterial.minQuantity;
+      if (newMaterial.maxQuantity !== undefined) changes.max_quantity = newMaterial.maxQuantity;
+      try {
+        const res = await apiFetch(`/api/material-edit-requests`, {
+          method: 'POST',
+          body: JSON.stringify({ materialId: editingMaterialId, changes }),
+        });
+        if (res.ok) {
+          toast({ title: "Sent for approval", description: "Your changes were sent to the admin. The material is updated only after the admin approves." });
+          setEditingMaterialId(null);
+          setNewMaterial({ name: '', code: '', rate: 0, unit: 'pcs', category: '', subCategory: '', product: '', brandName: '', modelNumber: '', technicalSpecification: '', dimensions: '', finish: '', metalType: '' });
+          if (typeof refreshPendingApprovals === 'function') refreshPendingApprovals();
+        } else {
+          let msg = "Could not send the changes for approval";
+          try { const d = await res.json(); if (d?.message) msg = d.message; } catch { }
+          toast({ title: "Not sent", description: msg, variant: "destructive" });
+        }
+      } catch (e) {
+        toast({ title: "Error", description: "Network or server error while sending for approval", variant: "destructive" });
+      }
+      return;
+    }
+
     try {
       // try server update using PUT (server expects lowercased field names)
       try {
@@ -2436,6 +2480,32 @@ export default function AdminDashboard() {
     "create_item"
   );
 
+  // --- Role-based Edit / Delete button visibility (Roles & Permissions page) ---
+  // Users with NO custom role, admin and software_team always get `true`, so nothing
+  // changes for them. A user who has a custom role only sees a button if the role
+  // has that tick. Change the ticks on the page; no code change needed.
+  const roleAccess = useAccess();
+  // Per-user ticks from the Manage User Access dialog (Materials/Shops -> Edit/Delete).
+  // Only enforced once that dialog has saved the user (marker present); otherwise true.
+  const actionPermOk = (key: string) => {
+    if (user?.role === "admin" || user?.role === "software_team" || isVoltAmpele) return true;
+    if (isCustomManaged && customModules.has("action_perms_v1")) return customModules.has(key);
+    return true;
+  };
+  const roleCanEditShops = roleAccess.can("manage_shops", "edit") && actionPermOk("manage_shops_edit");
+  const roleCanDeleteShops = roleAccess.can("manage_shops", "delete") && actionPermOk("manage_shops_delete");
+  const roleCanCreateItems = roleAccess.can("create_item", "create");
+  const roleCanEditItems = roleAccess.can("create_item", "edit");
+  const roleCanDeleteItems = roleAccess.can("create_item", "delete");
+  const roleCanEditMaterials = roleAccess.can("manage_materials", "edit") && actionPermOk("manage_materials_edit");
+  const roleCanDeleteMaterials = roleAccess.can("manage_materials", "delete") && actionPermOk("manage_materials_delete");
+  const roleCanEditCategories = roleAccess.canAny(["manage_categories", "edit"], ["create_product", "edit"], "create_product_category_edit");
+  const roleCanDeleteCategories = roleAccess.canAny(["manage_categories", "delete"], ["create_product", "delete"], "create_product_category_delete");
+  const roleCanEditSubcategories = roleAccess.canAny(["manage_categories", "edit"], ["create_product", "edit"], "create_product_subcategory_edit");
+  const roleCanDeleteSubcategories = roleAccess.canAny(["manage_categories", "delete"], ["create_product", "delete"], "create_product_subcategory_delete");
+  const roleCanEditProducts = roleAccess.canAny(["create_product", "edit"], ["manage_product", "edit"], "create_product_product_edit");
+  const roleCanDeleteProducts = roleAccess.canAny(["create_product", "delete"], ["manage_product", "delete"], "create_product_product_delete");
+
   // Controlled tab state based on URL ?tab= and location changes
   const [, loc] = useLocation();
 
@@ -3022,22 +3092,26 @@ export default function AdminDashboard() {
                                       </Button>
                                       {(canEditDelete || user?.role === "pre_sales") && (
                                         <>
-                                          <Button size="sm" variant="outline" onClick={() => handleEditShop(shop)}>Edit</Button>
+                                          {roleCanEditShops && <Button size="sm" variant="outline" onClick={() => handleEditShop(shop)}>Edit</Button>}
                                           {canEditDelete && (
                                             <>
-                                              <Button size="sm" variant="ghost" onClick={() => setLocalShops((prev: any[]) => prev.map((s: any) => s.id === shop.id ? { ...s, disabled: !s.disabled } : s))}>
-                                                {shop.disabled ? 'Enable' : 'Disable'}
-                                              </Button>
-                                              <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="text-destructive"
-                                                onClick={() => {
-                                                  setGenericDelete({ isOpen: true, id: shop.id, name: shop.name, type: 'shop' });
-                                                }}
-                                              >
-                                                <Trash2 className="h-4 w-4" />
-                                              </Button>
+                                              {roleCanEditShops && (
+                                                <Button size="sm" variant="ghost" onClick={() => setLocalShops((prev: any[]) => prev.map((s: any) => s.id === shop.id ? { ...s, disabled: !s.disabled } : s))}>
+                                                  {shop.disabled ? 'Enable' : 'Disable'}
+                                                </Button>
+                                              )}
+                                              {roleCanDeleteShops && (
+                                                <Button
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  className="text-destructive"
+                                                  onClick={() => {
+                                                    setGenericDelete({ isOpen: true, id: shop.id, name: shop.name, type: 'shop' });
+                                                  }}
+                                                >
+                                                  <Trash2 className="h-4 w-4" />
+                                                </Button>
+                                              )}
                                             </>
                                           )}
                                         </>
@@ -3113,6 +3187,8 @@ export default function AdminDashboard() {
                         onToggleDisable={(mat) => setLocalMaterials((prev: any[]) => prev.map((m: any) => m.id === mat.id ? { ...m, disabled: !m.disabled } : m))}
                         onDelete={(mat) => setGenericDelete({ isOpen: true, id: mat.id, name: mat.name, type: 'material' })}
                         canEditDelete={canEditDelete}
+                        canEditMaterial={roleCanEditMaterials}
+                        canDeleteMaterial={roleCanDeleteMaterials}
                         userRole={user?.role || ""}
                       />
                     </div>
@@ -3354,7 +3430,7 @@ export default function AdminDashboard() {
                                     </div>
                                     {(canEditCategories || canDeleteCategories) && (
                                       <div className="flex gap-2">
-                                        {canEditCategories && (
+                                        {canEditCategories && roleCanEditCategories && (
                                           <Button size="sm" variant="outline" onClick={() => {
                                             setEditingCategory(cat);
                                             setEditingCategoryValue(cat);
@@ -3362,7 +3438,7 @@ export default function AdminDashboard() {
                                             Edit
                                           </Button>
                                         )}
-                                        {canDeleteCategories && (
+                                        {canDeleteCategories && roleCanDeleteCategories && (
                                           <Button size="sm" variant="destructive" onClick={() => requestDeleteCategory(cat)}>
                                             <Trash2 className="h-4 w-4" />
                                           </Button>
@@ -3503,7 +3579,7 @@ export default function AdminDashboard() {
                                   </div>
                                   {(canEditSubcategories || canDeleteSubcategories) && (
                                     <div className="flex gap-2">
-                                      {canEditSubcategories && (
+                                      {canEditSubcategories && roleCanEditSubcategories && (
                                         <Button size="sm" variant="outline" onClick={() => {
                                           setEditingSubCategoryId(sub.id);
                                           setEditingSubCategoryName(sub.name);
@@ -3512,7 +3588,7 @@ export default function AdminDashboard() {
                                           Edit
                                         </Button>
                                       )}
-                                      {canDeleteSubcategories && (
+                                      {canDeleteSubcategories && roleCanDeleteSubcategories && (
                                         <Button size="sm" variant="destructive" onClick={() => requestDeleteSubCategory(sub)}>
                                           <Trash2 className="h-4 w-4" />
                                         </Button>
@@ -3808,7 +3884,7 @@ export default function AdminDashboard() {
                                           <Copy className="h-4 w-4" />
                                         </Button>
                                       )}
-                                      {canEditProducts && (
+                                      {canEditProducts && roleCanEditProducts && (
                                         <Button size="sm" variant="outline" onClick={() => {
                                           const mapped = mapProduct(product);
                                           // Convert subcategory name to composite name::id for unique Select matching
@@ -3826,7 +3902,7 @@ export default function AdminDashboard() {
                                           Edit
                                         </Button>
                                       )}
-                                      {canDeleteProducts && (
+                                      {canDeleteProducts && roleCanDeleteProducts && (
                                         <Button size="sm" variant="destructive" onClick={() => handleDeleteProduct(product.id)}>
                                           <Trash2 className="h-4 w-4" />
                                         </Button>
@@ -4420,56 +4496,62 @@ export default function AdminDashboard() {
 
                                 {canEditDelete ? (
                                   <>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => handleCloneMasterMaterial(template)}
-                                      title="Clone Template"
-                                    >
-                                      <Copy className="h-4 w-4" />
-                                    </Button>
-                                    <Button size="sm" disabled={!masterImagesLoaded} onClick={() => {
-                                      setEditingMaterialId(template.id);
-                                      setNewMaterial({
-                                        ...newMaterial,
-                                        name: template.name,
-                                        category: template.category || '',
-                                        subCategory: template.subcategory || template.sub_category || template.subCategory || '',
-                                        vendorCategory: template.vendor_category || '',
-                                        hsnCode: template.hsn_code || template.hsnCode || '',
-                                        sacCode: template.sac_code || template.sacCode || '',
-                                        technicalSpecification: template.technicalspecification || template.technicalSpecification || '',
-                                        dimensions: template.dimensions || '',
-                                        finish: template.finishtype || template.finish || '',
-                                        metalType: template.metaltype || template.metalType || '',
-                                        image: template.image || null
-                                      });
-                                    }}
-                                      title={masterImagesLoaded ? "Edit" : "Loading images… Edit will be available in a moment"}
-                                    >
-                                      <Edit className="h-4 w-4" />
-                                    </Button>
-                                    <Button size="sm" variant="destructive" onClick={async () => {
-                                      if (!window.confirm(`Delete "${template.name}"? This cannot be undone.`)) return;
-                                      try {
-                                        console.log('[DELETE template]', template.id, template.name);
-                                        const res = await apiFetch(`/material-templates/${template.id}`, { method: 'DELETE' });
-                                        console.log('[DELETE response]', res.status, res.ok);
-                                        if (!res.ok) {
-                                          const errorData = await res.json();
-                                          throw new Error(errorData.message || 'Failed to delete');
+                                    {roleCanCreateItems && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleCloneMasterMaterial(template)}
+                                        title="Clone Template"
+                                      >
+                                        <Copy className="h-4 w-4" />
+                                      </Button>
+                                    )}
+                                    {roleCanEditItems && (
+                                      <Button size="sm" disabled={!masterImagesLoaded} onClick={() => {
+                                        setEditingMaterialId(template.id);
+                                        setNewMaterial({
+                                          ...newMaterial,
+                                          name: template.name,
+                                          category: template.category || '',
+                                          subCategory: template.subcategory || template.sub_category || template.subCategory || '',
+                                          vendorCategory: template.vendor_category || '',
+                                          hsnCode: template.hsn_code || template.hsnCode || '',
+                                          sacCode: template.sac_code || template.sacCode || '',
+                                          technicalSpecification: template.technicalspecification || template.technicalSpecification || '',
+                                          dimensions: template.dimensions || '',
+                                          finish: template.finishtype || template.finish || '',
+                                          metalType: template.metaltype || template.metalType || '',
+                                          image: template.image || null
+                                        });
+                                      }}
+                                        title={masterImagesLoaded ? "Edit" : "Loading images… Edit will be available in a moment"}
+                                      >
+                                        <Edit className="h-4 w-4" />
+                                      </Button>
+                                    )}
+                                    {roleCanDeleteItems && (
+                                      <Button size="sm" variant="destructive" onClick={async () => {
+                                        if (!window.confirm(`Delete "${template.name}"? This cannot be undone.`)) return;
+                                        try {
+                                          console.log('[DELETE template]', template.id, template.name);
+                                          const res = await apiFetch(`/material-templates/${template.id}`, { method: 'DELETE' });
+                                          console.log('[DELETE response]', res.status, res.ok);
+                                          if (!res.ok) {
+                                            const errorData = await res.json();
+                                            throw new Error(errorData.message || 'Failed to delete');
+                                          }
+                                          setMasterMaterials(prev => prev.filter(m => m.id !== template.id));
+                                          toast({ title: 'Success', description: 'Material deleted' });
+                                        } catch (err) {
+                                          console.error('delete error', err);
+                                          toast({ title: 'Error', description: err instanceof Error ? err.message : 'Failed to delete material', variant: 'destructive' });
                                         }
-                                        setMasterMaterials(prev => prev.filter(m => m.id !== template.id));
-                                        toast({ title: 'Success', description: 'Material deleted' });
-                                      } catch (err) {
-                                        console.error('delete error', err);
-                                        toast({ title: 'Error', description: err instanceof Error ? err.message : 'Failed to delete material', variant: 'destructive' });
-                                      }
-                                    }}
-                                      title="Delete"
-                                    >
-                                      <Trash2 className="h-4 w-4" />
-                                    </Button>
+                                      }}
+                                        title="Delete"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </Button>
+                                    )}
                                   </>
                                 ) : (
                                   <Link href={`/admin/dashboard?tab=materials`}>
@@ -5046,6 +5128,11 @@ export default function AdminDashboard() {
                                           Same Price
                                         </span>
                                       )}
+                                      {request.editChange && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 border border-violet-300" title="An existing material was edited - approve to save the change">
+                                          Material Edit
+                                        </span>
+                                      )}
                                       {request.poChange && (
                                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-800 border border-orange-300">
                                           {request.poChange.type === 'po_shop_change' ? 'Shop Changed from Purchase Order' : 'Rate Changed from Purchase Order'}
@@ -5146,7 +5233,50 @@ export default function AdminDashboard() {
                                   </div>
                                 )}
 
-                                {request.requestType === 'shop_rate_change' ? (
+                                {request.editChange && (
+                                  <div className="rounded-md border border-violet-200 bg-violet-50/70 p-3 text-sm space-y-3">
+                                    <div className="text-xs text-violet-800 font-semibold uppercase tracking-wide">
+                                      Edit of an existing material • requested by {request.editChange.requestedBy || "-"}
+                                    </div>
+                                    {request.editChange.changes?.rate !== undefined && (
+                                      <div className="grid grid-cols-2 gap-3">
+                                        <div className="rounded-md border border-slate-200 bg-white p-3">
+                                          <p className="text-xs text-slate-500 mb-1">Old Rate</p>
+                                          <p className="text-slate-700 font-medium line-through">₹{Number(request.editChange.previousRate || 0).toLocaleString()}{request.editChange.unit ? ` / ${request.editChange.unit}` : ""}</p>
+                                        </div>
+                                        <div className="rounded-md border border-violet-300 bg-white p-3">
+                                          <p className="text-xs text-violet-700 mb-1">New Rate</p>
+                                          <p className="text-violet-800 font-semibold">₹{Number(request.editChange.requestedRate || 0).toLocaleString()}{request.editChange.unit ? ` / ${request.editChange.unit}` : ""}</p>
+                                        </div>
+                                      </div>
+                                    )}
+                                    {Object.keys(request.editChange.changes || {}).filter((k: string) => k !== 'rate').length > 0 && (
+                                      <div className="rounded-md border border-slate-200 bg-white divide-y text-xs">
+                                        <div className="grid grid-cols-3 gap-2 p-2 text-[10px] uppercase tracking-wide text-slate-400 font-semibold">
+                                          <span>Field</span><span>Old</span><span>New</span>
+                                        </div>
+                                        {Object.keys(request.editChange.changes || {}).filter((k: string) => k !== 'rate').map((k: string) => {
+                                          const label = request.editChange.labels?.[k] || k;
+                                          const show = (v: any) => (v === null || v === undefined || String(v).trim() === "" ? "-" : String(v));
+                                          let oldV: string; let newV: string;
+                                          if (k === 'shop_id') { oldV = show(request.editChange.previousShopName); newV = show(request.editChange.requestedShopName); }
+                                          else if (k === 'image' || k === 'attributes') { oldV = "Existing"; newV = "Changed"; }
+                                          else { oldV = show(request.editChange.previous?.[k]); newV = show(request.editChange.changes?.[k]); }
+                                          return (
+                                            <div key={k} className="grid grid-cols-3 gap-2 p-2">
+                                              <span className="font-semibold text-slate-700">{label}</span>
+                                              <span className="text-slate-500 line-through break-words">{oldV}</span>
+                                              <span className="text-violet-800 font-medium break-words">{newV}</span>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                    <p className="text-xs text-slate-500">Approve to save these changes on the material. Reject to leave the material unchanged.</p>
+                                  </div>
+                                )}
+
+                                {request.editChange ? null : request.requestType === 'shop_rate_change' ? (
                                   <div className="grid grid-cols-2 gap-3 text-sm mt-2">
                                     <div className="rounded-md border border-slate-200 p-3">
                                       <p className="text-xs text-slate-500 mb-1">Current</p>
@@ -5204,7 +5334,7 @@ export default function AdminDashboard() {
                                 )}
 
                                 {/* Approve / Reject Buttons - Admin/Software Team/Purchase Team */}
-                                {canApproveReject && (
+                                {canApproveReject && (request.source !== 'material_edit' || isAdminOrSoftwareTeam) && (
                                   <div className="flex gap-2">
                                     <Button
                                       size="sm"
@@ -5585,6 +5715,8 @@ export default function AdminDashboard() {
                     onToggleDisable={(mat: any) => setLocalMaterials((prev: any[]) => prev.map((m: any) => m.id === mat.id ? { ...m, disabled: !m.disabled } : m))}
                     onDelete={(mat: any) => setGenericDelete({ isOpen: true, id: mat.id, name: mat.name, type: 'material' })}
                     canEditDelete={canEditDelete}
+                    canEditMaterial={roleCanEditMaterials}
+                    canDeleteMaterial={roleCanDeleteMaterials}
                     userRole={user?.role || ""}
                   />
                 </CardContent>

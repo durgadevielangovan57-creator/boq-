@@ -30,9 +30,11 @@ interface AllMaterialsSplitViewProps {
   newMaterial: any; setNewMaterial: (mat: any) => void; handleUpdateMaterial: () => void;
   onToggleDisable: (mat: any) => void; onDelete: (mat: any) => void;
   canEditDelete: boolean; userRole: string;
+  /** extra role-based switches (Roles & Permissions page); default true = old behaviour */
+  canEditMaterial?: boolean; canDeleteMaterial?: boolean;
 }
 
-export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole }: AllMaterialsSplitViewProps) {
+export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true }: AllMaterialsSplitViewProps) {
   // Shop filter (additive): narrows the list that the parent already filtered by search / category / subcategory.
   const [shopFilter, setShopFilter] = useState<string>('all');
   const shopOptions = useMemo(() => {
@@ -316,13 +318,13 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                   </div>
                 </div>
                 <div className="flex items-center gap-2 mb-4">
-                  {(canEditDelete || userRole === "pre_sales") && (
+                  {(canEditDelete || userRole === "pre_sales") && canEditMaterial && (
                     <Button size="sm" variant="outline" onClick={() => { setEditingMaterialId(selectedMaterial.id); setNewMaterial({ name: selectedMaterial.name || '', code: selectedMaterial.code || '', rate: selectedMaterial.rate || 0, unit: selectedMaterial.unit || 'pcs', category: selectedMaterial.category || '', subCategory: selectedMaterial.subcategory || selectedMaterial.subCategory || selectedMaterial.sub_category || '', product: selectedMaterial.product || '', brandName: selectedMaterial.brandName || selectedMaterial.brand || '', modelNumber: selectedMaterial.modelNumber || selectedMaterial.model || '', technicalSpecification: selectedMaterial.technicalSpecification || selectedMaterial.technicalspecification || '', dimensions: selectedMaterial.dimensions || '', finish: selectedMaterial.finish || selectedMaterial.finishtype || '', metalType: selectedMaterial.metalType || selectedMaterial.materialtype || '', shopId: selectedMaterial.shopId || selectedMaterial.shop_id || '', minQuantity: selectedMaterial.min_quantity ?? selectedMaterial.minQuantity ?? '', maxQuantity: selectedMaterial.max_quantity ?? selectedMaterial.maxQuantity ?? '' }); }} className="h-8 gap-1.5 text-blue-600 border-blue-200 hover:bg-blue-50"><Edit className="h-3.5 w-3.5" /> Edit Material</Button>
                   )}
                   {canEditDelete && (
                     <>
-                      <Button size="sm" variant="outline" onClick={() => onToggleDisable(selectedMaterial)} className="h-8">{selectedMaterial.disabled ? 'Enable Item' : 'Disable Item'}</Button>
-                      <Button size="icon" variant="outline" onClick={() => onDelete(selectedMaterial)} className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 border-red-200"><Trash2 className="h-3.5 w-3.5" /></Button>
+                      {canEditMaterial && <Button size="sm" variant="outline" onClick={() => onToggleDisable(selectedMaterial)} className="h-8">{selectedMaterial.disabled ? 'Enable Item' : 'Disable Item'}</Button>}
+                      {canDeleteMaterial && <Button size="icon" variant="outline" onClick={() => onDelete(selectedMaterial)} className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 border-red-200"><Trash2 className="h-3.5 w-3.5" /></Button>}
                     </>
                   )}
                 </div>

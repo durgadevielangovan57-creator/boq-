@@ -15,7 +15,7 @@ import { UserCog, Save, Loader2, ChevronRight, Building2, Search, Maximize2, Min
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
-import { ALL_SIDEBAR_MODULES, PERMISSION_GROUPS, getDefaultPermissions } from "@/lib/permissions";
+import { ALL_SIDEBAR_MODULES, PERMISSION_GROUPS, getDefaultPermissions, ACTION_PERMISSIONS, ACTION_PERMS_MARKER, PERMISSION_GROUPS_WITH_ACTIONS } from "@/lib/permissions";
 
 interface Project {
   id: string;
@@ -30,7 +30,7 @@ interface PermissionDialogProps {
   onSaved: () => void;
 }
 
-const labelMap = Object.fromEntries(ALL_SIDEBAR_MODULES.map((m) => [m.key, m.label]));
+const labelMap = Object.fromEntries([...ALL_SIDEBAR_MODULES, ...ACTION_PERMISSIONS].map((m) => [m.key, m.label]));
 
 // Keys that are sub-permissions (indented under their parent)
 const SUB_KEYS = new Set([
@@ -53,6 +53,16 @@ const SUB_SUB_KEYS = new Set([
   "create_product_product_edit",
   "create_product_product_delete",
 ]);
+
+ACTION_PERMISSIONS.forEach((a) => SUB_SUB_KEYS.add(a.key));
+
+/** Saved list -> tick state. Users saved before the action ticks existed keep Edit/Delete ticked. */
+function toSelection(mods: string[]): Set<string> {
+  const s = new Set(mods);
+  const hadMarker = s.delete(ACTION_PERMS_MARKER);
+  if (!hadMarker) ACTION_PERMISSIONS.forEach((a) => { if (s.has(a.parent)) s.add(a.key); });
+  return s;
+}
 
 export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDialogProps) {
   const { toast } = useToast();
@@ -77,9 +87,9 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
     Promise.all([fetchPerms, fetchProjects])
       .then(([permData, projectData]) => {
         if (permData.modules && permData.modules.length > 0) {
-          setSelected(new Set(permData.modules));
+          setSelected(toSelection(permData.modules));
         } else {
-          setSelected(new Set(getDefaultPermissions(user.role)));
+          setSelected(toSelection(getDefaultPermissions(user.role)));
         }
 
         // Project assignments can be null or empty
@@ -95,7 +105,7 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
       })
       .catch((err) => {
         console.error("Failed to load permissions/projects:", err);
-        setSelected(new Set(getDefaultPermissions(user.role)));
+        setSelected(toSelection(getDefaultPermissions(user.role)));
       })
       .finally(() => setLoading(false));
   }, [open, user]);
@@ -118,7 +128,7 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
     });
   };
 
-  const selectAll = () => setSelected(new Set(ALL_SIDEBAR_MODULES.map((m) => m.key)));
+  const selectAll = () => setSelected(new Set([...ALL_SIDEBAR_MODULES.map((m) => m.key), ...ACTION_PERMISSIONS.map((a) => a.key)]));
   const clearAll = () => setSelected(new Set());
 
   const selectAllProjects = () => setSelectedProjects(new Set(allProjects.map(p => p.id)));
@@ -133,7 +143,7 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: user.id,
-          modules: Array.from(selected),
+          modules: [...Array.from(selected), ACTION_PERMS_MARKER],
           projects: Array.from(selectedProjects)
         }),
       });
@@ -155,7 +165,7 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
   );
 
   // Filter module groups by search term (matches module label or section name)
-  const filteredGroups = PERMISSION_GROUPS.map((group) => {
+  const filteredGroups = PERMISSION_GROUPS_WITH_ACTIONS.map((group) => {
     const term = moduleSearch.trim().toLowerCase();
     if (!term) return group;
     const sectionMatches = group.section.toLowerCase().includes(term);
@@ -231,7 +241,7 @@ export function PermissionDialog({ user, open, onClose, onSaved }: PermissionDia
                       <Button variant="outline" size="sm" onClick={clearAll} className="h-8 text-xs font-bold border-destructive/20 hover:bg-destructive/5 text-destructive hover:text-destructive px-2.5">CLEAR ALL</Button>
                     </div>
                     <Badge variant="outline" className="h-8 px-2.5 font-mono text-[10px] tracking-tight bg-muted/30 whitespace-nowrap">
-                      {selected.size} / {ALL_SIDEBAR_MODULES.length}
+                      {selected.size} / {ALL_SIDEBAR_MODULES.length + ACTION_PERMISSIONS.length}
                     </Badge>
                   </div>
                 </div>

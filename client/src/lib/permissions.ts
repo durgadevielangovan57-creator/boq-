@@ -196,3 +196,20 @@ export function getDefaultPermissions(role: string): string[] {
 
   return modules;
 }
+
+// ─── Per-user Edit / Delete switches (Manage User Access dialog) ──────────────
+// Extra ticks under Manage Materials / Manage Shops. They only take effect for a
+// user whose access was saved from the dialog (marker key present); anyone else
+// keeps seeing the buttons exactly as before.
+export const ACTION_PERMS_MARKER = "action_perms_v1";
+export const ACTION_PERMISSIONS: { key: string; label: string; parent: string }[] = [
+  { key: "manage_materials_edit", label: "Materials → Edit Material", parent: "manage_materials" },
+  { key: "manage_materials_delete", label: "Materials → Delete Material", parent: "manage_materials" },
+  { key: "manage_shops_edit", label: "Shops → Edit Shop", parent: "manage_shops" },
+  { key: "manage_shops_delete", label: "Shops → Delete Shop", parent: "manage_shops" },
+];
+/** PERMISSION_GROUPS + the action ticks right under their parent (used by the dialog only). */
+export const PERMISSION_GROUPS_WITH_ACTIONS = PERMISSION_GROUPS.map((g) => ({
+  ...g,
+  keys: g.keys.flatMap((k) => [k, ...ACTION_PERMISSIONS.filter((a) => a.parent === k).map((a) => a.key)]),
+}));

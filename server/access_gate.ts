@@ -230,6 +230,18 @@ async function loadCfg(): Promise<any> {
     return cache.value;
 }
 
+// ---- per-user Edit/Delete ticks (Manage User Access dialog) ----------------------
+const PER_USER_MARKER = "action_perms_v1";
+/** Returns the per-user keys guarding this rule, or null if the rule is not fully covered by them. */
+function perUserKeys(alts: Alt[]): string[] | null {
+    const out: string[] = [];
+    for (const [mod, act] of alts) {
+        if ((mod === "manage_shops" || mod === "manage_materials") && (act === "edit" || act === "delete")) out.push(`${mod}_${act}`);
+        else return null; // any other alternative (create/approve/...) -> not restricted here
+    }
+    return out.length ? out : null;
+}
+
 export function altGranted(perms: Record<string, any> | undefined, alts: Alt[]): boolean {
     if (!perms) return false;
     return alts.some(([mod, act]) => {
@@ -262,7 +274,22 @@ export async function accessGate(req: Request, res: Response, next: NextFunction
         const cfg = await loadCfg();
         const a = cfg.assignments?.[String(user.id)];
         const role = a ? (cfg.roles || []).find((x: any) => x.id === a.roleId) : undefined;
-        if (!role) return next(); // no custom role -> unchanged
+        if (!role) {
+            // No custom role. Per-user Edit/Delete ticks (Manage User Access dialog) apply only to
+            // users saved from that dialog (marker row present) and only to shop/material edit/delete.
+            const keys = perUserKeys(rule.alts);
+            if (keys) {
+                const r = await query(
+                    `SELECT module_name FROM user_sidebar_permissions WHERE user_id = $1 AND module_name = ANY($2::text[])`,
+                    [String(user.id), [PER_USER_MARKER, ...keys]],
+                );
+                const have = new Set<string>(r.rows.map((x: any) => x.module_name));
+                if (have.has(PER_USER_MARKER) && !keys.some((k) => have.has(k))) {
+                    return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
+                }
+            }
+            return next(); // otherwise unchanged
+        }
 
         if (altGranted(role.permissions, rule.alts)) {
             (req as any).__permGranted = true;

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Search, Loader2, Plus, ArrowRight, ArrowLeft, Trash2, Edit, Check, XCircle, Layers, Copy, GripVertical, TrendingUp, TrendingDown, AlertTriangle, Package, Lock, Clock, Users } from "lucide-react";
+import { Search, Loader2, Plus, ArrowRight, ArrowLeft, Trash2, Edit, Check, XCircle, Layers, Copy, GripVertical, TrendingUp, TrendingDown, AlertTriangle, Package, Lock, Clock, Users, Replace } from "lucide-react";
 import { Reorder } from "framer-motion";
 import { Textarea } from "@/components/ui/textarea";
 import * as XLSX from "xlsx";
@@ -31,6 +31,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DeleteConfirmationDialog } from "@/components/ui/DeleteConfirmationDialog";
 import ProductApprovalsPanel from "@/components/ProductApprovalsPanel";
 import { RichDescriptionEditor } from "@/components/RichDescription";
+import { Step3MaterialPicker } from "@/components/Step3MaterialPicker";
 
 type Product = { id: string; name: string; subcategory: string; created_at: string; created_by?: string; image?: string; has_price_updates?: boolean; is_approved?: boolean };
 type Material = { id: string; name: string; unit: string; rate: number; category: string; subcategory: string; description?: string; shop_name?: string; shop_id?: string; shopId?: string; code?: string; hsn_code?: string; sac_code?: string; technicalspecification?: string; technicalSpecification?: string; created_at?: string; brandName?: string; brand_name?: string; modelNumber?: string; model_number?: string; is_project_pricing?: boolean };
@@ -147,6 +148,8 @@ export default function ManageProduct() {
     const [productDescription, setProductDescription] = useState("");
     const [compactMode, setCompactMode] = useState(false);
     const [step3MaterialSearch, setStep3MaterialSearch] = useState("");
+    // Step 3: id of the configured item currently being replaced (null = replace dialog closed)
+    const [replaceTargetId, setReplaceTargetId] = useState<string | number | null>(null);
     const [cloneSearch, setCloneSearch] = useState("");
     const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
     const [targetProductForClone, setTargetProductForClone] = useState<Product | null>(null);
@@ -870,6 +873,71 @@ export default function ManageProduct() {
         const sid = String(id);
         setSelectedMaterials(prev => prev.filter(m => String(m.id) !== sid));
         setConfigMaterials(prev => prev.filter(m => String(m.id) !== sid));
+    };
+
+    // ── Step 3: add / replace / move helpers (NEW, additive) ──
+    const configMaterialIds = useMemo(() => new Set(configMaterials.map(m => String(m.id))), [configMaterials]);
+
+    const addMaterialToConfig = (material: Material) => {
+        if (configMaterials.some(m => m.id === material.id)) { toast({ title: "Already Added", description: "This material is already in your configuration.", variant: "destructive" }); return; }
+        const rate = Number(material.rate) || 0;
+        const newItem: SelectedMaterial = { ...material, qty: 1, baseQty: 1, wastagePct: wastagePctDefault, amount: rate, rate, supplyRate: rate, installRate: 0, location: material.technicalspecification || material.name || "", description: material.technicalspecification || material.name || "", applyWastage: true, applyRounding: true, freezeAndEdit: false, shop_id: material.shop_id || material.shopId, shopId: material.shop_id || material.shopId };
+        setConfigMaterials(prev => [...prev, newItem]);
+        setSelectedMaterials(prev => [...prev, material]);
+        toast({ title: "Material Added", description: `${material.name} added to configuration.` });
+    };
+
+    // Swap one configured item for another material. Everything the user entered on the row
+    // (qty, wastage, round-off, freeze, description, install rate, position) is kept;
+    // only the material identity, unit, shop and rate come from the new material.
+    const replaceConfigMaterial = (oldId: string | number, material: Material) => {
+        if (isReadOnly) return;
+        const sid = String(oldId);
+        if (String(material.id) !== sid && configMaterials.some(m => String(m.id) === String(material.id))) {
+            toast({ title: "Already Added", description: "This material is already in your configuration.", variant: "destructive" });
+            return;
+        }
+        const rate = Number(material.rate) || 0;
+        setConfigMaterials(prev => prev.map(m => {
+            if (String(m.id) !== sid) return m;
+            const installRate = Number(m.installRate) || 0;
+            return {
+                ...m,
+                ...material,
+                qty: m.qty,
+                baseQty: m.baseQty,
+                wastagePct: m.wastagePct,
+                applyWastage: m.applyWastage,
+                applyRounding: m.applyRounding,
+                freezeAndEdit: m.freezeAndEdit,
+                location: m.location,
+                description: m.description,
+                installRate,
+                supplyRate: rate,
+                rate: rate + installRate,
+                amount: m.amount,
+                shop_id: material.shop_id || material.shopId,
+                shopId: material.shop_id || material.shopId,
+            } as SelectedMaterial;
+        }));
+        setSelectedMaterials(prev => prev.map(m => String(m.id) === sid ? material : m));
+        setReplaceTargetId(null);
+        toast({ title: "Item Replaced", description: `Replaced with ${material.name}. Quantities kept; rate and shop updated.` });
+    };
+
+    // Move an item to a typed position (1-based) — easier than dragging on long lists.
+    const moveConfigMaterial = (id: string | number, newPos: number) => {
+        if (isReadOnly) return;
+        setConfigMaterials(prev => {
+            const from = prev.findIndex(m => String(m.id) === String(id));
+            if (from < 0 || !Number.isFinite(newPos)) return prev;
+            const to = Math.min(Math.max(Math.round(newPos), 1), prev.length) - 1;
+            if (to === from) return prev;
+            const next = [...prev];
+            const [item] = next.splice(from, 1);
+            next.splice(to, 0, item);
+            return next;
+        });
     };
 
     useEffect(() => {
@@ -2229,60 +2297,9 @@ export default function ManageProduct() {
                                                 <DialogTrigger asChild>
                                                     <Button variant="outline" size="sm" disabled={isReadOnly} className="w-full h-10 px-4 text-xs font-bold text-primary border-primary hover:bg-primary/10 transition-all flex items-center justify-center gap-2"><Plus className="h-4 w-4" /> Add Item</Button>
                                                 </DialogTrigger>
-                                                <DialogContent className="max-w-3xl max-h-[80vh] flex flex-col">
+                                                <DialogContent className="max-w-5xl max-h-[92vh] flex flex-col">
                                                     <DialogHeader><DialogTitle className="text-xl font-bold">Add Additional Materials</DialogTitle></DialogHeader>
-                                                    <div className="relative my-4">
-                                                        <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                                                        <Input placeholder="Search materials by name or code..." className="pl-10 h-10" value={step3MaterialSearch} onChange={e => setStep3MaterialSearch(e.target.value)} />
-                                                    </div>
-                                                    <div className="overflow-y-auto border rounded-xl flex-1">
-                                                        <Table>
-                                                            <TableHeader className="bg-muted/50 sticky top-0 z-10">
-                                                                <TableRow>
-                                                                    <TableHead className="font-bold">Material Name</TableHead>
-                                                                    <TableHead className="font-bold">Unit</TableHead>
-                                                                    <TableHead className="font-bold">Shop</TableHead>
-                                                                    <TableHead className="font-bold">Rate</TableHead>
-                                                                    <TableHead className="text-right font-bold pr-6">Action</TableHead>
-                                                                </TableRow>
-                                                            </TableHeader>
-                                                            <TableBody>
-                                                                {loadingMaterials ? (
-                                                                    <TableRow><TableCell colSpan={5} className="text-center py-10"><Loader2 className="h-6 w-6 animate-spin mx-auto text-primary" /></TableCell></TableRow>
-                                                                ) : (uniqueMaterials || []).filter(m => {
-                                                                    return fuzzySearch(step3MaterialSearch, [m.name || "", m.code || ""]);
-                                                                }).map(material => (
-                                                                    <TableRow key={material.id} className="hover:bg-muted/10">
-                                                                        <TableCell className="font-medium">
-                                                                            <div className="flex items-center gap-2">
-                                                                                <span>{material.name}</span>
-                                                                                {material.is_project_pricing && (
-                                                                                    <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-[9px] px-1.5 py-0 h-4 uppercase tracking-wider">
-                                                                                        Project Pricing
-                                                                                    </Badge>
-                                                                                )}
-                                                                            </div>
-                                                                            <div className="text-[10px] text-muted-foreground">Code: {material.code || material.id}</div>
-                                                                        </TableCell>
-                                                                        <TableCell>{material.unit || "-"}</TableCell>
-                                                                        <TableCell>{material.shop_name || "-"}</TableCell>
-                                                                        <TableCell className="font-bold text-[13px]">₹{Number(material.rate || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                                                                        <TableCell className="text-right pr-4">
-                                                                            <Button size="sm" variant="outline" className="h-8 text-xs font-bold border-primary text-primary hover:bg-primary hover:text-white"
-                                                                                onClick={() => {
-                                                                                    if (configMaterials.some(m => m.id === material.id)) { toast({ title: "Already Added", description: "This material is already in your configuration.", variant: "destructive" }); return; }
-                                                                                    const rate = Number(material.rate) || 0;
-                                                                                    const newItem: SelectedMaterial = { ...material, qty: 1, baseQty: 1, wastagePct: wastagePctDefault, amount: rate, rate, supplyRate: rate, installRate: 0, location: material.technicalspecification || material.name || "", description: material.technicalspecification || material.name || "", applyWastage: true, applyRounding: true, freezeAndEdit: false, shop_id: material.shop_id || material.shopId, shopId: material.shop_id || material.shopId };
-                                                                                    setConfigMaterials(prev => [...prev, newItem]);
-                                                                                    setSelectedMaterials(prev => [...prev, material]);
-                                                                                    toast({ title: "Material Added", description: `${material.name} added to configuration.` });
-                                                                                }}>Add</Button>
-                                                                        </TableCell>
-                                                                    </TableRow>
-                                                                ))}
-                                                            </TableBody>
-                                                        </Table>
-                                                    </div>
+                                                    <Step3MaterialPicker materials={uniqueMaterials as any} loading={loadingMaterials} addedIds={configMaterialIds} mode="add" onPick={(m: any) => addMaterialToConfig(m as Material)} />
                                                 </DialogContent>
                                             </Dialog>
                                         </div>
@@ -2336,9 +2353,27 @@ export default function ManageProduct() {
                                                             <TableCell className="text-center cursor-grab active:cursor-grabbing">
                                                                 {!isReadOnly && <GripVertical className="h-4 w-4 text-muted-foreground/40" />}
                                                             </TableCell>
-                                                            <TableCell className="text-center font-medium text-[10px]">{idx + 1}</TableCell>
+                                                            <TableCell className="text-center font-medium text-[10px]">
+                                                                {isReadOnly ? idx + 1 : (
+                                                                    <Input
+                                                                        key={`pos-${m.id}-${idx}`}
+                                                                        type="number"
+                                                                        min={1}
+                                                                        max={boqResults.computed.length}
+                                                                        defaultValue={idx + 1}
+                                                                        title="Type a number and press Enter to move this item to that position"
+                                                                        onPointerDownCapture={e => e.stopPropagation()}
+                                                                        onKeyDown={e => { if (e.key === "Enter") { moveConfigMaterial(m.id!, Number((e.target as HTMLInputElement).value)); } }}
+                                                                        onBlur={e => { const v = Number(e.target.value); if (v && v !== idx + 1) moveConfigMaterial(m.id!, v); else e.target.value = String(idx + 1); }}
+                                                                        className="h-7 w-12 px-1 text-center text-[11px] font-bold border-muted"
+                                                                    />
+                                                                )}
+                                                            </TableCell>
                                                             <TableCell className="text-center">
-                                                                <Button variant="ghost" size="sm" onClick={() => removeConfigMaterial(m.id!)} disabled={isReadOnly} className="h-6 w-6 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"><span className="text-xs font-bold">×</span></Button>
+                                                                <div className="flex items-center justify-center gap-0.5">
+                                                                    <Button variant="ghost" size="sm" onClick={() => removeConfigMaterial(m.id!)} disabled={isReadOnly} className="h-6 w-6 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"><span className="text-xs font-bold">×</span></Button>
+                                                                    <Button variant="ghost" size="sm" title="Replace this item with another material (keeps qty, updates rate & shop)" onClick={() => setReplaceTargetId(m.id!)} disabled={isReadOnly} className="h-6 w-6 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"><Replace className="h-3.5 w-3.5" /></Button>
+                                                                </div>
                                                             </TableCell>
                                                             <TableCell className="font-semibold text-[10px] whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]">
                                                                 <TooltipProvider>
@@ -2408,6 +2443,23 @@ export default function ManageProduct() {
                                             </Reorder.Group>
                                         </Table>
                                     </div>
+
+                                    {/* Replace Item dialog (Step 3) */}
+                                    <Dialog open={replaceTargetId !== null} onOpenChange={open => { if (!open) setReplaceTargetId(null); }}>
+                                        <DialogContent className="max-w-5xl max-h-[92vh] flex flex-col">
+                                            <DialogHeader><DialogTitle className="text-xl font-bold">Replace Item</DialogTitle></DialogHeader>
+                                            {replaceTargetId !== null && (
+                                                <Step3MaterialPicker
+                                                    materials={uniqueMaterials as any}
+                                                    loading={loadingMaterials}
+                                                    addedIds={new Set(Array.from(configMaterialIds).filter(id => id !== String(replaceTargetId)))}
+                                                    mode="replace"
+                                                    hint={`Replacing "${configMaterials.find(c => String(c.id) === String(replaceTargetId))?.name || ""}" — quantity, wastage, round-off and description stay the same; only the rate, shop and item change.`}
+                                                    onPick={(m: any) => replaceConfigMaterial(replaceTargetId, m as Material)}
+                                                />
+                                            )}
+                                        </DialogContent>
+                                    </Dialog>
 
                                     {/* Price Update Notice above footer */}
                                     {activeMismatches.length > 0 && (

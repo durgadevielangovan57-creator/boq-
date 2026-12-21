@@ -39,6 +39,7 @@ export function useMaterialDecisions(userId?: string | null) {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<"new" | "history">("new");
     const [ack, setAck] = useState<Set<string>>(new Set());
+    const [loaded, setLoaded] = useState(false);
 
     const load = useCallback(async () => {
         if (!userId) return;
@@ -47,6 +48,7 @@ export function useMaterialDecisions(userId?: string | null) {
             if (!r.ok) return;
             const d = await r.json();
             setItems(Array.isArray(d.submissions) ? d.submissions : []);
+            setLoaded(true);
         } catch { /* silent: never disturb the page */ }
     }, [userId]);
 
@@ -68,8 +70,19 @@ export function useMaterialDecisions(userId?: string | null) {
     // not per tab/session). Closing it any way ("Remind me later", X, outside click) never
     // pops it up again; the bell keeps the unread count and opens the list on click.
     useEffect(() => {
-        if (!userId || unread.length === 0) return;
+        if (!userId || !loaded) return;
         const key = `matsub_popped_${userId}`;
+        // First time in this browser (new port / cleared storage / first login here): every
+        // decision already on record is OLD, not new — don't pop them all up. Just remember
+        // them as "already announced"; the bell still shows them as unread, and anything
+        // decided from now on pops up normally.
+        let hasKey = false;
+        try { hasKey = localStorage.getItem(key) !== null; } catch { hasKey = true; }
+        if (!hasKey) {
+            try { localStorage.setItem(key, JSON.stringify(items.map((i) => i.id).slice(-300))); } catch { /* ignore */ }
+            return;
+        }
+        if (unread.length === 0) return;
         let popped = new Set<string>();
         try { popped = new Set(JSON.parse(localStorage.getItem(key) || "[]")); } catch { /* ignore */ }
         const fresh = unread.filter((i) => !popped.has(i.id));
@@ -78,7 +91,13 @@ export function useMaterialDecisions(userId?: string | null) {
         try { localStorage.setItem(key, JSON.stringify(Array.from(popped).slice(-300))); } catch { /* ignore */ }
         setMode("new");
         setOpen(true);
-    }, [unread, userId]);
+    }, [unread, userId, loaded, items]);
+
+    // If the pop-up is showing the "New" list and nothing new is left (e.g. already read in
+    // another tab), close it instead of falling back to the full history list.
+    useEffect(() => {
+        if (open && mode === "new" && unread.length === 0) setOpen(false);
+    }, [open, mode, unread.length]);
 
     const markRead = () => {
         if (!userId) return;

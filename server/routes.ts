@@ -31,6 +31,7 @@ import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerMaterialSamePriceRoutes } from "./material_same_price_requests";
+import { registerMaterialEditRequestRoutes } from "./material_edit_requests";
 import { registerPoMaterialChangeRequestRoutes, submitPoMaterialChangeRequests } from "./po_material_change_requests";
 import { registerQuoteMaterialApprovalRoutes } from "./quote_material_approval_routes";
 import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
@@ -123,6 +124,8 @@ export async function registerRoutes(
   await registerMaterialPriceHistoryRoutes(app);
   // Same-price confirmation requests (isolated, additive; intercepts approve/reject ONLY for source=same_price rows)
   await registerMaterialSamePriceRoutes(app);
+  // Material edits by non-admins wait for admin approval (isolated, additive; intercepts approve/reject ONLY for source=material_edit rows)
+  await registerMaterialEditRequestRoutes(app);
   await registerPoMaterialChangeRequestRoutes(app);
   // Quote -> Materials Rate & New Material Approval (isolated, additive; reuses material_submissions)
   await registerQuoteMaterialApprovalRoutes(app);
