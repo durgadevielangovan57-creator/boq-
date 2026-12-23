@@ -1696,6 +1696,25 @@ export default function AdminDashboard() {
     });
   };
 
+  // Saves Disable / Enable to the database, then reloads the shared material list.
+  const handleToggleMaterialDisabled = async (mat: any) => {
+    const disabled = !mat.disabled;
+    try {
+      const res = await apiFetch(`/api/materials/${mat.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabled }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setLocalMaterials((prev: any[]) => prev.map((m: any) => m.id === mat.id ? { ...m, disabled } : m));
+      toast({ title: disabled ? "Material disabled" : "Material enabled" });
+      if (typeof refreshMaterials === 'function') await refreshMaterials();
+    } catch (e) {
+      console.warn('[toggle material disabled] failed', e);
+      toast({ title: "Could not save", description: "The material was not changed. Please try again.", variant: "destructive" });
+    }
+  };
+
   const handleUpdateMaterial = async () => {
     if (!editingMaterialId) return;
 
@@ -3268,7 +3287,7 @@ export default function AdminDashboard() {
                         newMaterial={newMaterial}
                         setNewMaterial={setNewMaterial}
                         handleUpdateMaterial={handleUpdateMaterial}
-                        onToggleDisable={(mat) => setLocalMaterials((prev: any[]) => prev.map((m: any) => m.id === mat.id ? { ...m, disabled: !m.disabled } : m))}
+                        onToggleDisable={handleToggleMaterialDisabled}
                         onDelete={(mat) => setGenericDelete({ isOpen: true, id: mat.id, name: mat.name, type: 'material' })}
                         canEditDelete={canEditDelete}
                         canEditMaterial={roleCanEditMaterials}
@@ -5811,7 +5830,7 @@ export default function AdminDashboard() {
                     newMaterial={newMaterial}
                     setNewMaterial={setNewMaterial}
                     handleUpdateMaterial={handleUpdateMaterial}
-                    onToggleDisable={(mat: any) => setLocalMaterials((prev: any[]) => prev.map((m: any) => m.id === mat.id ? { ...m, disabled: !m.disabled } : m))}
+                    onToggleDisable={handleToggleMaterialDisabled}
                     onDelete={(mat: any) => setGenericDelete({ isOpen: true, id: mat.id, name: mat.name, type: 'material' })}
                     canEditDelete={canEditDelete}
                     canEditMaterial={roleCanEditMaterials}

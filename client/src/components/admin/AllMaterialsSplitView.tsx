@@ -63,9 +63,10 @@ function MatchHints({ mat, query }: { mat: any; query: string }) {
   const hints = getMatchHints(mat, query);
   const noCat = String(mat?.category ?? '').trim() === '';
   const noSub = String(mat?.subcategory ?? mat?.sub_category ?? mat?.subCategory ?? '').trim() === '';
-  if (hints.length === 0 && !noCat && !noSub) return null;
+  if (hints.length === 0 && !noCat && !noSub && !mat?.disabled) return null;
   return (
     <div className="flex flex-wrap gap-1 mt-0.5">
+      {mat?.disabled && <span className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-slate-200 text-slate-700 border-slate-300">Disabled</span>}
       {noCat && <span className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-red-50 text-red-600 border-red-200">No Category</span>}
       {noSub && <span className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-red-50 text-red-600 border-red-200">No Sub Category</span>}
       {hints.map((h) => (
@@ -78,28 +79,35 @@ function MatchHints({ mat, query }: { mat: any; query: string }) {
 }
 
 export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true, extraFilter }: AllMaterialsSplitViewProps) {
+  // Status filter: all, only enabled, or only disabled materials.
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const disabledCount = useMemo(() => materialsAll.filter((m: any) => m.disabled).length, [materialsAll]);
+  const materialsByStatus = useMemo(() => {
+    if (statusFilter === 'all') return materialsAll;
+    return materialsAll.filter((m: any) => (statusFilter === 'disabled' ? !!m.disabled : !m.disabled));
+  }, [materialsAll, statusFilter]);
   // Shop filter (additive): narrows the list that the parent already filtered by search / category / subcategory.
   const [shopFilter, setShopFilter] = useState<string>('all');
   const shopOptions = useMemo(() => {
     const nameById = new Map<string, string>();
     for (const sh of localShops || []) nameById.set(String(sh.id), sh.name);
     const counts = new Map<string, number>();
-    for (const m of materialsAll) {
+    for (const m of materialsByStatus) {
       const id = String(m.shopId || m.shop_id || '');
       counts.set(id, (counts.get(id) || 0) + 1);
     }
     const opts = Array.from(counts.entries())
       .map(([id, n]) => ({ value: id || '__none__', label: id ? (nameById.get(id) || 'Unknown shop') : 'Unassigned', sublabel: String(n) }))
       .sort((a, b) => (a.value === '__none__' ? 1 : b.value === '__none__' ? -1 : a.label.localeCompare(b.label)));
-    return [{ value: 'all', label: 'All Shops', sublabel: String(materialsAll.length) }, ...opts];
-  }, [materialsAll, localShops]);
+    return [{ value: 'all', label: 'All Shops', sublabel: String(materialsByStatus.length) }, ...opts];
+  }, [materialsByStatus, localShops]);
   const materials = useMemo(() => {
-    if (shopFilter === 'all') return materialsAll;
-    return materialsAll.filter((m: any) => {
+    if (shopFilter === 'all') return materialsByStatus;
+    return materialsByStatus.filter((m: any) => {
       const id = String(m.shopId || m.shop_id || '');
       return shopFilter === '__none__' ? !id : id === shopFilter;
     });
-  }, [materialsAll, shopFilter]);
+  }, [materialsByStatus, shopFilter]);
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | string | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -125,7 +133,7 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
   const PAGE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE);
   useEffect(() => { setVisibleCount(PAGE); }, [materialSearch, materialCategoryFilter, materialSubcategoryFilter]);
-  useEffect(() => { setVisibleCount(PAGE); }, [shopFilter]);
+  useEffect(() => { setVisibleCount(PAGE); }, [shopFilter, statusFilter]);
   const visibleMaterials = useMemo(() => materials.slice(0, visibleCount), [materials, visibleCount]);
   const shopNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -187,7 +195,7 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
             )}
           </div>
           {/* Full-width list: all filters in one row. Narrow list (a material is open) or small screen: two per row. */}
-          <div className={`grid gap-2 items-center [&>*]:min-w-0 ${selectedMaterial ? 'grid-cols-2' : extraFilter ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2 md:grid-cols-3'}`}>
+          <div className={`grid gap-2 items-center [&>*]:min-w-0 ${selectedMaterial ? 'grid-cols-2' : extraFilter ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4'}`}>
             <div>
               <SearchableSelect
                 value={materialCategoryFilter}
@@ -230,6 +238,21 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                 placeholder="All Shops"
                 searchPlaceholder="Search shop..."
                 emptyText="No shop found."
+                className="h-8 text-xs bg-slate-50/50"
+              />
+            </div>
+            <div>
+              <SearchableSelect
+                value={statusFilter}
+                onValueChange={setStatusFilter}
+                options={[
+                  { value: 'all', label: 'All Status', sublabel: String(materialsAll.length) },
+                  { value: 'enabled', label: 'Enabled only', sublabel: String(materialsAll.length - disabledCount) },
+                  { value: 'disabled', label: 'Disabled only', sublabel: String(disabledCount) },
+                ]}
+                placeholder="All Status"
+                searchPlaceholder="Search status..."
+                emptyText="No status found."
                 className="h-8 text-xs bg-slate-50/50"
               />
             </div>

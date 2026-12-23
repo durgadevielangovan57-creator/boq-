@@ -107,6 +107,7 @@ async function findVendorMaterial(vendorId: string, itemName: string, unit: stri
        FROM materials
       WHERE shop_id::text = $1
         AND approved IS TRUE
+        AND COALESCE(disabled, false) = false
         AND LOWER(TRIM(name)) = $2
       ORDER BY created_at DESC`,
     [String(vendorId), norm(itemName)]

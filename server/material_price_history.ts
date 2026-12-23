@@ -211,6 +211,7 @@ const BASE_CTE = `
         LEFT JOIN shops s ON s.id = m.shop_id
         LEFT JOIN material_price_state st ON st.material_id = m.id::text
         WHERE m.approved IS TRUE
+          AND COALESCE(m.disabled, false) = false
           AND NOT EXISTS (
               SELECT 1 FROM archive_records ar
               WHERE ar.module = 'materials' AND ar.origin_id = m.id::text

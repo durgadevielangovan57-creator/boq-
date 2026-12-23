@@ -115,7 +115,7 @@ export default function MaterialPicker({
   // only true for a brief moment right after the app first loads.
   const loading = materialsLoading;
   const materials: Material[] = useMemo(() => {
-    return (storeMaterials || []).map((m: any) => ({
+    return (storeMaterials || []).filter((m: any) => !m.disabled).map((m: any) => ({
       ...m,
       category: m.category || m.category_name || "",
       subcategory: m.subcategory || m.subcategory_name || "",
@@ -399,7 +399,7 @@ export default function MaterialPicker({
                       </div>
                     </div>
                   </div>
-                ))} 
+                ))}
               </div>
             )}
           </div>

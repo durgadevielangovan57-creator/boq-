@@ -52,6 +52,12 @@ const Row = memo(function Row({
                     {material.category ? ` • ${material.category}` : ""}
                     {material.subcategory ? ` / ${material.subcategory}` : ""}
                 </div>
+                {(material.brandName || material.modelNumber) && (
+                    <div className="text-[11px] text-slate-600 break-words">
+                        {material.brandName ? <span className="mr-3">Brand: <span className="font-semibold">{material.brandName}</span></span> : null}
+                        {material.modelNumber ? <span>Model: <span className="font-semibold">{material.modelNumber}</span></span> : null}
+                    </div>
+                )}
             </div>
             <div className="text-xs">{material.unit || "-"}</div>
             <div className="text-xs truncate">{material.shop_name || "-"}</div>
@@ -148,7 +154,7 @@ export function Step3MaterialPicker({
         return materials.filter(m => {
             if (hasCat && !splitCsv(m.category).some(c => c.toLowerCase() === category.toLowerCase())) return false;
             if (hasSub && !splitCsv(m.subcategory).some(c => c.toLowerCase() === subcategory.toLowerCase())) return false;
-            if (deferredSearch && !fuzzySearch(deferredSearch, [m.name || "", m.code || ""])) return false;
+            if (deferredSearch && !fuzzySearch(deferredSearch, [m.name || "", m.code || "", m.brandName || "", m.modelNumber || ""])) return false;
             return true;
         });
     }, [materials, category, subcategory, deferredSearch]);
@@ -180,7 +186,7 @@ export function Step3MaterialPicker({
             <div className="flex flex-wrap items-center gap-2">
                 <div className="relative flex-1 min-w-[180px]">
                     <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <Input placeholder="Search materials by name or code..." className="pl-10 h-10" value={search} onChange={e => setSearch(e.target.value)} />
+                    <Input placeholder="Search by name, code, brand or model..." className="pl-10 h-10" value={search} onChange={e => setSearch(e.target.value)} />
                 </div>
                 <FilterDropdown
                     title="Category"

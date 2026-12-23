@@ -221,7 +221,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // consumers of the same URL) also see the new data.
   const refreshMaterials = async () => {
     try {
-      const res = await apiFetch('/api/materials', { method: 'GET', cache: 'reload' });
+      const res = await apiFetch('/api/materials?include_disabled=1', { method: 'GET', cache: 'reload' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const dd = await res.json();
       if (dd?.materials) {
@@ -357,7 +357,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // Promise.allSettled lets each one populate the screen as soon as its
       // own response comes back, and one endpoint failing doesn't stop the
       // others from being applied.
-      const materialsPromise = getJSON('/api/materials')
+      const materialsPromise = getJSON('/api/materials?include_disabled=1')
         .then((dd) => {
           if (!mounted) return;
           if (dd?.materials) {
@@ -579,7 +579,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       console.warn('[deleteMaterial] exception:', e);
     }
     console.log('[deleteMaterial] re-syncing from server');
-    try { const dd = await getJSON('/api/materials'); if (dd?.materials) setMaterials(dd.materials.map(normalizeMaterial)); } catch (e) { console.warn('refresh materials failed', e); }
+    try { const dd = await getJSON('/api/materials?include_disabled=1'); if (dd?.materials) setMaterials(dd.materials.map(normalizeMaterial)); } catch (e) { console.warn('refresh materials failed', e); }
   };
 
   const approveShop = async (id: string) => {

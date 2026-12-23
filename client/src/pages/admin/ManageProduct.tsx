@@ -480,6 +480,7 @@ export default function ManageProduct() {
         const rawMaterials = materialsData || [];
         return Array.from(new Map(
             rawMaterials
+                .filter((m: any) => !m.disabled)
                 .filter(m => {
                     if (!isSupplier) return true;
                     return supplierShops.some(s => String(s.id) === String(m.shop_id || m.shopId) || (s.name && s.name === m.shop_name));

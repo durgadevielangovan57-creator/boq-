@@ -941,6 +941,7 @@ export async function registerRoutes(
       const materialsCols = [
         "ALTER TABLE materials ADD COLUMN IF NOT EXISTS min_quantity NUMERIC",
         "ALTER TABLE materials ADD COLUMN IF NOT EXISTS max_quantity NUMERIC",
+        "ALTER TABLE materials ADD COLUMN IF NOT EXISTS disabled BOOLEAN DEFAULT FALSE",
       ];
       for (const sql of materialsCols) {
         try { await query(sql); } catch { /* column may already exist */ }
@@ -2645,9 +2646,9 @@ export async function registerRoutes(
               LEFT JOIN material_templates t ON m.template_id = t.id 
               WHERE (m.name ILIKE $1 OR REPLACE(m.name, ' ', '') ILIKE $2
                  OR COALESCE(m.code,'') ILIKE $1 OR COALESCE(m.category,'') ILIKE $1)
-                 AND m.approved IS TRUE
+                 AND m.approved IS TRUE AND COALESCE(m.disabled, false) = false
               ORDER BY m.name ASC LIMIT 100`, [searchPattern, compactPattern])
-          : await query(`SELECT m.id::text, m.name, COALESCE(m.code,'') as code, m.rate, m.unit, m.category, COALESCE(m.image, t.image) as image, m.is_project_pricing, 'Material' as type, m.technicalspecification as description FROM materials m LEFT JOIN material_templates t ON m.template_id = t.id WHERE m.approved IS TRUE ORDER BY m.name ASC LIMIT 100`);
+          : await query(`SELECT m.id::text, m.name, COALESCE(m.code,'') as code, m.rate, m.unit, m.category, COALESCE(m.image, t.image) as image, m.is_project_pricing, 'Material' as type, m.technicalspecification as description FROM materials m LEFT JOIN material_templates t ON m.template_id = t.id WHERE m.approved IS TRUE AND COALESCE(m.disabled, false) = false ORDER BY m.name ASC LIMIT 100`);
         materialsRows = materialsRes.rows || [];
 
         // Query templates table
@@ -2753,6 +2754,7 @@ export async function registerRoutes(
                 m.brandname as "brandName", m.modelnumber as "modelNumber", 
                 m.subcategory, m.technicalspecification,
                 m.is_project_pricing, m.min_quantity, m.max_quantity, m.created_at, m.template_id,
+                COALESCE(m.disabled, false) as disabled,
                 s.name as shop_name, 
                 mt.tax_code_type, mt.tax_code_value,
                 mt.hsn_code as template_hsn_code, mt.sac_code as template_sac_code
@@ -2768,6 +2770,12 @@ export async function registerRoutes(
            )`;
 
       const params: any[] = [];
+
+      // Disabled materials are hidden everywhere. Only the admin screens ask for
+      // them (include_disabled=1) so they can be enabled again.
+      if (req.query.include_disabled !== "1") {
+        queryStr += ` AND COALESCE(m.disabled, false) = false`;
+      }
 
       // Filter by shop if provided (for vendor-specific materials)
       if (shop_id) {
@@ -2807,7 +2815,7 @@ export async function registerRoutes(
       const materialResult = await query(
         `SELECT rate, unit, brandname, modelnumber, category, subcategory, product, technicalspecification, dimensions, finishtype, metaltype, image, created_at 
          FROM materials 
-         WHERE template_id = $1 AND shop_id = $2 AND approved IS TRUE 
+         WHERE template_id = $1 AND shop_id = $2 AND approved IS TRUE AND COALESCE(disabled, false) = false 
          LIMIT 1`,
         [template_id, shop_id],
       );
@@ -3231,6 +3239,7 @@ export async function registerRoutes(
         "minQuantity",
         "max_quantity",
         "maxQuantity",
+        "disabled",
       ]) {
         if (body[k] !== undefined) {
           let val = body[k];
@@ -5393,7 +5402,7 @@ export async function registerRoutes(
            FROM materials m
            LEFT JOIN material_templates mt ON m.template_id = mt.id
            LEFT JOIN shops s ON m.shop_id = s.id
-           WHERE m.shop_id = ANY($1)
+           WHERE m.shop_id = ANY($1) AND COALESCE(m.disabled, false) = false
            ORDER BY m.created_at DESC`,
           [shopIds]
         );
