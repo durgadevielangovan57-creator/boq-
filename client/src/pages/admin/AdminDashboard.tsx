@@ -3293,6 +3293,7 @@ export default function AdminDashboard() {
                         canEditMaterial={roleCanEditMaterials}
                         canDeleteMaterial={roleCanDeleteMaterials}
                         userRole={user?.role || ""}
+                        onBulkAssigned={() => refreshMaterials?.()}
                       />
                     </div>
                   </Card>

@@ -19,6 +19,7 @@ import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHist
 import { QuoteMaterialApprovalHistoryPanel } from '@/components/admin/QuoteMaterialApprovalHistoryPanel';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import apiFetch from '@/lib/api';
+import { BulkAssignCategoryDialog } from '@/components/admin/BulkAssignCategoryDialog';
 import { smartSearch } from '@/lib/utils';
 
 interface AllMaterialsSplitViewProps {
@@ -35,6 +36,8 @@ interface AllMaterialsSplitViewProps {
   canEditMaterial?: boolean; canDeleteMaterial?: boolean;
   /** optional extra filter control rendered with the other filters (e.g. the category-check dropdown) */
   extraFilter?: React.ReactNode;
+  /** called after a bulk category assignment so the list can reload */
+  onBulkAssigned?: () => void;
 }
 
 /** When a search matched on a field that isn't shown in the list (brand, model, HSN ...), say so. */
@@ -78,7 +81,7 @@ function MatchHints({ mat, query }: { mat: any; query: string }) {
   );
 }
 
-export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true, extraFilter }: AllMaterialsSplitViewProps) {
+export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true, extraFilter, onBulkAssigned }: AllMaterialsSplitViewProps) {
   // Status filter: all, only enabled, or only disabled materials.
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const disabledCount = useMemo(() => materialsAll.filter((m: any) => m.disabled).length, [materialsAll]);
@@ -129,6 +132,10 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
     sac_code: m.sac_code || m.sacCode || '',
     material_id: String(m.id),
   })), [materials, checkedIds]);
+  // Bulk category / sub category assignment (admin only); uses the same ticks.
+  const [assignOpen, setAssignOpen] = useState(false);
+  const canAssignCategory = userRole === 'admin' && canEditMaterial && !!onBulkAssigned;
+  const checkedMaterials = useMemo(() => materials.filter((m) => checkedIds.has(String(m.id))), [materials, checkedIds]);
   // Only draw a page of rows at a time; drawing thousands of rows is what froze the page.
   const PAGE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE);
@@ -184,10 +191,15 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
               <DebouncedInput value={materialSearch} onValueChange={setMaterialSearch} placeholder="Search materials..." className="pl-9 h-9 bg-slate-50/50 border-slate-200 focus-visible:ring-blue-500" />
             </div>
             {canMapShops && (
-              <div className={`flex items-center justify-between gap-4 ${selectedMaterial ? 'w-full' : 'ml-auto'}`}>
+              <div className={`flex flex-wrap items-center justify-between gap-4 ${selectedMaterial ? 'w-full' : 'ml-auto'}`}>
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none whitespace-nowrap">
                   <Checkbox checked={allChecked} onCheckedChange={toggleAllChecked} /> Select all ({materials.length})
                 </label>
+                {canAssignCategory && (
+                  <Button size="sm" variant="outline" disabled={checkedMaterials.length === 0} onClick={() => setAssignOpen(true)} className="h-9 gap-1.5 text-blue-700 border-blue-200 hover:bg-blue-50">
+                    <Layers className="h-3.5 w-3.5" /> Assign Category ({checkedMaterials.length})
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" disabled={checkedIds.size === 0} onClick={() => setMapOpen(true)} className="h-9 gap-1.5 text-violet-700 border-violet-200 hover:bg-violet-50">
                   <Store className="h-3.5 w-3.5" /> Map to Shop ({checkedIds.size})
                 </Button>
@@ -334,6 +346,17 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
           )}
         </ScrollArea>
       </div>
+
+      {canAssignCategory && (
+        <BulkAssignCategoryDialog
+          open={assignOpen}
+          onOpenChange={setAssignOpen}
+          materials={checkedMaterials}
+          categories={categories}
+          getSubCategoriesForCategory={getSubCategoriesForCategory}
+          onDone={(failedIds) => { setCheckedIds(new Set(failedIds)); onBulkAssigned?.(); }}
+        />
+      )}
 
       <MaterialShopMappingDialog
         open={mapOpen}
