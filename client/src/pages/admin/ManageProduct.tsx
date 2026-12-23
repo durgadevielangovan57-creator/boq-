@@ -32,6 +32,7 @@ import { DeleteConfirmationDialog } from "@/components/ui/DeleteConfirmationDial
 import ProductApprovalsPanel from "@/components/ProductApprovalsPanel";
 import { RichDescriptionEditor } from "@/components/RichDescription";
 import { Step3MaterialPicker } from "@/components/Step3MaterialPicker";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 type Product = { id: string; name: string; subcategory: string; created_at: string; created_by?: string; image?: string; has_price_updates?: boolean; is_approved?: boolean };
 type Material = { id: string; name: string; unit: string; rate: number; category: string; subcategory: string; description?: string; shop_name?: string; shop_id?: string; shopId?: string; code?: string; hsn_code?: string; sac_code?: string; technicalspecification?: string; technicalSpecification?: string; created_at?: string; brandName?: string; brand_name?: string; modelNumber?: string; model_number?: string; is_project_pricing?: boolean };
@@ -1021,12 +1022,34 @@ export default function ManageProduct() {
     };
 
     // Detect mismatches: library rate is different from what's saved in config
+    // A change in the library's shop for a material counts as an update too (not only the rate).
+    const getShopChange = (cm: any, latest: any) => {
+        const oldName = String(cm.shop_name || "").trim();
+        const newName = String(latest?.shop_name || "").trim();
+        const oldId = String(cm.shop_id || cm.shopId || "");
+        const newId = String(latest?.shop_id || latest?.shopId || "");
+        const idChanged = !!oldId && !!newId && oldId !== newId;
+        const nameChanged = !!oldName && !!newName && oldName.toLowerCase() !== newName.toLowerCase();
+        // saved item has no shop info but the library does -> fill it in
+        const missing = !oldName && !oldId && (!!newName || !!newId);
+        return { changed: idChanged || nameChanged || missing, oldName, newName };
+    };
+    // Copies the library's latest shop onto a configured item (only when the library has one).
+    const withLatestShop = (cm: any, latest: any) => {
+        if (!latest || !(latest.shop_name || latest.shop_id || latest.shopId)) return cm;
+        const sid = latest.shop_id || latest.shopId;
+        return { ...cm, shop_name: latest.shop_name ?? cm.shop_name, shop_id: sid ?? cm.shop_id, shopId: sid ?? cm.shopId };
+    };
+
     const mismatches = useMemo(() => {
-        const list: Array<{ index: number; materialId: string; name: string; oldRate: number; newRate: number }> = [];
+        const list: Array<{ index: number; materialId: string; name: string; oldRate: number; newRate: number; shopChanged?: boolean; oldShop?: string; newShop?: string }> = [];
         configMaterials.forEach((cm, idx) => {
             const latest = materialsById[String(cm.id)];
-            if (latest && Math.abs(latest.rate - (cm.supplyRate || 0)) > 0.01) {
-                list.push({ index: idx, materialId: String(cm.id), name: cm.name, oldRate: cm.supplyRate || 0, newRate: latest.rate });
+            if (!latest) return;
+            const rateChanged = Math.abs(latest.rate - (cm.supplyRate || 0)) > 0.01;
+            const shop = getShopChange(cm, latest);
+            if (rateChanged || shop.changed) {
+                list.push({ index: idx, materialId: String(cm.id), name: cm.name, oldRate: cm.supplyRate || 0, newRate: latest.rate, shopChanged: shop.changed, oldShop: shop.oldName, newShop: shop.newName });
             }
         });
         return list;
@@ -1044,7 +1067,7 @@ export default function ManageProduct() {
             const mismatch = activeMismatches.find(m => m.index === idx);
             if (mismatch) {
                 const newSupply = Number(mismatch.newRate);
-                return { ...cm, supplyRate: newSupply, rate: newSupply + Number(cm.installRate || 0) };
+                return withLatestShop({ ...cm, supplyRate: newSupply, rate: newSupply + Number(cm.installRate || 0) }, materialsById[String(cm.id)]);
             }
             return cm;
         }));
@@ -1076,7 +1099,7 @@ export default function ManageProduct() {
         setConfigMaterials(prev => prev.map((cm, idx) => {
             if (idx === mismatch.index) {
                 const newSupply = Number(mismatch.newRate);
-                return { ...cm, supplyRate: newSupply, rate: newSupply + Number(cm.installRate || 0) };
+                return withLatestShop({ ...cm, supplyRate: newSupply, rate: newSupply + Number(cm.installRate || 0) }, materialsById[String(cm.id)]);
             }
             return cm;
         }));
@@ -1244,20 +1267,23 @@ export default function ManageProduct() {
                             </CardTitle>
                             <div className="flex items-center gap-4 md:ml-auto">
                                 {step === 2 && (
-                                    <div className="flex flex-wrap items-center gap-4 animate-in fade-in duration-300">
+                                    <div className="flex flex-nowrap items-end gap-3 animate-in fade-in duration-300">
                                         {[
                                             { label: "Category", value: selectedCategory, onChange: (val: string) => { setSelectedCategory(val); setSelectedSubcategory(ALL); }, data: categoriesData, placeholder: "All Categories" },
                                             { label: "Subcategory", value: selectedSubcategory, onChange: setSelectedSubcategory, data: subcategoriesData, placeholder: "All Subcategories", disabled: selectedCategory === ALL },
                                         ].map(({ label, value, onChange, data, placeholder, disabled }: any) => (
-                                            <div key={label} className="flex items-center gap-2">
+                                            <div key={label} className="flex flex-col gap-1 w-[190px] shrink-0">
                                                 <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground whitespace-nowrap">{label}</label>
-                                                <Select value={value} onValueChange={onChange} disabled={disabled}>
-                                                    <SelectTrigger className="h-9 w-[180px] bg-white border-primary/20 shadow-sm text-xs font-bold"><SelectValue placeholder={placeholder} /></SelectTrigger>
-                                                    <SelectContent className="max-h-[300px] overflow-y-auto">
-                                                        <SelectItem value={ALL}>{placeholder}</SelectItem>
-                                                        {data?.map((item: string) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
-                                                    </SelectContent>
-                                                </Select>
+                                                <SearchableSelect
+                                                    value={value}
+                                                    onValueChange={onChange}
+                                                    disabled={disabled}
+                                                    placeholder={placeholder}
+                                                    searchPlaceholder={`Search ${label.toLowerCase()}...`}
+                                                    emptyText={`No ${label.toLowerCase()} found.`}
+                                                    options={[{ value: ALL, label: placeholder }, ...((data || []) as string[]).map((item: string) => ({ value: item, label: item }))]}
+                                                    className="h-9 bg-white border-primary/20 shadow-sm text-xs font-bold"
+                                                />
                                             </div>
                                         ))}
                                     </div>
@@ -2026,15 +2052,15 @@ export default function ManageProduct() {
                                             ) : filteredMaterials.length === 0 ? (
                                                 <EmptyState icon={Search} title="No matching materials found" subtitle="Try adjusting your filters or search term." className="h-[400px]" />
                                             ) : (
-                                                <div className="divide-y divide-slate-50">
+                                                <div className="divide-y-2 divide-slate-200">
                                                     {visibleMaterials.map(material => {
                                                         const isSelected = selectedMaterialIds.has(material.id);
                                                         return (
                                                             <div key={material.id} onClick={() => toggleMaterial(material)}
-                                                                className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:bg-slate-50 relative overflow-hidden group ${isSelected ? "opacity-40 grayscale-[0.5]" : ""}`}>
+                                                                className={`px-4 py-4 flex items-center justify-between cursor-pointer transition-all hover:bg-slate-50 relative overflow-hidden group ${isSelected ? "opacity-40 grayscale-[0.5]" : ""}`}>
                                                                 {isSelected && <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary" />}
                                                                 <div className="flex-1 min-w-0 pr-4">
-                                                                    <div className="flex items-center gap-2 mb-0.5">
+                                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
                                                                         <span className="font-bold text-slate-900 group-hover:text-primary transition-colors">{material.name}</span>
                                                                         {material.is_project_pricing && (
                                                                             <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-[9px] px-1.5 py-0 h-4 uppercase tracking-wider ml-1">
@@ -2355,18 +2381,16 @@ export default function ManageProduct() {
                                                             </TableCell>
                                                             <TableCell className="text-center font-medium text-[10px]">
                                                                 {isReadOnly ? idx + 1 : (
-                                                                    <Input
+                                                                    <select
                                                                         key={`pos-${m.id}-${idx}`}
-                                                                        type="number"
-                                                                        min={1}
-                                                                        max={boqResults.computed.length}
-                                                                        defaultValue={idx + 1}
-                                                                        title="Type a number and press Enter to move this item to that position"
+                                                                        value={idx + 1}
+                                                                        title="Pick a position to move this item there"
                                                                         onPointerDownCapture={e => e.stopPropagation()}
-                                                                        onKeyDown={e => { if (e.key === "Enter") { moveConfigMaterial(m.id!, Number((e.target as HTMLInputElement).value)); } }}
-                                                                        onBlur={e => { const v = Number(e.target.value); if (v && v !== idx + 1) moveConfigMaterial(m.id!, v); else e.target.value = String(idx + 1); }}
-                                                                        className="h-7 w-12 px-1 text-center text-[11px] font-bold border-muted"
-                                                                    />
+                                                                        onChange={e => moveConfigMaterial(m.id!, Number(e.target.value))}
+                                                                        className="h-7 w-14 rounded-md border border-muted bg-white px-1 text-center text-[11px] font-bold cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary"
+                                                                    >
+                                                                        {boqResults.computed.map((_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+                                                                    </select>
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="text-center">
@@ -2467,7 +2491,7 @@ export default function ManageProduct() {
                                             <div className="flex items-center justify-between gap-3">
                                                 <div className="flex items-center gap-1.5">
                                                     <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                                                    <span className="text-[11px] font-bold text-amber-800">Price Update Available — {activeMismatches.length} material{activeMismatches.length > 1 ? 's' : ''} updated in library</span>
+                                                    <span className="text-[11px] font-bold text-amber-800">Price / Shop Update Available — {activeMismatches.length} material{activeMismatches.length > 1 ? 's' : ''} updated in library</span>
                                                 </div>
                                                 <button onClick={handleUpdateAllRates} disabled={isUpdatingRates} className="flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold rounded transition-colors disabled:opacity-50 shrink-0">
                                                     {isUpdatingRates ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
@@ -2481,6 +2505,7 @@ export default function ManageProduct() {
                                                         <span className="text-[11px] font-semibold text-slate-800 truncate">{m.name}</span>
                                                         <span className="text-[10px] text-slate-400 line-through shrink-0">₹{m.oldRate.toLocaleString()}</span>
                                                         <span className="text-[11px] font-bold text-green-700 shrink-0">₹{m.newRate.toLocaleString()}</span>
+                                                        {m.shopChanged && <span className="text-[10px] text-slate-600 shrink-0">Shop: <span className="line-through text-slate-400">{m.oldShop || "—"}</span> → <b className="text-green-700">{m.newShop || "updated"}</b></span>}
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0">
                                                         <button onClick={() => handleUpdateSingleRate(m)} className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded border border-amber-200 transition-colors">Update</button>

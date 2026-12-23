@@ -95,6 +95,38 @@ import CreationsTabBar from "@/components/CreationsTabBar";
 /* 🔴 REQUIRED ASTERISK */
 const Required = () => <span className="text-red-500 ml-1">*</span>;
 
+// "Missing category / sub category" filter (used by Created Material Templates and All Materials)
+type MissingFilter = 'all' | 'no_cat' | 'no_sub' | 'either' | 'both' | 'sub_only';
+const hasCategoryValue = (x: any) => String(x?.category ?? '').trim() !== '';
+const hasSubcategoryValue = (x: any) => String(x?.subcategory ?? x?.sub_category ?? x?.subCategory ?? '').trim() !== '';
+const matchesMissingFilter = (x: any, f: MissingFilter) =>
+  f === 'all' ||
+  (f === 'no_cat' && !hasCategoryValue(x)) ||
+  (f === 'no_sub' && !hasSubcategoryValue(x)) ||
+  (f === 'either' && (!hasCategoryValue(x) || !hasSubcategoryValue(x))) ||
+  (f === 'both' && !hasCategoryValue(x) && !hasSubcategoryValue(x)) ||
+  (f === 'sub_only' && hasCategoryValue(x) && !hasSubcategoryValue(x));
+const countMissing = (list: any[]) => ({
+  no_cat: list.filter((x) => !hasCategoryValue(x)).length,
+  no_sub: list.filter((x) => !hasSubcategoryValue(x)).length,
+  either: list.filter((x) => !hasCategoryValue(x) || !hasSubcategoryValue(x)).length,
+  both: list.filter((x) => !hasCategoryValue(x) && !hasSubcategoryValue(x)).length,
+  sub_only: list.filter((x) => hasCategoryValue(x) && !hasSubcategoryValue(x)).length,
+});
+const MissingFilterSelect = ({ value, onChange, counts, className }: { value: MissingFilter; onChange: (v: MissingFilter) => void; counts: ReturnType<typeof countMissing>; className?: string }) => (
+  <Select value={value} onValueChange={(v) => onChange(v as MissingFilter)}>
+    <SelectTrigger className={className || "h-9 w-[250px] text-xs"}><SelectValue placeholder="Category check" /></SelectTrigger>
+    <SelectContent>
+      <SelectItem value="all">All (category check off)</SelectItem>
+      <SelectItem value="no_cat">No category ({counts.no_cat})</SelectItem>
+      <SelectItem value="no_sub">No sub category ({counts.no_sub})</SelectItem>
+      <SelectItem value="either">No category or no sub category ({counts.either})</SelectItem>
+      <SelectItem value="both">No category and no sub category ({counts.both})</SelectItem>
+      <SelectItem value="sub_only">Has category, but no sub category ({counts.sub_only})</SelectItem>
+    </SelectContent>
+  </Select>
+);
+
 const parseImages = (imageField: string | null | undefined): string[] => {
   if (!imageField) return [];
   try {
@@ -1080,6 +1112,8 @@ export default function AdminDashboard() {
 
   const [usedTemplateIds, setUsedTemplateIds] = useState<Set<string>>(new Set());
   const [showOnlyUnlinked, setShowOnlyUnlinked] = useState(false);
+  const [templateMissingFilter, setTemplateMissingFilter] = useState<MissingFilter>('all');
+  const [materialMissingFilter, setMaterialMissingFilter] = useState<MissingFilter>('all');
 
   // Load master materials from API
   const loadMasterMaterials = async (force = false) => {
@@ -1153,7 +1187,7 @@ export default function AdminDashboard() {
 
   const [expandedShops, setExpandedShops] = useState<string[]>([]);
   const [masterSearch, setMasterSearch] = useState("");
-  useEffect(() => { setMasterLimit(MASTER_PAGE_SIZE); }, [masterSearch, showOnlyUnlinked]);
+  useEffect(() => { setMasterLimit(MASTER_PAGE_SIZE); }, [masterSearch, showOnlyUnlinked, templateMissingFilter]);
   const [masterView, setMasterView] = useState<'grid' | 'list'>('grid');
 
   // Search inputs for dashboard lists
@@ -1179,14 +1213,40 @@ export default function AdminDashboard() {
   // Created Material Templates list must not be rebuilt on each keystroke.
   // Filter it once per real change, and parse each template's (large, base64)
   // image JSON once instead of on every render.
+  // A template's own category/subcategory can be empty while the materials created from it
+  // already carry one (the two are stored separately). Use the linked materials' value so such
+  // a template is not wrongly reported as "No Category" and Edit pre-fills it.
+  const templateCategoryFallback = useMemo(() => {
+    const map = new Map<string, { category: string; subcategory: string }>();
+    for (const m of localMaterials as any[]) {
+      const tid = m.template_id ?? m.templateId;
+      if (!tid) continue;
+      const key = String(tid);
+      const cur = map.get(key) || { category: '', subcategory: '' };
+      if (!cur.category && hasCategoryValue(m)) cur.category = String(m.category).trim();
+      if (!cur.subcategory && hasSubcategoryValue(m)) cur.subcategory = String(m.subcategory ?? m.sub_category ?? m.subCategory).trim();
+      map.set(key, cur);
+    }
+    return map;
+  }, [localMaterials]);
+  const withTemplateFallback = (t: any) => {
+    const fb = templateCategoryFallback.get(String(t?.id));
+    if (!fb) return t;
+    const cat = hasCategoryValue(t) ? t.category : fb.category;
+    const sub = hasSubcategoryValue(t) ? (t.subcategory ?? t.sub_category ?? t.subCategory) : fb.subcategory;
+    return { ...t, category: cat, subcategory: sub };
+  };
   const filteredMasterMaterials = useMemo(
     () =>
       masterMaterials.filter((t: any) => {
         const matchesSearch = smartSearch(masterSearch, [t.name || "", t.code || "", t.category || ""]);
+        if (!matchesMissingFilter(withTemplateFallback(t), templateMissingFilter)) return false;
         return showOnlyUnlinked ? matchesSearch && !usedTemplateIds.has(t.id) : matchesSearch;
       }),
-    [masterMaterials, masterSearch, showOnlyUnlinked, usedTemplateIds]
+    [masterMaterials, masterSearch, showOnlyUnlinked, usedTemplateIds, templateMissingFilter, templateCategoryFallback]
   );
+  const templateMissingCounts = useMemo(() => countMissing((masterMaterials as any[]).map(withTemplateFallback)), [masterMaterials, templateCategoryFallback]);
+  const materialMissingCounts = useMemo(() => countMissing(localMaterials as any[]), [localMaterials]);
   const masterFirstImage = useMemo(() => {
     const map = new Map<any, string | undefined>();
     for (const t of masterMaterials as any[]) map.set(t.id, t.image ? parseImages(t.image)[0] : undefined);
@@ -1235,16 +1295,35 @@ export default function AdminDashboard() {
   // materials catalog on every keystroke/render was the actual cause of
   // materials feeling slower to show than shops even though both loaded
   // from the store at the same time.
+  // Always list materials A-Z by name (numbers first, "2" before "10"). Sorted once per data
+  // change - not on every keystroke - and the search text of each material is built once too.
+  const sortedLocalMaterials = useMemo(
+    () => [...localMaterials].sort((a: any, b: any) =>
+      // trim first: a name saved with a leading space / hidden character would otherwise sort to the very top
+      String(a?.name || "").replace(/^[\s\u200b\ufeff"'`~!@#$%^&*()_+=\[\]{};:,.<>\/?\\|-]+/, "").trim().localeCompare(String(b?.name || "").replace(/^[\s\u200b\ufeff"'`~!@#$%^&*()_+=\[\]{};:,.<>\/?\\|-]+/, "").trim(), undefined, { numeric: true, sensitivity: "base" })),
+    [localMaterials]
+  );
+  // Everything a person may type to find a material: name, code, brand, model, HSN/SAC,
+  // category, sub category and unit. (Shop names / long descriptions are deliberately left out
+  // so a shop called "Gypsum ..." doesn't flood a "gypsum" search.)
+  const materialSearchIndex = useMemo(() => {
+    const idx = new Map<any, { all: string; extra: string }>();
+    for (const m of sortedLocalMaterials as any[]) {
+      const extra = [
+        m.code, m.brandName, m.brand_name, m.brandname, m.modelNumber, m.model_number, m.modelnumber,
+        m.hsn_code, m.sac_code,
+      ].filter(Boolean).join(" ");
+      const all = [m.name, extra, m.category, m.subcategory || m.sub_category || m.subCategory, m.unit].filter(Boolean).join(" ");
+      idx.set(m, { all, extra });
+    }
+    return idx;
+  }, [sortedLocalMaterials]);
+
   const filteredMaterials = useMemo(() => {
-    const list = localMaterials.filter((m: any) => {
+    const list = sortedLocalMaterials.filter((m: any) => {
       // text search
       if (deferredMaterialSearch) {
-        // Only the material's own name / code, so typing "gypsum" lists materials
-        // that are gypsum - not everything sold by a shop that has "Gypsum" in its name.
-        if (!smartSearch(deferredMaterialSearch, [
-          m.name || "",
-          m.code || "",
-        ])) return false;
+        if (!smartSearch(deferredMaterialSearch, materialSearchIndex.get(m)?.all ?? [m.name || "", m.code || ""])) return false;
       }
 
       // category filter (supports comma-separated stored categories)
@@ -1276,10 +1355,14 @@ export default function AdminDashboard() {
     // While searching, show the best matches first (stable for equal scores).
     if (!deferredMaterialSearch) return list;
     return list
-      .map((m: any, i: number) => ({ m, i, score: smartSearchScore(deferredMaterialSearch, m.name || "") }))
+      .map((m: any, i: number) => ({
+        m, i,
+        // name matches rank first; a brand / model / code / HSN match still ranks above a weak one
+        score: smartSearchScore(deferredMaterialSearch, m.name || "") + 0.5 * smartSearchScore(deferredMaterialSearch, materialSearchIndex.get(m)?.extra || ""),
+      }))
       .sort((a: any, b: any) => b.score - a.score || a.i - b.i)
       .map((x: any) => x.m);
-  }, [localMaterials, deferredMaterialSearch, materialCategoryFilter, materialSubcategoryFilter]);
+  }, [sortedLocalMaterials, materialSearchIndex, deferredMaterialSearch, materialCategoryFilter, materialSubcategoryFilter]);
 
   // SUPPORT MESSAGES STATE moved to top
 
@@ -3167,7 +3250,8 @@ export default function AdminDashboard() {
                     </div>
                     <div className="animate-in fade-in slide-in-from-top-2 duration-300">
                       <AllMaterialsSplitView
-                        materials={filteredMaterials.filter((m: any) => !m.is_project_pricing)}
+                        materials={filteredMaterials.filter((m: any) => !m.is_project_pricing && matchesMissingFilter(m, materialMissingFilter))}
+                        extraFilter={<MissingFilterSelect value={materialMissingFilter} onChange={setMaterialMissingFilter} counts={materialMissingCounts} className="h-8 w-full text-xs bg-slate-50/50" />}
                         localShops={localShops}
                         categories={categories}
                         getSubCategoriesForCategory={getSubCategoriesForCategory}
@@ -4230,6 +4314,7 @@ export default function AdminDashboard() {
                         Show Only Not Linked
                       </Label>
                     </div>
+                    <MissingFilterSelect value={templateMissingFilter} onChange={setTemplateMissingFilter} counts={templateMissingCounts} />
                   </div>
                 </CardHeader>
                 <CardContent>
@@ -4292,7 +4377,7 @@ export default function AdminDashboard() {
 
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                       <div>
-                                        <Label>Category <span className="text-red-500">*</span></Label>
+                                        <Label>Category</Label>
                                         <Select
                                           value={newMaterial.category || ""}
                                           onValueChange={(value) => setNewMaterial({ ...newMaterial, category: value, subCategory: "" })}
@@ -4308,11 +4393,15 @@ export default function AdminDashboard() {
                                                 <SelectItem key={cat} value={cat}>{cat}</SelectItem>
                                               ))
                                             )}
+                                            {/* the saved category is always selectable/visible, even if it isn't in the current list */}
+                                            {newMaterial.category && !categories.includes(newMaterial.category as string) && (
+                                              <SelectItem value={newMaterial.category as string}>{newMaterial.category}</SelectItem>
+                                            )}
                                           </SelectContent>
                                         </Select>
                                       </div>
                                       <div>
-                                        <Label>Subcategory <span className="text-red-500">*</span></Label>
+                                        <Label>Subcategory</Label>
                                         <Select
                                           value={newMaterial.subCategory || ""}
                                           onValueChange={(value) => setNewMaterial({ ...newMaterial, subCategory: value })}
@@ -4329,6 +4418,10 @@ export default function AdminDashboard() {
                                                 .map((sub: any) => (
                                                   <SelectItem key={sub.id} value={sub.name}>{sub.name}</SelectItem>
                                                 ))
+                                            )}
+                                            {/* the saved subcategory is always selectable/visible, even if it isn't in the current list */}
+                                            {newMaterial.subCategory && !subCategories.some((s: any) => s.category === newMaterial.category && s.name === newMaterial.subCategory) && (
+                                              <SelectItem value={newMaterial.subCategory as string}>{newMaterial.subCategory}</SelectItem>
                                             )}
                                           </SelectContent>
                                         </Select>
@@ -4471,6 +4564,12 @@ export default function AdminDashboard() {
                                           Not Linked
                                         </Badge>
                                       )}
+                                      {!hasCategoryValue(withTemplateFallback(template)) && (
+                                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-red-50 text-red-600 border-red-200">No Category</Badge>
+                                      )}
+                                      {!hasSubcategoryValue(withTemplateFallback(template)) && (
+                                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-red-50 text-red-600 border-red-200">No Sub Category</Badge>
+                                      )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                                       <span className="font-medium">{template.code}</span>
@@ -4512,8 +4611,8 @@ export default function AdminDashboard() {
                                         setNewMaterial({
                                           ...newMaterial,
                                           name: template.name,
-                                          category: template.category || '',
-                                          subCategory: template.subcategory || template.sub_category || template.subCategory || '',
+                                          category: withTemplateFallback(template).category || '',
+                                          subCategory: withTemplateFallback(template).subcategory || template.sub_category || template.subCategory || '',
                                           vendorCategory: template.vendor_category || '',
                                           hsnCode: template.hsn_code || template.hsnCode || '',
                                           sacCode: template.sac_code || template.sacCode || '',

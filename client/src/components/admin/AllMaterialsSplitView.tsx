@@ -19,6 +19,7 @@ import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHist
 import { QuoteMaterialApprovalHistoryPanel } from '@/components/admin/QuoteMaterialApprovalHistoryPanel';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import apiFetch from '@/lib/api';
+import { smartSearch } from '@/lib/utils';
 
 interface AllMaterialsSplitViewProps {
   materials: any[]; localShops: any[]; categories: string[];
@@ -32,9 +33,51 @@ interface AllMaterialsSplitViewProps {
   canEditDelete: boolean; userRole: string;
   /** extra role-based switches (Roles & Permissions page); default true = old behaviour */
   canEditMaterial?: boolean; canDeleteMaterial?: boolean;
+  /** optional extra filter control rendered with the other filters (e.g. the category-check dropdown) */
+  extraFilter?: React.ReactNode;
 }
 
-export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true }: AllMaterialsSplitViewProps) {
+/** When a search matched on a field that isn't shown in the list (brand, model, HSN ...), say so. */
+const HINT_FIELDS: Array<{ label: string; keys: string[] }> = [
+  { label: 'Model', keys: ['modelNumber', 'model_number', 'modelnumber'] },
+  { label: 'Brand', keys: ['brandName', 'brand_name', 'brandname'] },
+  { label: 'HSN', keys: ['hsn_code'] },
+  { label: 'SAC', keys: ['sac_code'] },
+  { label: 'Sub category', keys: ['subcategory', 'sub_category', 'subCategory'] },
+];
+function getMatchHints(mat: any, query: string): Array<{ label: string; value: string }> {
+  const words = (query || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const nameCode = `${mat.name || ''} ${mat.code || ''}`;
+  const hints: Array<{ label: string; value: string }> = [];
+  for (const f of HINT_FIELDS) {
+    const value = String(f.keys.map((k) => mat[k]).find((v) => v) || '').trim();
+    if (!value) continue;
+    // a word that is only found in this field (not already visible in the name / code)
+    if (words.some((w) => smartSearch(w, value) && !smartSearch(w, nameCode))) hints.push({ label: f.label, value });
+  }
+  return hints;
+}
+
+function MatchHints({ mat, query }: { mat: any; query: string }) {
+  const hints = getMatchHints(mat, query);
+  const noCat = String(mat?.category ?? '').trim() === '';
+  const noSub = String(mat?.subcategory ?? mat?.sub_category ?? mat?.subCategory ?? '').trim() === '';
+  if (hints.length === 0 && !noCat && !noSub) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-0.5">
+      {noCat && <span className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-red-50 text-red-600 border-red-200">No Category</span>}
+      {noSub && <span className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-red-50 text-red-600 border-red-200">No Sub Category</span>}
+      {hints.map((h) => (
+        <span key={h.label} className="text-[10px] font-semibold px-1.5 py-0 rounded border bg-amber-50 text-amber-800 border-amber-200">
+          {h.label}: {h.value}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function AllMaterialsSplitView({ materials: materialsAll, localShops, categories, getSubCategoriesForCategory, products, UNIT_OPTIONS, materialSearch, setMaterialSearch, materialCategoryFilter, setMaterialCategoryFilter, materialSubcategoryFilter, setMaterialSubcategoryFilter, editingMaterialId, setEditingMaterialId, newMaterial, setNewMaterial, handleUpdateMaterial, onToggleDisable, onDelete, canEditDelete, userRole, canEditMaterial = true, canDeleteMaterial = true, extraFilter }: AllMaterialsSplitViewProps) {
   // Shop filter (additive): narrows the list that the parent already filtered by search / category / subcategory.
   const [shopFilter, setShopFilter] = useState<string>('all');
   const shopOptions = useMemo(() => {
@@ -126,51 +169,60 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
             <h3 className="font-semibold text-sm text-slate-800 uppercase tracking-wider">Materials ({materials.length})</h3>
             <Button variant="ghost" size="icon" onClick={() => setIsFullScreen(!isFullScreen)} className="h-8 w-8 hidden md:flex text-slate-500 hover:text-slate-800">{isFullScreen ? <X className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button>
           </div>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-            <DebouncedInput value={materialSearch} onValueChange={setMaterialSearch} placeholder="Search materials..." className="pl-9 h-9 bg-slate-50/50 border-slate-200 focus-visible:ring-blue-500" />
-          </div>
-          {canMapShops && (
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
-                <Checkbox checked={allChecked} onCheckedChange={toggleAllChecked} /> Select all ({materials.length})
-              </label>
-              <Button size="sm" variant="outline" disabled={checkedIds.size === 0} onClick={() => setMapOpen(true)} className="h-8 gap-1.5 text-violet-700 border-violet-200 hover:bg-violet-50">
-                <Store className="h-3.5 w-3.5" /> Map to Shop ({checkedIds.size})
-              </Button>
+          {/* Search, Select all and Map to Shop share one row; they wrap when the list is narrow. */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+              <DebouncedInput value={materialSearch} onValueChange={setMaterialSearch} placeholder="Search materials..." className="pl-9 h-9 bg-slate-50/50 border-slate-200 focus-visible:ring-blue-500" />
             </div>
-          )}
-          <div className={`grid gap-2 ${selectedMaterial ? 'grid-cols-2' : 'grid-cols-3'}`}>
-            <SearchableSelect
-              value={materialCategoryFilter}
-              onValueChange={(val) => { setMaterialCategoryFilter(val); setMaterialSubcategoryFilter('all'); }}
-              options={[
-                { value: 'all', label: 'All Categories' },
-                { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
-                ...(categories || []).map((cat: any) => ({ value: cat, label: cat })),
-              ]}
-              placeholder="Category"
-              searchPlaceholder="Search category..."
-              emptyText="No category found."
-              className="h-8 text-xs bg-slate-50/50"
-            />
-            <SearchableSelect
-              value={materialSubcategoryFilter}
-              onValueChange={setMaterialSubcategoryFilter}
-              disabled={materialCategoryFilter === 'all'}
-              options={[
-                { value: 'all', label: 'All Subcategories' },
-                { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
-                ...(materialCategoryFilter !== 'all' && materialCategoryFilter !== 'uncategorized'
-                  ? getSubCategoriesForCategory(materialCategoryFilter).map((sub: any) => ({ value: sub.name, label: sub.name }))
-                  : []),
-              ]}
-              placeholder="Subcategory"
-              searchPlaceholder="Search subcategory..."
-              emptyText="No subcategory found."
-              className="h-8 text-xs bg-slate-50/50"
-            />
-            <div className={selectedMaterial ? 'col-span-2' : ''}>
+            {canMapShops && (
+              <div className={`flex items-center justify-between gap-4 ${selectedMaterial ? 'w-full' : 'ml-auto'}`}>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none whitespace-nowrap">
+                  <Checkbox checked={allChecked} onCheckedChange={toggleAllChecked} /> Select all ({materials.length})
+                </label>
+                <Button size="sm" variant="outline" disabled={checkedIds.size === 0} onClick={() => setMapOpen(true)} className="h-9 gap-1.5 text-violet-700 border-violet-200 hover:bg-violet-50">
+                  <Store className="h-3.5 w-3.5" /> Map to Shop ({checkedIds.size})
+                </Button>
+              </div>
+            )}
+          </div>
+          {/* Full-width list: all filters in one row. Narrow list (a material is open) or small screen: two per row. */}
+          <div className={`grid gap-2 items-center [&>*]:min-w-0 ${selectedMaterial ? 'grid-cols-2' : extraFilter ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2 md:grid-cols-3'}`}>
+            <div>
+              <SearchableSelect
+                value={materialCategoryFilter}
+                onValueChange={(val) => { setMaterialCategoryFilter(val); setMaterialSubcategoryFilter('all'); }}
+                options={[
+                  { value: 'all', label: 'All Categories' },
+                  { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
+                  ...(categories || []).map((cat: any) => ({ value: cat, label: cat })),
+                ]}
+                placeholder="Category"
+                searchPlaceholder="Search category..."
+                emptyText="No category found."
+                className="h-8 text-xs bg-slate-50/50"
+              />
+            </div>
+            <div>
+              <SearchableSelect
+                value={materialSubcategoryFilter}
+                onValueChange={setMaterialSubcategoryFilter}
+                disabled={materialCategoryFilter === 'all'}
+                options={[
+                  { value: 'all', label: 'All Subcategories' },
+                  { value: 'uncategorized', label: 'Uncategorized', className: 'text-red-500' },
+                  ...(materialCategoryFilter !== 'all' && materialCategoryFilter !== 'uncategorized'
+                    ? getSubCategoriesForCategory(materialCategoryFilter).map((sub: any) => ({ value: sub.name, label: sub.name }))
+                    : []),
+                ]}
+                placeholder="Subcategory"
+                searchPlaceholder="Search subcategory..."
+                emptyText="No subcategory found."
+                className="h-8 text-xs bg-slate-50/50"
+              />
+            </div>
+            {extraFilter && <div>{extraFilter}</div>}
+            <div>
               <SearchableSelect
                 value={shopFilter}
                 onValueChange={setShopFilter}
@@ -214,7 +266,10 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                       <div className="flex items-center justify-between w-full">
                         <div className="flex items-center gap-4 flex-1">
                           <Badge variant="outline" className="text-[10px] font-medium uppercase px-1.5 py-0.5 bg-slate-50 w-20 justify-center shrink-0 border-slate-200">{mat.code || 'N/A'}</Badge>
-                          <h4 className="font-semibold text-sm text-slate-800 line-clamp-1 flex-1">{mat.name}</h4>
+                          <div className="flex-1 min-w-0">
+                            <h4 className="font-semibold text-sm text-slate-800 line-clamp-1">{mat.name}</h4>
+                            <MatchHints mat={mat} query={materialSearch} />
+                          </div>
                           <span className="text-xs text-slate-500 w-48 truncate hidden md:block">{mat.category || 'No Category'}</span>
                           <span className="text-xs text-slate-500 w-48 truncate hidden lg:block">{shopNameById.get(String(mat.shopId || mat.shop_id)) || 'Unassigned'}</span>
                         </div>
@@ -226,7 +281,10 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                     ) : (
                       <div>
                         <div className="flex justify-between items-start mb-1">
-                          <h4 className="font-semibold text-sm text-slate-900 line-clamp-1">{mat.name}</h4>
+                          <div className="min-w-0">
+                            <h4 className="font-semibold text-sm text-slate-900 line-clamp-1">{mat.name}</h4>
+                            <MatchHints mat={mat} query={materialSearch} />
+                          </div>
                           <span className="text-xs font-bold text-green-600 shrink-0 ml-2">₹{Number(mat.rate || 0).toLocaleString()}</span>
                         </div>
                         <div className="flex items-center text-xs text-slate-500 mb-2 gap-2">
