@@ -19,6 +19,7 @@ import { MaterialApprovalHistory } from '@/components/admin/MaterialApprovalHist
 import { QuoteMaterialApprovalHistoryPanel } from '@/components/admin/QuoteMaterialApprovalHistoryPanel';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import apiFetch from '@/lib/api';
+import { useMaterialUsage } from '@/components/admin/useMaterialUsage';
 import { BulkAssignCategoryDialog } from '@/components/admin/BulkAssignCategoryDialog';
 import { smartSearch } from '@/lib/utils';
 
@@ -148,11 +149,7 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
     return m;
   }, [localShops]);
   const selectedMaterial = useMemo(() => materials.find(m => m.id === selectedMaterialId) || null, [materials, selectedMaterialId]);
-  const mockBOMUsage = useMemo(() => [
-    { id: 1, bomName: "BOM-HQ-Phase1", project: "Headquarters Build", qty: 450, unit: selectedMaterial?.unit || 'pcs', date: "2026-03-15", status: "Approved", section: "Civil" },
-    { id: 2, bomName: "BOM-Retail-A", project: "Retail Store Expansion", qty: 120, unit: selectedMaterial?.unit || 'pcs', date: "2026-04-02", status: "Pending", section: "Interior" }
-  ], [selectedMaterial]);
-  const mockBOQUsage = useMemo(() => [{ id: 1, boqName: "BOQ-Office-Reno", project: "Office Renovation", qty: 300, unit: selectedMaterial?.unit || 'pcs', date: "2026-01-20", status: "Finalized", section: "Fitout" }], [selectedMaterial]);
+  const usage = useMaterialUsage(selectedMaterial?.id);
   // REAL rate history of the selected material (who / what / when), from the price-history log.
   // Newest first. null = not loaded yet.
   const [priceHistory, setPriceHistory] = useState<any[] | null>(null);
@@ -493,18 +490,18 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                   )}
                   {activeTab === 'bom_usage' && (
                     <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                      <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-slate-800">Used in {mockBOMUsage.length} BOMs</h3></div>
+                      <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-slate-800">{usage.loading ? 'Loading...' : usage.error ? 'Could not load usage' : usage.bom.length === 0 ? 'Not used in any BOM yet' : `Used in ${new Set(usage.bom.map((u) => u.name)).size} BOM(s)`}</h3></div>
                       <div className="border rounded-lg overflow-hidden bg-white shadow-sm">
                         <table className="w-full text-sm text-left">
                           <thead className="bg-slate-50 border-b text-slate-500 uppercase text-[10px] font-bold"><tr><th className="px-4 py-3">BOM Name</th><th className="px-4 py-3">Project</th><th className="px-4 py-3 text-right">Qty Used</th><th className="px-4 py-3">Date Added</th><th className="px-4 py-3">Status</th></tr></thead>
                           <tbody className="divide-y divide-slate-100">
-                            {mockBOMUsage.map(usage => (
-                              <tr key={usage.id} className="hover:bg-slate-50 transition-colors">
-                                <td className="px-4 py-3 font-medium text-blue-600 cursor-pointer hover:underline">{usage.bomName}</td>
-                                <td className="px-4 py-3 text-slate-700">{usage.project}</td>
-                                <td className="px-4 py-3 text-right font-bold">{usage.qty} {usage.unit}</td>
-                                <td className="px-4 py-3 text-slate-500">{format(new Date(usage.date), 'dd MMM yyyy')}</td>
-                                <td className="px-4 py-3"><Badge variant={usage.status === 'Approved' ? 'default' : 'secondary'} className="bg-green-100 text-green-700 hover:bg-green-100 border-transparent text-[10px]">{usage.status}</Badge></td>
+                            {usage.bom.map(row => (
+                              <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                                <td className="px-4 py-3 font-medium text-blue-600 cursor-pointer hover:underline">{row.name}</td>
+                                <td className="px-4 py-3 text-slate-700">{row.project}</td>
+                                <td className="px-4 py-3 text-right font-bold">{row.qty} {row.unit}</td>
+                                <td className="px-4 py-3 text-slate-500">{row.date ? format(new Date(row.date), 'dd MMM yyyy') : '-'}</td>
+                                <td className="px-4 py-3"><Badge variant={row.status.toLowerCase() === 'approved' ? 'default' : 'secondary'} className="bg-green-100 text-green-700 hover:bg-green-100 border-transparent text-[10px]">{row.status}</Badge></td>
                               </tr>
                             ))}
                           </tbody>
@@ -514,18 +511,18 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                   )}
                   {activeTab === 'boq_usage' && (
                     <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                      <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-slate-800">Used in {mockBOQUsage.length} BOQs</h3></div>
+                      <div className="flex items-center justify-between mb-4"><h3 className="font-semibold text-slate-800">{usage.loading ? 'Loading...' : usage.error ? 'Could not load usage' : usage.boq.length === 0 ? 'Not used in any BOQ yet' : `Used in ${new Set(usage.boq.map((u) => u.name)).size} BOQ(s)`}</h3></div>
                       <div className="border rounded-lg overflow-hidden bg-white shadow-sm">
                         <table className="w-full text-sm text-left">
                           <thead className="bg-slate-50 border-b text-slate-500 uppercase text-[10px] font-bold"><tr><th className="px-4 py-3">BOQ Name</th><th className="px-4 py-3">Project</th><th className="px-4 py-3">Linked Section</th><th className="px-4 py-3 text-right">Est. Qty</th><th className="px-4 py-3">Status</th></tr></thead>
                           <tbody className="divide-y divide-slate-100">
-                            {mockBOQUsage.map(usage => (
-                              <tr key={usage.id} className="hover:bg-slate-50 transition-colors">
-                                <td className="px-4 py-3 font-medium text-blue-600 cursor-pointer hover:underline">{usage.boqName}</td>
-                                <td className="px-4 py-3 text-slate-700">{usage.project}</td>
-                                <td className="px-4 py-3 text-slate-500">{usage.section}</td>
-                                <td className="px-4 py-3 text-right font-bold">{usage.qty} {usage.unit}</td>
-                                <td className="px-4 py-3"><Badge variant="outline" className="border-blue-200 text-blue-700 bg-blue-50 text-[10px]">{usage.status}</Badge></td>
+                            {usage.boq.map(row => (
+                              <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                                <td className="px-4 py-3 font-medium text-blue-600 cursor-pointer hover:underline">{row.name}</td>
+                                <td className="px-4 py-3 text-slate-700">{row.project}</td>
+                                <td className="px-4 py-3 text-slate-500">{row.section}</td>
+                                <td className="px-4 py-3 text-right font-bold">{row.qty} {row.unit}</td>
+                                <td className="px-4 py-3"><Badge variant="outline" className="border-blue-200 text-blue-700 bg-blue-50 text-[10px]">{row.status}</Badge></td>
                               </tr>
                             ))}
                           </tbody>
@@ -573,7 +570,6 @@ export function AllMaterialsSplitView({ materials: materialsAll, localShops, cat
                               <div><span className="text-slate-400">UUID:</span> {selectedMaterial.id}</div>
                               <div><span className="text-slate-400">Template ID:</span> {selectedMaterial.template_id || 'N/A'}</div>
                               <div><span className="text-slate-400">Shop Ref:</span> {selectedMaterial.shopId || selectedMaterial.shop_id || 'None'}</div>
-                              <div><span className="text-slate-400">Data Source:</span> Master Materials Import</div>
                             </div>
                           </div>
                         </CardContent>

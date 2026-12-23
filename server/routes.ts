@@ -2753,6 +2753,7 @@ export async function registerRoutes(
       let queryStr = `SELECT m.id, m.name, m.code, m.rate, m.shop_id, m.unit, m.category, 
                 m.brandname as "brandName", m.modelnumber as "modelNumber", 
                 m.subcategory, m.technicalspecification,
+                m.product, m.dimensions, m.finishtype, m.metaltype,
                 m.is_project_pricing, m.min_quantity, m.max_quantity, m.created_at, m.template_id,
                 COALESCE(m.disabled, false) as disabled,
                 s.name as shop_name, 
@@ -3197,6 +3198,33 @@ export async function registerRoutes(
     } catch (err) {
       console.error(err);
       res.status(500).json({ message: "error" });
+    }
+  });
+
+  // GET /api/materials/:id/usage - BOM / BOQ lines that really use this material (read only)
+  app.get("/api/materials/:id/usage", authMiddleware, async (req, res) => {
+    try {
+      const id = String(req.params.id);
+      const result = await query(
+        `SELECT i.id, i.table_data, i.created_at, v.type, v.version_number, v.status,
+                COALESCE(p.name, v.project_name) AS project_name
+           FROM boq_items i
+           JOIN boq_versions v ON v.id = i.version_id
+           JOIN boq_projects p ON p.id = i.project_id
+          WHERE position($1 in i.table_data::text) > 0
+            AND NOT EXISTS (
+              SELECT 1 FROM archive_records ar
+               WHERE ar.status IN ('archived', 'trashed')
+                 AND ((ar.module = 'boq_items' AND ar.origin_id = i.id::text)
+                   OR (ar.module = 'boq_versions' AND ar.origin_id = v.id::text)
+                   OR (ar.module = 'boq_projects' AND ar.origin_id = p.id::text)))
+          ORDER BY i.created_at DESC`,
+        [`"${id}"`],
+      );
+      res.json({ usage: result.rows });
+    } catch (err) {
+      console.error("GET /api/materials/:id/usage error", err);
+      res.status(500).json({ message: "failed to load material usage" });
     }
   });
 
@@ -5663,8 +5691,8 @@ export async function registerRoutes(
 
         const materialId = randomUUID();
         await query(
-          `INSERT INTO materials (id, name, code, rate, shop_id, unit, category, brandname, modelnumber, subcategory, product, technicalspecification, template_id, image, hsn_code, sac_code, approved, is_project_pricing, min_quantity, max_quantity)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19)`,
+          `INSERT INTO materials (id, name, code, rate, shop_id, unit, category, brandname, modelnumber, subcategory, product, technicalspecification, template_id, image, hsn_code, sac_code, approved, is_project_pricing, min_quantity, max_quantity, dimensions, finishtype, metaltype)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19, $20, $21, $22)`,
           [
             materialId,
             template.name || submission.material_name,
@@ -5688,6 +5716,9 @@ export async function registerRoutes(
             // the submitter never set a range, same as before this feature.
             submission.min_quantity ?? null,
             submission.max_quantity ?? null,
+            submission.dimensions || template.dimensions || null,
+            submission.finishtype || template.finishtype || null,
+            submission.metaltype || template.metaltype || null,
           ],
         );
 
