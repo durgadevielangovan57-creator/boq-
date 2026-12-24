@@ -769,8 +769,8 @@ export default function SketchPlans() {
 
         {/* ===== Filter / sort toolbar ===== */}
         <div className="rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-sm">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <div className="relative w-full sm:w-[300px]">
+          <div className={`flex flex-wrap items-center gap-y-3 ${isSupplier ? "gap-x-3" : "gap-x-4"}`}>
+            <div className={`relative w-full ${isSupplier ? "sm:w-auto sm:min-w-[150px] sm:flex-1" : "sm:w-[300px]"}`}>
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
@@ -784,7 +784,7 @@ export default function SketchPlans() {
               <ArrowUpDown className="h-4 w-4 text-slate-500" />
               <span className="text-sm font-medium text-slate-600">Sort by:</span>
               <Select value={sortBy} onValueChange={(v: any) => setSortBy(v)}>
-                <SelectTrigger className={`${fieldShell} w-[170px] text-sm font-semibold text-slate-900`}>
+                <SelectTrigger className={`${fieldShell} ${isSupplier ? "w-[145px] 2xl:w-[170px]" : "w-[170px]"} text-sm font-semibold text-slate-900`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -805,7 +805,7 @@ export default function SketchPlans() {
             <div className="flex items-center gap-2.5">
               <span className="text-sm font-medium text-slate-600">Status:</span>
               <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
-                <SelectTrigger className={`${fieldShell} w-[150px] text-sm font-semibold text-slate-900`}>
+                <SelectTrigger className={`${fieldShell} ${isSupplier ? "w-[130px] 2xl:w-[150px]" : "w-[150px]"} text-sm font-semibold text-slate-900`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
