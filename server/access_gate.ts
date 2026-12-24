@@ -185,6 +185,16 @@ rule("DELETE", "/api/fb/quotes/:id", A("form_builder", "delete"));
 rule("POST", "/api/fb/quotes/:id/send", A("form_builder", "edit"));
 rule("POST", "/api/fb/quotes/:id/open-link", A("form_builder", "edit"));
 
+// Quotes page reads (grant-only, like the other GET rules)
+rule("GET", "/api/fb/quotes", A("form_builder", "view"));
+rule("GET", "/api/fb/quotes/:id", A("form_builder", "view"));
+rule("GET", "/api/fb/quotes/:id/history", A("form_builder", "view"));
+rule("GET", "/api/fb/quotes/:id/comparison", A("form_builder", "view"));
+rule("GET", "/api/fb/projects", A("form_builder", "view"));
+rule("GET", "/api/fb/projects/:id/bom-shops", A("form_builder", "view"));
+rule("GET", "/api/fb/projects/:id/bom-materials", A("form_builder", "view"));
+rule("GET", "/api/fb/vendors", A("form_builder", "view"));
+
 // ===== Misc =================================================================
 rule("POST", "/api/alerts", A("alerts", "create"));
 rule("DELETE", "/api/alerts", A("alerts", "delete"));

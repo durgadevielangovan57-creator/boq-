@@ -1,19 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Scoped to the supplier/vendor portal only — nothing outside .supplier-portal
-   is affected, so admin/other layouts keep Inter/Montserrat untouched.
-   Body text, sidebar nav, labels, buttons use the clean sans already used
-   elsewhere in the app; Instrument Serif is reserved for headings, where a
-   display serif actually reads well (it looks thin/odd at small UI sizes). */
-.supplier-portal {
+/* One font for the whole vendor portal. body:has() also covers dropdowns and
+   dialogs, which render outside .supplier-portal. Other layouts are unaffected. */
+.supplier-portal,
+body:has(.supplier-portal),
+body:has(.supplier-portal) :is(h1, h2, h3, h4, h5, h6) {
   font-family: 'Plus Jakarta Sans', sans-serif;
-}
-
-.supplier-portal h1,
-.supplier-portal h2,
-.supplier-portal h3 {
-  font-family: 'Instrument Serif', serif;
 }
 
 @custom-variant dark (&:is(.dark *));
@@ -194,4 +187,51 @@
   body {
     background: white !important;
   }
+}
+
+/* Vendor portal only: visible borders and ruled, aligned tables. Styling only.
+   body:has() also reaches dialogs, which render outside .supplier-portal. */
+body:has(.supplier-portal) :is(.bg-card, .border-slate-100, .border-slate-200, [class*="border-slate-200/"], .border-input, [role="dialog"]):not([class*="border-emerald"], [class*="border-red"], [class*="border-amber"], [class*="border-blue"]) {
+  border-color: #cbd5e1;
+}
+
+body:has(.supplier-portal) .rounded-lg.border:not(aside *, [class*="border-transparent"], [class*="border-white"], [class*="border-emerald"], [class*="border-red"], [class*="border-amber"], [class*="border-blue"]) {
+  border-color: #cbd5e1;
+}
+
+/* No outlines on the sidebar menu items; the selected one keeps its background highlight. */
+.supplier-portal aside nav * {
+  border-color: transparent;
+}
+
+body:has(.supplier-portal) table {
+  border-collapse: collapse;
+}
+
+body:has(.supplier-portal) table :is(th, td) {
+  border: 1px solid #cbd5e1;
+  padding: 0.5rem 0.75rem;
+}
+
+body:has(.supplier-portal) table thead th {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+}
+
+/* A table that already sits in a bordered box: don't draw the outer edge twice. */
+body:has(.supplier-portal) .border>div>table tr> :first-child {
+  border-left: 0;
+}
+
+body:has(.supplier-portal) .border>div>table tr> :last-child {
+  border-right: 0;
+}
+
+body:has(.supplier-portal) .border>div>table thead tr:first-child>* {
+  border-top: 0;
+}
+
+body:has(.supplier-portal) .border>div>table tbody tr:last-child>* {
+  border-bottom: 0;
 }
