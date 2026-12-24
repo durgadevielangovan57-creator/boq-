@@ -99,6 +99,7 @@ export default function SupplierMaterials() {
   });
 
   const [vendorCategories, setVendorCategories] = useState<string[]>([]);
+  const [supplierShopsLoaded, setSupplierShopsLoaded] = useState(false);
 
   useEffect(() => {
     loadMaterialTemplates();
@@ -136,13 +137,15 @@ export default function SupplierMaterials() {
       }
     } catch (error) {
       console.error("Error loading supplier shops:", error);
+    } finally {
+      setSupplierShopsLoaded(true);
     }
   };
 
   const loadMaterialTemplates = async () => {
     try {
       const token = localStorage.getItem("authToken");
-      const response = await fetch("/api/material-templates", {
+      const response = await fetch("/api/material-templates?lite=1", {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       const data = await response.json();
@@ -195,6 +198,11 @@ export default function SupplierMaterials() {
     }
   };
 
+  const allowedCategories = new Set(vendorCategories.map((c) => c.trim().toLowerCase()));
+  const visibleTemplates = user?.role === "supplier"
+    ? templates.filter((t) => allowedCategories.has((t.vendor_category || "").trim().toLowerCase()))
+    : templates;
+
   const handleSelectTemplate = (template: MaterialTemplate) => {
     setSelectedTemplate(template);
     setFormData({
@@ -211,7 +219,7 @@ export default function SupplierMaterials() {
       metaltype: "",
     });
     if (template.category) loadSubcategories(template.category);
-    
+
     setTimeout(() => {
       document.getElementById("material-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
@@ -292,7 +300,7 @@ export default function SupplierMaterials() {
                   <Package size={18} className="w-4.5 h-4.5" strokeWidth={2} />
                 </div>
                 <h2 className="text-lg font-bold text-slate-900">Available Templates</h2>
-                <Badge className="bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0 rounded-sm">{templates.length} Total</Badge>
+                <Badge className="bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0 rounded-sm">{visibleTemplates.length} Total</Badge>
               </div>
 
               <div className="space-y-3 mb-4">
@@ -328,13 +336,18 @@ export default function SupplierMaterials() {
                 </div>
               </div>
 
-              {loadingTemplates ? (
+              {loadingTemplates || (user?.role === "supplier" && !supplierShopsLoaded) ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
                 </div>
               ) : (
                 <div className="border border-slate-100 rounded-xl max-h-[400px] overflow-y-auto shadow-sm bg-white divide-y divide-slate-50">
-                  {templates
+                  {user?.role === "supplier" && visibleTemplates.length === 0 && (
+                    <p className="py-6 px-5 text-sm text-slate-500">
+                      No templates for your shop's categories. Ask the Purchase Team to check the Vendor Category on your shop.
+                    </p>
+                  )}
+                  {visibleTemplates
                     .filter(t => (t.name + ' ' + t.code + ' ' + (t.category || '')).toLowerCase().includes(templatesSearch.toLowerCase()))
                     .filter(t => !vendorCategoryFilter || t.vendor_category === vendorCategoryFilter)
                     .map((template) => (
@@ -343,10 +356,10 @@ export default function SupplierMaterials() {
                           <span className="font-semibold text-slate-900 text-sm truncate">{template.name}</span>
                           <span className="text-[11px] font-medium text-slate-400 flex-shrink-0">({template.code})</span>
                         </div>
-                        <Button 
-                          size="sm" 
+                        <Button
+                          size="sm"
                           className="h-7 px-3 rounded-md text-[11px] font-bold bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white border-none"
-                          variant="outline" 
+                          variant="outline"
                           onClick={(e) => { e.stopPropagation(); handleSelectTemplate(template); }}
                         >
                           Select

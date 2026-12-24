@@ -1,3 +1,4 @@
+import { VendorPasswordPanel, setVendorPassword } from "@/components/supplier/VendorPasswordPanel";
 import { useState, useEffect, useRef, useMemo, useDeferredValue } from "react";
 import { DebouncedInput } from "@/components/ui/DebouncedInput";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
@@ -251,6 +252,37 @@ const DebouncedDescription = ({ value, onCommit, placeholder, className }: { val
 // image, which made switching tabs feel like it hung.
 let masterTemplatesCache: any[] | null = null;
 const MASTER_PAGE_SIZE = 40;
+
+// A shop's vendor categories are stored as one comma-separated string.
+const splitVendorCategories = (value: unknown) =>
+  String(value || "").split(",").map((c) => c.trim()).filter(Boolean);
+
+function VendorCategoryChecklist({ value, options, onChange }: {
+  value: string;
+  options: { id: string; name: string }[];
+  onChange: (value: string) => void;
+}) {
+  const selected = splitVendorCategories(value);
+  // Keep saved names that are no longer in the master list, so they can be seen and unticked.
+  const names = Array.from(new Set([...options.map((o) => o.name), ...selected]));
+  const toggle = (name: string) =>
+    onChange((selected.includes(name) ? selected.filter((c) => c !== name) : [...selected, name]).join(", "));
+
+  return (
+    <div>
+      <div className="max-h-48 overflow-y-auto rounded-md border bg-background p-2 space-y-1">
+        {names.length === 0 && <p className="text-sm text-muted-foreground">No categories available</p>}
+        {names.map((name) => (
+          <label key={name} className="flex items-center gap-2 text-sm cursor-pointer">
+            <Checkbox checked={selected.includes(name)} onCheckedChange={() => toggle(name)} />
+            {name}
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground mt-1">{selected.length} selected</p>
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const { toast } = useToast();
@@ -1280,8 +1312,8 @@ export default function AdminDashboard() {
 
     // vendor category filter
     if (shopVendorCategoryFilter && shopVendorCategoryFilter !== 'all') {
-      const shopCat = (s.vendorCategory || s.vendor_category || "").toString().trim().toLowerCase();
-      if (shopCat !== shopVendorCategoryFilter.toLowerCase()) return false;
+      const shopCats = splitVendorCategories(s.vendorCategory || s.vendor_category).map((c) => c.toLowerCase());
+      if (!shopCats.includes(shopVendorCategoryFilter.toLowerCase())) return false;
     }
 
     return true;
@@ -1977,7 +2009,13 @@ export default function AdminDashboard() {
   const [bulkProposalMaterialRejectReason, setBulkProposalMaterialRejectReason] = useState("");
   const [isBulkProcessingProposalMaterials, setIsBulkProcessingProposalMaterials] = useState(false);
 
+  const [tempPassword, setTempPassword] = useState("");
+
   const handleAddShop = () => {
+    if (tempPassword && (tempPassword.length < 6 || !newShop.vendorEmail)) {
+      toast({ title: "Error", description: "A temporary password needs a vendor email and at least 6 characters", variant: "destructive" });
+      return;
+    }
     if (
       !newShop.name ||
       !newShop.phoneCountryCode ||
@@ -2014,11 +2052,16 @@ export default function AdminDashboard() {
         // Try to submit to server (requires auth). If it succeeds, use server id.
         let created: any = null;
         if (typeof submitShopForApproval === 'function') {
-          created = await submitShopForApproval({ ...newShop });
+          created = await submitShopForApproval({ ...newShop, vendor_category: newShop.vendorCategory } as any);
         } else {
           console.warn('[handleAddShop] submitShopForApproval missing from useData; falling back to local save');
         }
         if (created && created.id) {
+          if (tempPassword) {
+            const problem = await setVendorPassword(created.id, tempPassword);
+            if (problem) toast({ title: "Shop added, password not set", description: problem, variant: "destructive" });
+            setTempPassword("");
+          }
           const serverRequest = {
             id: created.id,
             shop: created,
@@ -2045,6 +2088,10 @@ export default function AdminDashboard() {
       } catch (err: any) {
         console.warn('submit shop failed', err);
         const msg = err?.message || String(err);
+        if (/^HTTP 409/.test(msg)) {
+          toast({ title: "Shop not added", description: msg.match(/"message":"((?:[^"\\]|\\.)*)"/)?.[1]?.replace(/\\"/g, '"') || msg, variant: "destructive" });
+          return;
+        }
         const newRequest = {
           id: Math.random().toString(),
           shop: { ...newShop },
@@ -2096,6 +2143,7 @@ export default function AdminDashboard() {
       rating: shop.rating || 5,
       new_location: shop.new_location || shop.newLocation || "",
       terms_and_conditions: shop.terms_and_conditions || shop.termsAndConditions || "",
+      vendorEmail: shop.vendor_email || shop.vendorEmail || "",
     });
     // No redirect - keep on dashboard for inline editing
   };
@@ -2111,11 +2159,14 @@ export default function AdminDashboard() {
       });
 
       if (!res.ok) {
-        throw new Error(`Update failed: ${res.status}`);
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.message || `Update failed: ${res.status}`);
       }
 
       // update local UI state
-      setLocalShops((prev: any[]) => prev.map((s: any) => (s.id === editingShopId ? { ...s, ...newShop } : s)));
+      setLocalShops((prev: any[]) => prev.map((s: any) => (s.id === editingShopId
+        ? { ...s, ...newShop, vendor_category: newShop.vendorCategory, vendor_email: newShop.vendorEmail || s.vendor_email }
+        : s)));
       toast({ title: 'Updated', description: 'Shop details updated' });
       setEditingShopId(null);
       setNewShop({
@@ -2132,7 +2183,7 @@ export default function AdminDashboard() {
       });
     } catch (err: any) {
       console.error('Update shop error:', err);
-      toast({ title: 'Error', description: 'Failed to update shop', variant: 'destructive' });
+      toast({ title: 'Error', description: err?.message || 'Failed to update shop', variant: 'destructive' });
     }
   };
 
@@ -3133,6 +3184,11 @@ export default function AdminDashboard() {
                                       <Input value={newShop.contactNumber || ''} onChange={(e) => setNewShop({ ...newShop, contactNumber: e.target.value })} placeholder="Phone Number" />
                                     </div>
                                     <div>
+                                      <Label className="text-xs font-semibold">Vendor Email (login)</Label>
+                                      <Input type="email" value={newShop.vendorEmail || ''} onChange={(e) => setNewShop({ ...newShop, vendorEmail: e.target.value })} placeholder="vendor@company.com" />
+                                    </div>
+                                    <VendorPasswordPanel shopId={shop.id} email={shop.vendor_email} />
+                                    <div>
                                       <Label className="text-xs font-semibold">GST No</Label>
                                       <Input value={newShop.gstNo || ''} onChange={(e) => setNewShop({ ...newShop, gstNo: e.target.value })} placeholder="GST No" />
                                     </div>
@@ -3142,16 +3198,11 @@ export default function AdminDashboard() {
                                     </div>
                                     <div>
                                       <Label className="text-xs font-semibold">Vendor Category</Label>
-                                      <Select value={newShop.vendorCategory || ''} onValueChange={(v) => setNewShop({ ...newShop, vendorCategory: v })}>
-                                        <SelectTrigger>
-                                          <SelectValue placeholder="Select Vendor Category" />
-                                        </SelectTrigger>
-                                        <SelectContent className="max-h-60 overflow-y-auto">
-                                          {vendorCategories.map((vc: any) => (
-                                            <SelectItem key={vc.id} value={vc.name}>{vc.name}</SelectItem>
-                                          ))}
-                                        </SelectContent>
-                                      </Select>
+                                      <VendorCategoryChecklist
+                                        value={newShop.vendorCategory || ''}
+                                        options={vendorCategories}
+                                        onChange={(v) => setNewShop({ ...newShop, vendorCategory: v })}
+                                      />
                                     </div>
                                   </div>
                                   <div className="flex gap-2 pt-2">
@@ -3179,6 +3230,15 @@ export default function AdminDashboard() {
                                         </div>
                                         <div className="text-xs text-muted-foreground mt-1 font-medium">
                                           {(shop.phone_country_code || shop.phoneCountryCode || shop.phonecountrycode || '+91')}{" "}{(shop.contact_number || shop.contactNumber || shop.contactnumber || shop.phone || shop.mobile)} • {shop.gst_no || shop.gstNo || shop.gstno || 'No GST'}
+                                        </div>
+                                        <div className="mt-2 max-w-md space-y-1">
+                                          <div className="text-xs">
+                                            <span className="font-semibold">Login email:</span>{" "}
+                                            <span className="select-all">{shop.vendor_email || shop.vendorEmail || "Not added yet (use Edit)"}</span>
+                                          </div>
+                                          {roleCanEditShops && (shop.vendor_email || shop.vendorEmail) && (
+                                            <VendorPasswordPanel shopId={shop.id} email={shop.vendor_email || shop.vendorEmail} />
+                                          )}
                                         </div>
                                       </div>
                                     </div>
@@ -4720,6 +4780,24 @@ export default function AdminDashboard() {
                       />
                     </div>
                     <div className="space-y-2">
+                      <Label>Vendor Email</Label>
+                      <Input
+                        type="email"
+                        value={newShop.vendorEmail || ""}
+                        onChange={(e) =>
+                          setNewShop({ ...newShop, vendorEmail: e.target.value })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">The vendor signs up with this email to access this shop.</p>
+                    </div>
+                    {!editingShopId && (
+                      <div className="space-y-2">
+                        <Label>Temporary password (optional)</Label>
+                        <Input value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} autoComplete="off" />
+                        <p className="text-xs text-muted-foreground">Creates the vendor login. They must change it at first login.</p>
+                      </div>
+                    )}
+                    <div className="space-y-2">
                       <Label>Address <span className="text-red-500">*</span></Label>
                       <Input
                         value={newShop.location}
@@ -4836,29 +4914,11 @@ export default function AdminDashboard() {
 
                     <div className="space-y-2">
                       <Label>Vendor Category (Optional)</Label>
-                      <Select
-                        value={newShop.vendorCategory}
-                        onValueChange={(value) =>
-                          setNewShop({ ...newShop, vendorCategory: value })
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select vendor category" />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-[200px] overflow-y-auto">
-                          {vendorCategories.length === 0 ? (
-                            <SelectItem value="none" disabled>
-                              No categories available
-                            </SelectItem>
-                          ) : (
-                            vendorCategories.map((cat: any) => (
-                              <SelectItem key={cat.id} value={cat.name}>
-                                {cat.name}
-                              </SelectItem>
-                            ))
-                          )}
-                        </SelectContent>
-                      </Select>
+                      <VendorCategoryChecklist
+                        value={newShop.vendorCategory || ""}
+                        options={vendorCategories}
+                        onChange={(v) => setNewShop({ ...newShop, vendorCategory: v })}
+                      />
                     </div>
 
                     <div className="space-y-2">

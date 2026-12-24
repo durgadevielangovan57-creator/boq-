@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ReceiptText, ArrowLeft, Save, Send } from "lucide-react";
+import { ReceiptText, ArrowLeft, Save, Send, Plus, Trash2 } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { VendorQuoteDialog } from "@/components/supplier/VendorQuoteDialog";
+import { STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 import "../tenders-glass.css";
@@ -141,6 +144,26 @@ export default function SupplierQuoteFill() {
     const [quotes, setQuotes] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [activeId, setActiveId] = useState<string | null>(null);
+    // Quotes the vendor creates and sends to the admin for approval
+    const { toast } = useToast();
+    const { user } = useAuth();
+    const canCreate = user?.role === "supplier";
+    const [myQuotes, setMyQuotes] = useState<any[]>([]);
+    const [dialog, setDialog] = useState<{ quote: any | null } | null>(null);
+
+    const loadMine = () => {
+        vqApi("/api/vendor-quotes")
+            .then((d) => setMyQuotes(d.quotes))
+            .catch((e) => toast({ title: "Couldn't load your quotes", description: e.message, variant: "destructive" }));
+    };
+    useEffect(() => { if (canCreate) loadMine(); }, [canCreate]);
+
+    const removeDraft = async (id: string) => {
+        if (!window.confirm("Delete this draft quote?")) return;
+        await vqApi(`/api/vendor-quotes/${id}`, "DELETE")
+            .catch((e) => toast({ title: "Couldn't delete", description: e.message, variant: "destructive" }));
+        loadMine();
+    };
 
     useEffect(() => {
         apiFetch("/api/fb/vendor/quotes").then((r) => r.json()).then((d) => setQuotes(d.quotes || [])).catch(() => { }).finally(() => setLoading(false));
@@ -149,10 +172,16 @@ export default function SupplierQuoteFill() {
     return (
         <SupplierLayout>
             <div className="p-6 space-y-6 tg-page">
-                <div>
-                    <h1 className="text-2xl font-bold flex items-center gap-2"><ReceiptText className="h-6 w-6" /> Quotes</h1>
-                    <p className="text-muted-foreground text-sm">Quotes sent to you — fill in your rates and submit.</p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h1 className="text-2xl font-bold flex items-center gap-2"><ReceiptText className="h-6 w-6" /> Quotes</h1>
+                        <p className="text-muted-foreground text-sm">Quotes sent to you — fill in your rates and submit.</p>
+                    </div>
+                    {canCreate && !activeId && (
+                        <Button onClick={() => setDialog({ quote: null })}><Plus className="h-4 w-4 mr-1" /> New Quote</Button>
+                    )}
                 </div>
+                <VendorQuoteDialog open={!!dialog} onOpenChange={(o) => { if (!o) setDialog(null); }} quote={dialog?.quote ?? null} onCreated={loadMine} />
 
                 {activeId ? (
                     <QuoteFillView quoteId={activeId} onBack={() => setActiveId(null)} />
@@ -171,19 +200,34 @@ export default function SupplierQuoteFill() {
                                 <TableBody>
                                     {loading ? (
                                         <TableRow><TableCell colSpan={4} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
-                                    ) : quotes.length === 0 ? (
+                                    ) : quotes.length === 0 && myQuotes.length === 0 ? (
                                         <TableRow><TableCell colSpan={4} className="text-center py-8 text-muted-foreground">No quotes yet.</TableCell></TableRow>
                                     ) : (
-                                        quotes.map((q) => (
-                                            <TableRow key={q.id}>
-                                                <TableCell className="font-medium">{q.quote_number}</TableCell>
-                                                <TableCell>{q.title}</TableCell>
-                                                <TableCell><Badge variant={q.my_status === "Submitted" ? "default" : "secondary"}>{q.my_status}</Badge></TableCell>
-                                                <TableCell className="text-right">
-                                                    <Button size="sm" onClick={() => setActiveId(q.id)}>{q.my_status === "Submitted" ? "View" : "Fill Rates"}</Button>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))
+                                        <>
+                                            {myQuotes.map((q) => (
+                                                <TableRow key={q.id}>
+                                                    <TableCell className="font-medium">{q.quote_number}</TableCell>
+                                                    <TableCell>{q.title}</TableCell>
+                                                    <TableCell><Badge variant={q.status === "draft" ? "secondary" : "default"}>{STATUS_LABEL[q.overall_status]}</Badge></TableCell>
+                                                    <TableCell className="text-right whitespace-nowrap">
+                                                        <Button size="sm" onClick={() => setDialog({ quote: q })}>{q.status === "draft" ? "Edit / Submit" : "View"}</Button>
+                                                        {q.status === "draft" && (
+                                                            <Button size="sm" variant="ghost" aria-label="Delete draft" onClick={() => removeDraft(q.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                                        )}
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                            {quotes.map((q) => (
+                                                <TableRow key={q.id}>
+                                                    <TableCell className="font-medium">{q.quote_number}</TableCell>
+                                                    <TableCell>{q.title}</TableCell>
+                                                    <TableCell><Badge variant={q.my_status === "Submitted" ? "default" : "secondary"}>{q.my_status}</Badge></TableCell>
+                                                    <TableCell className="text-right">
+                                                        <Button size="sm" onClick={() => setActiveId(q.id)}>{q.my_status === "Submitted" ? "View" : "Fill Rates"}</Button>
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </>
                                     )}
                                 </TableBody>
                             </Table>

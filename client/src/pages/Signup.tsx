@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { EMPTY_SHOP, VendorShopFields } from "@/components/supplier/VendorShopFields";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Building2, Users, Settings, ShoppingCart, User } from "lucide-react";
@@ -66,37 +66,38 @@ export default function Signup() {
   });
 
   const [confirmInfo, setConfirmInfo] = useState(false);
-  // Track if vendor was warned about existing shop
-  const [shopExistsWarning, setShopExistsWarning] = useState<string | null>(null);
-  const [isCheckingShop, setIsCheckingShop] = useState(false);
+  const [shop, setShop] = useState(EMPTY_SHOP);
+  // The shop (if any) that already carries the typed email.
+  const [linkedShop, setLinkedShop] = useState<{ name: string; city?: string } | null>(null);
+  const [accountExists, setAccountExists] = useState(false);
+  const isVendor = selectedRole === "supplier";
 
-  // When companyName changes (for vendor), check if shop already exists
-  const checkShopExists = async (name: string) => {
-    if (!name.trim() || selectedRole !== "supplier") {
-      setShopExistsWarning(null);
-      return;
-    }
-    setIsCheckingShop(true);
-    try {
-      const res = await fetch("/api/shops");
-      if (res.ok) {
-        const data = await res.json();
-        const shops: any[] = data.shops || [];
-        const match = shops.find(
-          (s: any) => (s.name || "").trim().toLowerCase() === name.trim().toLowerCase()
-        );
-        if (match) {
-          setShopExistsWarning(match.name);
-        } else {
-          setShopExistsWarning(null);
-        }
-      }
-    } catch (e) {
-      // Silently ignore network errors during check
-    } finally {
-      setIsCheckingShop(false);
-    }
-  };
+  useEffect(() => {
+    setLinkedShop(null);
+    setAccountExists(false);
+    const email = formData.email.trim();
+    if (!isVendor || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      fetch("/api/vendor-signup/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d) return;
+          setLinkedShop(d.shop);
+          setAccountExists(d.accountExists);
+        })
+        .catch(() => { });
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [formData.email, isVendor]);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,33 +131,17 @@ export default function Signup() {
     }
 
 
-    // ℹ️ SHOP EXISTS CHECK (informational only — don't block signup)
-    // If the shop already exists in DB (admin added it manually), the vendor still
-    // needs to create their account. After login, they won't need to add a new shop.
-    let shopAlreadyExists = false;
-    if (selectedRole === "supplier" && formData.companyName.trim()) {
-      try {
-        const res = await fetch("/api/shops");
-        if (res.ok) {
-          const data = await res.json();
-          const shops: any[] = data.shops || [];
-          const match = shops.find(
-            (s: any) =>
-              (s.name || "").trim().toLowerCase() ===
-              formData.companyName.trim().toLowerCase()
-          );
-          if (match) {
-            shopAlreadyExists = true;
-          }
-        }
-      } catch (e) {
-        // Ignore — allow signup to proceed
-      }
+    if (isVendor && !linkedShop && shop.categories.length === 0) {
+      toast({ title: "Error", description: "Select at least one vendor category", variant: "destructive" });
+      return;
+    }
+    if (isVendor && !linkedShop && !formData.mobileNumber.trim()) {
+      toast({ title: "Error", description: "Mobile number is required", variant: "destructive" });
+      return;
     }
 
-
     try {
-      await signup(
+      const result = await signup(
         formData.email,
         formData.password,
         selectedRole as any,
@@ -164,25 +149,19 @@ export default function Signup() {
         formData.mobileNumber,
         formData.department,
         formData.employeeCode,
-        formData.companyName,
-        formData.gstNumber,
-        formData.businessAddress,
-        selectedPlan.toLowerCase()
+        "",
+        "",
+        "",
+        selectedPlan.toLowerCase(),
+        isVendor && !linkedShop ? { ...shop, contactNumber: formData.mobileNumber } : undefined
       );
 
-      if (selectedRole === "supplier") {
-        if (shopAlreadyExists) {
-          // Shop is already in system — account created, but they don't need to add a new shop
-          toast({
-            title: "Account Created ✓",
-            description: `Your login account is ready! Your shop "${formData.companyName}" is already registered in the system. Please login and contact admin to link your account to the existing shop — do NOT add a new shop.`,
-          });
-        } else {
-          toast({
-            title: "Account Created",
-            description: "Your vendor account is ready. Please login.",
-          });
-        }
+      if (isVendor) {
+        toast(
+          result?.linkedShop
+            ? { title: "Account created", description: `You're linked to ${result.linkedShop}. Log in to continue.` }
+            : { title: "Registration submitted", description: "You can log in once your shop is approved." }
+        );
         setLocation("/");
         return;
       }
@@ -264,6 +243,11 @@ export default function Signup() {
                   />
                 </div>
 
+                {isVendor && (
+                  <p className="text-xs text-muted-foreground">
+                    If the Purchase Team already added your shop, use the email you gave them.
+                  </p>
+                )}
                 <Input
                   type="email"
                   placeholder="Email Address (Username)"
@@ -288,75 +272,40 @@ export default function Signup() {
                   selectedRole === "software_team" ||
                   selectedRole === "purchase_team" ||
                   selectedRole === "finance_team") && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <Input
-                      placeholder="Department"
-                      value={formData.department}
-                      onChange={(e) =>
-                        setFormData({ ...formData, department: e.target.value })
-                      }
-                    />
-                    <Input
-                      placeholder="Employee Code"
-                      value={formData.employeeCode}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          employeeCode: e.target.value,
-                        })
-                      }
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <Input
+                        placeholder="Department"
+                        value={formData.department}
+                        onChange={(e) =>
+                          setFormData({ ...formData, department: e.target.value })
+                        }
+                      />
+                      <Input
+                        placeholder="Employee Code"
+                        value={formData.employeeCode}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            employeeCode: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+
+                {isVendor && accountExists && (
+                  <p className="text-sm text-amber-800">
+                    This email already has an account. <a href="/" className="font-semibold underline">Log in</a> instead.
+                  </p>
+                )}
+                {isVendor && !accountExists && linkedShop && (
+                  <div className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                    <p className="font-semibold">{linkedShop.name}{linkedShop.city ? `, ${linkedShop.city}` : ""}</p>
+                    <p>Your shop is already registered. Set a password to access it.</p>
                   </div>
                 )}
-
-                {/* VENDOR ONLY */}
-                {selectedRole === "supplier" && (
-                  <>
-                    <div className="space-y-1">
-                      <Input
-                        placeholder="Company Name / Shop Name"
-                        value={formData.companyName}
-                        onChange={(e) => {
-                          setFormData({ ...formData, companyName: e.target.value });
-                          setShopExistsWarning(null);
-                        }}
-                        onBlur={(e) => checkShopExists(e.target.value)}
-                        className={shopExistsWarning ? "border-amber-400 focus:border-amber-500" : ""}
-                      />
-                      {isCheckingShop && (
-                        <p className="text-xs text-slate-500 animate-pulse">Checking if shop exists...</p>
-                      )}
-                      {shopExistsWarning && (
-                        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 space-y-1">
-                          <p className="text-xs font-semibold text-amber-800">⚠️ Shop Already in System</p>
-                          <p className="text-xs text-amber-700">
-                            A shop named <strong>"{shopExistsWarning}"</strong> is already registered by an admin.
-                          </p>
-                          <p className="text-xs text-amber-700">
-                            ✅ <strong>You can still sign up</strong> to create your login account.
-                            After logging in, <strong>do not add a new shop</strong> — contact the admin to link your account to the existing shop.
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                    <Input
-                      placeholder="GST Number"
-                      value={formData.gstNumber}
-                      onChange={(e) =>
-                        setFormData({ ...formData, gstNumber: e.target.value })
-                      }
-                    />
-                    <Textarea
-                      placeholder="Business Address"
-                      value={formData.businessAddress}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          businessAddress: e.target.value,
-                        })
-                      }
-                    />
-                  </>
+                {isVendor && !accountExists && !linkedShop && (
+                  <VendorShopFields shop={shop} onChange={setShop} />
                 )}
               </div>
 
@@ -406,7 +355,7 @@ export default function Signup() {
                 </div>
               </div>
 
-              <Button type="submit" className="w-full">
+              <Button type="submit" className="w-full" disabled={isVendor && accountExists}>
                 Create Account
               </Button>
 

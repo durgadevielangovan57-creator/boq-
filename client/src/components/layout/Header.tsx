@@ -5,7 +5,7 @@ import { useData } from "@/lib/store";
 import { queryClient } from "@/lib/queryClient";
 import { getPageRefresh } from "@/lib/pageRefresh";
 import { PageRefreshButton } from "@/components/PageRefreshButton";
-import apiFetch from "@/lib/api";
+import apiFetch, { ACTIVE_ACCOUNT_MODE_KEY } from "@/lib/api";
 import { PoNotificationsPanel, usePoNotifications } from "@/components/PoNotificationsPanel";
 import MaterialDecisionNotices, { useMaterialDecisions } from "@/components/MaterialDecisionNotices";
 
@@ -43,6 +43,7 @@ export function Header() {
   const [pendingProductCount, setPendingProductCount] = useState(0);
   const [pendingBomCount, setPendingBomCount] = useState(0);
   const [pendingBoqCount, setPendingBoqCount] = useState(0);
+  const [pendingQuoteCount, setPendingQuoteCount] = useState(0);
 
   // Dropdown state
   const [approvalsOpen, setApprovalsOpen] = useState(false);
@@ -229,6 +230,11 @@ export function Header() {
       })
       .catch(() => setPendingShopCount(0));
 
+    apiFetch("/api/vendor-quote-approvals/pending-count")
+      .then((r) => r.json())
+      .then((data) => setPendingQuoteCount(Number(data?.count) || 0))
+      .catch(() => setPendingQuoteCount(0));
+
     apiFetch("/api/material-submissions-pending-approval")
       .then((r) => r.json())
       .then((data) => {
@@ -393,6 +399,15 @@ export function Header() {
       href: "/admin/dashboard?tab=material-approvals",
       count: pendingMaterialCount,
       show: isVisible("material_approvals", (isAdminOrSoftware || isPurchaseTeam) && !isPreSales && !isContractor && !isProductManager),
+    },
+    {
+      id: "quote_approvals",
+      label: "Quote Approvals",
+      href: "/admin/quote-approvals",
+      count: pendingQuoteCount,
+      // Same visibility as Material Approvals; not for company (org) accounts
+      show: localStorage.getItem(ACTIVE_ACCOUNT_MODE_KEY) !== "org" &&
+        isVisible("material_approvals", (isAdminOrSoftware || isPurchaseTeam) && !isPreSales && !isContractor && !isProductManager),
     },
     {
       id: "po_approvals",

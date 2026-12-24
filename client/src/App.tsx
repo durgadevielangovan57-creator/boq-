@@ -54,6 +54,7 @@ import VendorTenders from "@/pages/supplier/Tenders";
 import ClientTenders from "@/pages/client/Tenders";
 import AdminFormBuilder from "@/pages/admin/FormBuilder";
 import SupplierQuoteFill from "@/pages/supplier/QuoteFill";
+import VendorQuoteApprovals from "@/pages/admin/VendorQuoteApprovals";
 
 
 
@@ -205,6 +206,7 @@ function Router() {
       <Route path="/admin/form-builder" component={AdminFormBuilder} />
       <Route path="/supplier/tenders" component={VendorTenders} />
       <Route path="/supplier/quotes" component={SupplierQuoteFill} />
+      <Route path="/admin/quote-approvals" component={VendorQuoteApprovals} />
       <Route path="/client/tenders" component={ClientTenders} />
       <Route path="/generate-po" component={GeneratePO} />
 

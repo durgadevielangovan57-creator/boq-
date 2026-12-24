@@ -8,6 +8,9 @@ interface Supplier {
   id: string;
   username: string;
   created_at: string;
+  full_name?: string;
+  mobile_number?: string;
+  shop?: Record<string, any> | null;
 }
 
 type SupplierUIStatus = "pending" | "accepted" | "rejected";
@@ -179,11 +182,10 @@ export default function SupplierApproval() {
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                className={`mt-4 rounded-xl border px-4 py-3 text-sm ${
-                  banner.type === "success"
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-rose-200 bg-rose-50 text-rose-800"
-                }`}
+                className={`mt-4 rounded-xl border px-4 py-3 text-sm ${banner.type === "success"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
               >
                 {banner.text}
               </motion.div>
@@ -231,6 +233,7 @@ export default function SupplierApproval() {
                           Requested on{" "}
                           {new Date(s.created_at).toLocaleDateString()}
                         </div>
+                        <ShopDetails supplier={s} />
                       </div>
 
                       <div className="flex gap-2">
@@ -259,6 +262,29 @@ export default function SupplierApproval() {
         </div>
       </div>
     </div>
+  );
+}
+
+function ShopDetails({ supplier }: { supplier: Supplier }) {
+  const shop = supplier.shop;
+  if (!shop) return <div className="text-sm text-slate-500 mt-1">No shop details submitted.</div>;
+  const rows = [
+    ["Shop", shop.name],
+    ["Contact", [supplier.full_name, shop.contactnumber || supplier.mobile_number].filter(Boolean).join(", ")],
+    ["Address", [shop.location, shop.city, shop.state, shop.pincode].filter(Boolean).join(", ")],
+    ["GST", shop.gstno],
+    ["Categories", shop.vendor_category],
+    ["Terms", shop.terms_and_conditions],
+  ].filter(([, value]) => value);
+  return (
+    <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-3 text-sm">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-slate-500">{label}</dt>
+          <dd className="text-slate-800 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

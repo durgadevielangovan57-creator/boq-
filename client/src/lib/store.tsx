@@ -25,7 +25,7 @@ export interface User {
   name?: string;
   email?: string;
 }
-export interface Shop { id: string; name: string; location?: string; phoneCountryCode?: string; contactNumber?: string; city?: string; state?: string; country?: string; pincode?: string; image?: string; rating?: number; categories?: string[]; gstNo?: string; vendorCategory?: string; ownerId?: string; disabled?: boolean; new_location?: string; terms_and_conditions?: string; }
+export interface Shop { id: string; name: string; location?: string; phoneCountryCode?: string; contactNumber?: string; city?: string; state?: string; country?: string; pincode?: string; image?: string; rating?: number; categories?: string[]; gstNo?: string; vendorCategory?: string; ownerId?: string; disabled?: boolean; new_location?: string; terms_and_conditions?: string; vendorEmail?: string; vendor_email?: string; }
 export interface Material { id: string; name: string; code: string; rate: number; shopId?: string; unit?: string; category?: string; brandName?: string; modelNumber?: string; subCategory?: string; product?: string; technicalSpecification?: string; dimensions?: string; finish?: string; metalType?: string; image?: string; attributes?: any; masterMaterialId?: string; disabled?: boolean; vendorCategory?: string; taxCodeType?: 'hsn' | 'sac'; taxCodeValue?: string; hsnCode?: string; sacCode?: string; created_at?: string; subcategory?: string; category_name?: string; subcategory_name?: string; vendor_category?: string; tax_code_type?: string; tax_code_value?: string; hsn_code?: string; sac_code?: string; shop_name?: string; shop_id?: string; updated_at?: string; is_project_pricing?: boolean; min_quantity?: number | null; max_quantity?: number | null; template_id?: string | null; technicalspecification?: string; }
 export interface Product { id: string; name: string; subcategory?: string; category?: string; subcategory_name?: string; category_name?: string; hsnCode?: string; sacCode?: string; image?: string; created_at?: string; created_by?: string }
 
@@ -522,6 +522,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const data = await postJSON('/shops', shop);
       return data?.shop || null;
     } catch (e: any) {
+      // A conflict (e.g. vendor email already used) must be shown, not queued for retry.
+      if (/^HTTP 409/.test(e?.message || "")) throw e;
       console.warn('[submitShopForApproval] server submit failed, enqueueing locally', e?.message || e);
       const req = { id: Math.random().toString(), shop };
       setPendingShops((p) => [req, ...p]);

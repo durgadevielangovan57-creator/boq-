@@ -1,3 +1,4 @@
+import { ChangeTemporaryPassword } from "@/components/supplier/ChangeTemporaryPassword";
 import React, {
   createContext,
   useContext,
@@ -96,8 +97,9 @@ interface AuthContextType {
     companyName?: string,
     gstNumber?: string,
     businessAddress?: string,
-    plan?: string
-  ) => Promise<void>;
+    plan?: string,
+    shop?: Record<string, unknown>
+  ) => Promise<{ linkedShop?: string | null } | void>;
   logout: () => void;
   refreshAuthUser: () => Promise<void>;
   isLoading: boolean;
@@ -262,6 +264,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [token]);
 
+  // Set when a vendor signs in with a temporary password.
+  const [tempLogin, setTempLogin] = useState<{ username: string; password: string } | null>(null);
+
   /* =========================
      LOGIN
      - NO ROLE FROM FRONTEND
@@ -283,6 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const err = await res.json();
           msg = err?.message || msg;
+          if (err?.mustChangePassword) setTempLogin({ username, password });
         } catch {
           // ignore JSON parse errors
         }
@@ -329,7 +335,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     companyName?: string,
     gstNumber?: string,
     businessAddress?: string,
-    plan?: string
+    plan?: string,
+    shop?: Record<string, unknown>
   ) => {
     setIsLoading(true);
     setError(null);
@@ -350,6 +357,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           gstNumber: gstNumber || "",
           businessAddress: businessAddress || "",
           plan,
+          shop,
         }),
       });
 
@@ -365,10 +373,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       // ✅ backend returns ONLY user (no token)
-      await res.json();
+      const data = await res.json();
 
       // ❌ DO NOT set user
       // ❌ DO NOT set token
+      return data;
     } catch (err: any) {
       setError(err?.message || "Signup failed");
       throw err;
@@ -410,6 +419,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      {tempLogin && <ChangeTemporaryPassword {...tempLogin} onClose={() => setTempLogin(null)} />}
     </AuthContext.Provider>
   );
 }

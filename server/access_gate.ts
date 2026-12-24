@@ -55,6 +55,10 @@ rule("POST", "/api/bulk-materials", A("manage_materials", "create"), A("bulk_upl
 rule("POST", "/api/material-submissions", A("manage_materials", "create"), A("material_approvals", "create"));
 rule("POST", "/api/material-submissions/:id/approve", A("material_approvals", "approve"));
 rule("POST", "/api/material-submissions/:id/reject", A("material_approvals", "approve"));
+rule("POST", "/api/vendor-quote-approvals/items/:id/approve", A("material_approvals", "approve"));
+rule("POST", "/api/vendor-quote-approvals/items/:id/reject", A("material_approvals", "approve"));
+rule("POST", "/api/vendor-quote-approvals/:id/approve-all", A("material_approvals", "approve"));
+rule("POST", "/api/vendor-quote-approvals/:id/reject-all", A("material_approvals", "approve"));
 rule("POST", "/api/quote-material-approvals/check-match", A("form_builder", "view"), A("manage_materials", "create"), A("material_approvals", "create"));
 rule("POST", "/api/quote-material-approvals/submit", A("form_builder", "edit"), A("manage_materials", "create"), A("material_approvals", "create"));
 rule("POST", "/api/admin/duplicates/materials/cleanup", A("manage_materials", "delete"));

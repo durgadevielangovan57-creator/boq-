@@ -14,7 +14,7 @@ import {
   MapPin,
   ShoppingBag,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 
 interface SupplierLayoutProps {
@@ -32,19 +32,44 @@ const navItems = [
   { label: "Manage Materials", icon: Package, path: "/supplier/materials" },
   { label: "Proposal", icon: FileText, path: "/proposal" },
   { label: "Sketch a Plan", icon: Hammer, path: "/sketch-plans" },
-  { label: "Manage Product", icon: Settings, path: "/admin/manage-product" },
+  // Hidden for now. Uncomment to show it again.
+  // { label: "Manage Product", icon: Settings, path: "/admin/manage-product" },
   { label: "Messages", icon: MessageSquare, path: "/supplier/support" },
 ];
 
+// Remembered per user so the name doesn't flash "My Shop" when switching pages.
+const shopCache: Record<string, { name: string; location: string }> = {};
+
 export function SupplierLayout({
   children,
-  shopName = "My Shop",
-  shopLocation = "",
+  shopName: pageShopName,
+  shopLocation: pageShopLocation,
   shopApproved = false,
 }: SupplierLayoutProps) {
   const [location, setLocation] = useLocation();
   const { user, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Some pages (Tenders, Quotes) don't pass the shop, so the sidebar looks it up itself.
+  const userId = String(user?.id ?? "");
+  const [ownShop, setOwnShop] = useState(shopCache[userId]);
+  useEffect(() => {
+    if (pageShopName || user?.role !== "supplier") return;
+    const token = localStorage.getItem("authToken");
+    fetch("/api/supplier/my-shops", { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const shops = data?.shops || [];
+        const shop = shops.find((s: any) => s.approved === true) || shops[0];
+        if (!shop) return;
+        shopCache[userId] = { name: shop.name, location: shop.location || "" };
+        setOwnShop(shopCache[userId]);
+      })
+      .catch(() => { });
+  }, [pageShopName, userId, user?.role]);
+
+  const shopName = pageShopName || ownShop?.name || "My Shop";
+  const shopLocation = pageShopLocation || ownShop?.location || "";
 
   const handleLogout = () => {
     logout();
@@ -66,11 +91,11 @@ export function SupplierLayout({
               {user?.role === "vendor" ? "Tender Portal" : "Vendor Portal"}
             </span>
           </div>
-          <h2 className="text-lg font-bold text-white leading-tight truncate tracking-tight mt-2">{shopName}</h2>
+          <h2 className="mt-2 text-base font-bold leading-snug text-white break-words" style={{ fontFamily: "inherit" }}>{shopName}</h2>
           {shopLocation && (
-            <div className="flex items-center gap-2 mt-1 opacity-60">
-              <div className="w-1 h-1 rounded-full bg-fuchsia-300" />
-              <p className="text-[10px] font-medium text-white/70 truncate uppercase tracking-wider">{shopLocation}</p>
+            <div className="mt-1 flex items-start gap-1.5">
+              <MapPin size={13} className="mt-0.5 flex-shrink-0 text-white/60" />
+              <p className="text-xs leading-relaxed text-white/70 line-clamp-2" title={shopLocation}>{shopLocation}</p>
             </div>
           )}
         </div>
@@ -88,18 +113,18 @@ export function SupplierLayout({
                 key={item.path}
                 onClick={() => navigate(item.path)}
                 className={`
-                w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium
+                w-full flex items-center gap-3 px-3 h-10 rounded-lg text-[13px] font-medium
                 transition-all duration-200 group relative
                 ${isActive
-                    ? "bg-white/20 backdrop-blur-md border border-white/25 text-white shadow-lg shadow-fuchsia-500/10"
-                    : "text-white/60 hover:bg-white/10 hover:text-white border border-transparent"
+                    ? "bg-white/20 border border-white/20 text-white"
+                    : "text-white/75 hover:bg-white/10 hover:text-white border border-transparent"
                   }
               `}
               >
                 <Icon
-                  size={16}
-                  strokeWidth={isActive ? 2 : 1.5}
-                  className={isActive ? "text-white" : "text-white/50 group-hover:text-white/80"}
+                  size={18}
+                  strokeWidth={1.75}
+                  className={`flex-shrink-0 ${isActive ? "text-white" : "text-white/60 group-hover:text-white"}`}
                 />
                 <span className="flex-1 text-left tracking-tight">{item.label}</span>
                 {isActive && (
@@ -114,9 +139,9 @@ export function SupplierLayout({
       <div className="px-3 py-4 border-t border-white/10">
         <button
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium text-white/50 hover:bg-rose-500/20 hover:text-rose-200 transition-all duration-200 group"
+          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium text-white/75 hover:bg-rose-500/20 hover:text-rose-200 transition-all duration-200 group"
         >
-          <LogOut size={16} strokeWidth={2} />
+          <LogOut size={18} strokeWidth={1.75} />
           <span>Sign Out</span>
         </button>
       </div>
