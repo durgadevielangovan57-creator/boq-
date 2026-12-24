@@ -263,16 +263,32 @@ function VendorCategoryChecklist({ value, options, onChange }: {
   onChange: (value: string) => void;
 }) {
   const selected = splitVendorCategories(value);
+  const [search, setSearch] = useState("");
   // Keep saved names that are no longer in the master list, so they can be seen and unticked.
   const names = Array.from(new Set([...options.map((o) => o.name), ...selected]));
   const toggle = (name: string) =>
     onChange((selected.includes(name) ? selected.filter((c) => c !== name) : [...selected, name]).join(", "));
 
+  const shown = names.filter((name) => name.toLowerCase().includes(search.trim().toLowerCase()));
+
   return (
     <div>
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-1 mb-2">
+          {selected.map((name) => (
+            <Badge key={name} variant="secondary" className="gap-1">
+              {name}
+              <button type="button" aria-label={`Remove ${name}`} onClick={() => toggle(name)}>
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
+      <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search vendor category..." className="h-9 mb-2" />
       <div className="max-h-48 overflow-y-auto rounded-md border bg-background p-2 space-y-1">
-        {names.length === 0 && <p className="text-sm text-muted-foreground">No categories available</p>}
-        {names.map((name) => (
+        {shown.length === 0 && <p className="text-sm text-muted-foreground">{names.length === 0 ? "No categories available" : "No matching category"}</p>}
+        {shown.map((name) => (
           <label key={name} className="flex items-center gap-2 text-sm cursor-pointer">
             <Checkbox checked={selected.includes(name)} onCheckedChange={() => toggle(name)} />
             {name}
@@ -2010,10 +2026,12 @@ export default function AdminDashboard() {
   const [isBulkProcessingProposalMaterials, setIsBulkProcessingProposalMaterials] = useState(false);
 
   const [tempPassword, setTempPassword] = useState("");
+  // Password typed in the shop edit form (null = not touched)
+  const [editPassword, setEditPassword] = useState<string | null>(null);
 
   const handleAddShop = () => {
     if (tempPassword && (tempPassword.length < 6 || !newShop.vendorEmail)) {
-      toast({ title: "Error", description: "A temporary password needs a vendor email and at least 6 characters", variant: "destructive" });
+      toast({ title: "Error", description: "A password needs a vendor email and at least 6 characters", variant: "destructive" });
       return;
     }
     if (
@@ -2057,9 +2075,9 @@ export default function AdminDashboard() {
           console.warn('[handleAddShop] submitShopForApproval missing from useData; falling back to local save');
         }
         if (created && created.id) {
-          if (tempPassword) {
-            const problem = await setVendorPassword(created.id, tempPassword);
-            if (problem) toast({ title: "Shop added, password not set", description: problem, variant: "destructive" });
+          if (tempPassword || newShop.vendorEmail) {
+            const problem = await setVendorPassword(created.id, tempPassword, newShop.vendorEmail);
+            if (problem) toast({ title: "Shop added, vendor login not saved", description: problem, variant: "destructive" });
             setTempPassword("");
           }
           const serverRequest = {
@@ -2128,6 +2146,7 @@ export default function AdminDashboard() {
 
   const handleEditShop = (shop: any) => {
     setEditingShopId(shop.id);
+    setEditPassword(null);
     setNewShop({
       name: shop.name || "",
       location: shop.location || "",
@@ -2150,6 +2169,10 @@ export default function AdminDashboard() {
 
   const handleUpdateShop = async () => {
     if (!editingShopId) return;
+    if (editPassword && (editPassword.length < 6 || !newShop.vendorEmail)) {
+      toast({ title: 'Error', description: 'A password needs a vendor email and at least 6 characters', variant: 'destructive' });
+      return;
+    }
     try {
       // Use PUT for updates as expected by backend
       const res = await apiFetch(`/api/shops/${editingShopId}`, {
@@ -2161,6 +2184,14 @@ export default function AdminDashboard() {
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.message || `Update failed: ${res.status}`);
+      }
+
+      // save the vendor login email and password
+      const oldShop: any = localShops.find((s: any) => s.id === editingShopId);
+      const emailChanged = !!newShop.vendorEmail && newShop.vendorEmail !== (oldShop?.vendor_email || oldShop?.vendorEmail);
+      if (editPassword || emailChanged) {
+        const problem = await setVendorPassword(editingShopId, editPassword || "", newShop.vendorEmail);
+        if (problem) throw new Error(`Shop details saved, but the vendor login was not: ${problem}`);
       }
 
       // update local UI state
@@ -3160,154 +3191,157 @@ export default function AdminDashboard() {
                         ) : (
                           filteredShops.map((shop: any) => (
                             <div key={shop.id} className="p-3 border-b hover:bg-muted/30 transition-colors">
-                              {editingShopId === shop.id ? (
-                                <div className="space-y-4 p-2 bg-muted/20 rounded-lg">
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div>
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-start gap-3">
+                                    <button
+                                      onClick={() => setExpandedShops(prev => prev.includes(shop.id) ? prev.filter(id => id !== shop.id) : [...prev, shop.id])}
+                                      aria-label={expandedShops.includes(shop.id) ? 'Collapse materials' : 'Expand materials'}
+                                      className="p-1 mt-1"
+                                    >
+                                      {expandedShops.includes(shop.id) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                    </button>
                                     <div>
-                                      <Label className="text-xs font-semibold">Shop Name</Label>
-                                      <Input value={newShop.name || ''} onChange={(e) => setNewShop({ ...newShop, name: e.target.value })} placeholder="Shop Name" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Address</Label>
-                                      <Input value={newShop.location || ''} onChange={(e) => setNewShop({ ...newShop, location: e.target.value })} placeholder="Address" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Location</Label>
-                                      <Input value={newShop.new_location || ''} onChange={(e) => setNewShop({ ...newShop, new_location: e.target.value })} placeholder="Location" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">City</Label>
-                                      <Input value={newShop.city || ''} onChange={(e) => setNewShop({ ...newShop, city: e.target.value })} placeholder="City" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Contact Number</Label>
-                                      <Input value={newShop.contactNumber || ''} onChange={(e) => setNewShop({ ...newShop, contactNumber: e.target.value })} placeholder="Phone Number" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Vendor Email (login)</Label>
-                                      <Input type="email" value={newShop.vendorEmail || ''} onChange={(e) => setNewShop({ ...newShop, vendorEmail: e.target.value })} placeholder="vendor@company.com" />
-                                    </div>
-                                    <VendorPasswordPanel shopId={shop.id} email={shop.vendor_email} />
-                                    <div>
-                                      <Label className="text-xs font-semibold">GST No</Label>
-                                      <Input value={newShop.gstNo || ''} onChange={(e) => setNewShop({ ...newShop, gstNo: e.target.value })} placeholder="GST No" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Terms and Conditions</Label>
-                                      <Input value={newShop.terms_and_conditions || ''} onChange={(e) => setNewShop({ ...newShop, terms_and_conditions: e.target.value })} placeholder="Terms and Conditions" />
-                                    </div>
-                                    <div>
-                                      <Label className="text-xs font-semibold">Vendor Category</Label>
-                                      <VendorCategoryChecklist
-                                        value={newShop.vendorCategory || ''}
-                                        options={vendorCategories}
-                                        onChange={(v) => setNewShop({ ...newShop, vendorCategory: v })}
-                                      />
-                                    </div>
-                                  </div>
-                                  <div className="flex gap-2 pt-2">
-                                    <Button size="sm" onClick={handleUpdateShop}>Save Changes</Button>
-                                    <Button size="sm" variant="ghost" onClick={() => { setEditingShopId(null); setNewShop({ name: '', location: '', city: '', phoneCountryCode: '+91', state: '', country: '', pincode: '', gstNo: '' }); }}>Cancel</Button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div>
-                                  <div className="flex items-center justify-between">
-                                    <div className="flex items-start gap-3">
-                                      <button
-                                        onClick={() => setExpandedShops(prev => prev.includes(shop.id) ? prev.filter(id => id !== shop.id) : [...prev, shop.id])}
-                                        aria-label={expandedShops.includes(shop.id) ? 'Collapse materials' : 'Expand materials'}
-                                        className="p-1 mt-1"
-                                      >
-                                        {expandedShops.includes(shop.id) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                                      </button>
-                                      <div>
-                                        <div className="font-bold text-lg text-foreground">{shop.name}</div>
-                                        <div className="text-sm text-foreground/80">
-                                          {shop.location}, {shop.city}
-                                          {shop.new_location && <div className="text-xs text-muted-foreground mt-0.5 italic">Alt Location: {shop.new_location}</div>}
-                                          {shop.terms_and_conditions && <div className="text-xs text-blue-600 mt-0.5 line-clamp-1">T&C: {shop.terms_and_conditions}</div>}
-                                        </div>
-                                        <div className="text-xs text-muted-foreground mt-1 font-medium">
-                                          {(shop.phone_country_code || shop.phoneCountryCode || shop.phonecountrycode || '+91')}{" "}{(shop.contact_number || shop.contactNumber || shop.contactnumber || shop.phone || shop.mobile)} • {shop.gst_no || shop.gstNo || shop.gstno || 'No GST'}
-                                        </div>
-                                        <div className="mt-2 max-w-md space-y-1">
-                                          <div className="text-xs">
-                                            <span className="font-semibold">Login email:</span>{" "}
-                                            <span className="select-all">{shop.vendor_email || shop.vendorEmail || "Not added yet (use Edit)"}</span>
-                                          </div>
-                                          {roleCanEditShops && (shop.vendor_email || shop.vendorEmail) && (
-                                            <VendorPasswordPanel shopId={shop.id} email={shop.vendor_email || shop.vendorEmail} />
-                                          )}
+                                      <div className="font-bold text-lg text-foreground">{shop.name}</div>
+                                      <div className="text-sm text-foreground/80">
+                                        {shop.location}, {shop.city}
+                                        {shop.new_location && <div className="text-xs text-muted-foreground mt-0.5 italic">Alt Location: {shop.new_location}</div>}
+                                        {shop.terms_and_conditions && <div className="text-xs text-blue-600 mt-0.5 line-clamp-1">T&C: {shop.terms_and_conditions}</div>}
+                                      </div>
+                                      <div className="text-xs text-muted-foreground mt-1 font-medium">
+                                        {(shop.phone_country_code || shop.phoneCountryCode || shop.phonecountrycode || '+91')}{" "}{(shop.contact_number || shop.contactNumber || shop.contactnumber || shop.phone || shop.mobile)} • {shop.gst_no || shop.gstNo || shop.gstno || 'No GST'}
+                                      </div>
+                                      <div className="mt-2 max-w-md space-y-1">
+                                        <div className="text-xs">
+                                          <span className="font-semibold">Login email:</span>{" "}
+                                          <span className="select-all">{shop.vendor_email || shop.vendorEmail || "Not added yet (use Edit)"}</span>
                                         </div>
                                       </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="text-green-700 hover:text-green-800 hover:bg-green-50"
-                                        title={`Download ${shop.name || "shop"}'s materials as Excel`}
-                                        onClick={(e) => { e.stopPropagation(); handleExportShopMaterials(shop); }}
-                                      >
-                                        <FileDown className="h-4 w-4" />
-                                      </Button>
-                                      {(canEditDelete || user?.role === "pre_sales") && (
-                                        <>
-                                          {roleCanEditShops && <Button size="sm" variant="outline" onClick={() => handleEditShop(shop)}>Edit</Button>}
-                                          {canEditDelete && (
-                                            <>
-                                              {roleCanEditShops && (
-                                                <Button size="sm" variant="ghost" onClick={() => setLocalShops((prev: any[]) => prev.map((s: any) => s.id === shop.id ? { ...s, disabled: !s.disabled } : s))}>
-                                                  {shop.disabled ? 'Enable' : 'Disable'}
-                                                </Button>
-                                              )}
-                                              {roleCanDeleteShops && (
-                                                <Button
-                                                  variant="ghost"
-                                                  size="icon"
-                                                  className="text-destructive"
-                                                  onClick={() => {
-                                                    setGenericDelete({ isOpen: true, id: shop.id, name: shop.name, type: 'shop' });
-                                                  }}
-                                                >
-                                                  <Trash2 className="h-4 w-4" />
-                                                </Button>
-                                              )}
-                                            </>
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
                                   </div>
-
-                                  {expandedShops.includes(shop.id) && (
-                                    <div className="mt-2 pl-10">
-                                      {localMaterials.filter((m: any) => String(m.shopId) === String(shop.id)).length === 0 ? (
-                                        <div className="text-sm text-muted-foreground">No materials for this shop</div>
-                                      ) : (
-                                        localMaterials
-                                          .filter((m: any) => String(m.shopId) === String(shop.id))
-                                          .map((mat: any) => (
-                                            <div key={mat.id} className="py-1">
-                                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                                                <div className="text-sm font-medium">{mat.name}</div>
-                                                <div className="text-sm">₹{Number(mat.rate || 0).toLocaleString()}</div>
-                                              </div>
-                                              <div className="text-[10px] sm:text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1">
-                                                <span className="font-bold text-slate-700 bg-slate-100 px-1 rounded uppercase tracking-tighter text-[9px]">{mat.code || 'No code'}</span>
-                                                <span className="text-slate-800 font-medium">Brand:</span><span className="text-blue-600 font-semibold">{mat.brandName || mat.brand || mat.brandname || '-'}</span>
-                                                <span className="text-slate-300">•</span>
-                                                <span className="text-slate-800 font-medium">Unit:</span><span className="text-blue-600 font-semibold">{mat.unit || '-'}</span>
-                                                <span className="text-slate-300">•</span>
-                                                <span className="text-slate-800 font-medium">Model:</span><span className="text-blue-600 font-semibold">{mat.modelNumber || mat.model || '-'}</span>
-                                              </div>
-                                            </div>
-                                          ))
-                                      )}
-                                    </div>
-                                  )}
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="text-green-700 hover:text-green-800 hover:bg-green-50"
+                                      title={`Download ${shop.name || "shop"}'s materials as Excel`}
+                                      onClick={(e) => { e.stopPropagation(); handleExportShopMaterials(shop); }}
+                                    >
+                                      <FileDown className="h-4 w-4" />
+                                    </Button>
+                                    {(canEditDelete || user?.role === "pre_sales") && (
+                                      <>
+                                        {roleCanEditShops && <Button size="sm" variant="outline" onClick={() => handleEditShop(shop)}>Edit</Button>}
+                                        {canEditDelete && (
+                                          <>
+                                            {roleCanEditShops && (
+                                              <Button size="sm" variant="ghost" onClick={() => setLocalShops((prev: any[]) => prev.map((s: any) => s.id === shop.id ? { ...s, disabled: !s.disabled } : s))}>
+                                                {shop.disabled ? 'Enable' : 'Disable'}
+                                              </Button>
+                                            )}
+                                            {roleCanDeleteShops && (
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="text-destructive"
+                                                onClick={() => {
+                                                  setGenericDelete({ isOpen: true, id: shop.id, name: shop.name, type: 'shop' });
+                                                }}
+                                              >
+                                                <Trash2 className="h-4 w-4" />
+                                              </Button>
+                                            )}
+                                          </>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
+
+                                {expandedShops.includes(shop.id) && (
+                                  <div className="mt-2 pl-10">
+                                    {localMaterials.filter((m: any) => String(m.shopId) === String(shop.id)).length === 0 ? (
+                                      <div className="text-sm text-muted-foreground">No materials for this shop</div>
+                                    ) : (
+                                      localMaterials
+                                        .filter((m: any) => String(m.shopId) === String(shop.id))
+                                        .map((mat: any) => (
+                                          <div key={mat.id} className="py-1">
+                                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                              <div className="text-sm font-medium">{mat.name}</div>
+                                              <div className="text-sm">₹{Number(mat.rate || 0).toLocaleString()}</div>
+                                            </div>
+                                            <div className="text-[10px] sm:text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1">
+                                              <span className="font-bold text-slate-700 bg-slate-100 px-1 rounded uppercase tracking-tighter text-[9px]">{mat.code || 'No code'}</span>
+                                              <span className="text-slate-800 font-medium">Brand:</span><span className="text-blue-600 font-semibold">{mat.brandName || mat.brand || mat.brandname || '-'}</span>
+                                              <span className="text-slate-300">•</span>
+                                              <span className="text-slate-800 font-medium">Unit:</span><span className="text-blue-600 font-semibold">{mat.unit || '-'}</span>
+                                              <span className="text-slate-300">•</span>
+                                              <span className="text-slate-800 font-medium">Model:</span><span className="text-blue-600 font-semibold">{mat.modelNumber || mat.model || '-'}</span>
+                                            </div>
+                                          </div>
+                                        ))
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              {editingShopId === shop.id && (
+                                <Dialog open onOpenChange={(open) => { if (!open) (() => { setEditingShopId(null); setNewShop({ name: '', location: '', city: '', phoneCountryCode: '+91', state: '', country: '', pincode: '', gstNo: '' }); })(); }}>
+                                  <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
+                                    <DialogHeader>
+                                      <DialogTitle>Edit Shop - {shop.name}</DialogTitle>
+                                    </DialogHeader>
+                                    <div className="space-y-4">
+                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                          <Label className="text-xs font-semibold">Shop Name</Label>
+                                          <Input value={newShop.name || ''} onChange={(e) => setNewShop({ ...newShop, name: e.target.value })} placeholder="Shop Name" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Address</Label>
+                                          <Input value={newShop.location || ''} onChange={(e) => setNewShop({ ...newShop, location: e.target.value })} placeholder="Address" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Location</Label>
+                                          <Input value={newShop.new_location || ''} onChange={(e) => setNewShop({ ...newShop, new_location: e.target.value })} placeholder="Location" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">City</Label>
+                                          <Input value={newShop.city || ''} onChange={(e) => setNewShop({ ...newShop, city: e.target.value })} placeholder="City" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Contact Number</Label>
+                                          <Input value={newShop.contactNumber || ''} onChange={(e) => setNewShop({ ...newShop, contactNumber: e.target.value })} placeholder="Phone Number" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Vendor Email (login)</Label>
+                                          <Input type="email" value={newShop.vendorEmail || ''} onChange={(e) => setNewShop({ ...newShop, vendorEmail: e.target.value })} placeholder="vendor@company.com" />
+                                        </div>
+                                        <VendorPasswordPanel shopId={shop.id} email={shop.vendor_email} value={editPassword} onChange={setEditPassword} />
+                                        <div>
+                                          <Label className="text-xs font-semibold">GST No</Label>
+                                          <Input value={newShop.gstNo || ''} onChange={(e) => setNewShop({ ...newShop, gstNo: e.target.value })} placeholder="GST No" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Terms and Conditions</Label>
+                                          <Input value={newShop.terms_and_conditions || ''} onChange={(e) => setNewShop({ ...newShop, terms_and_conditions: e.target.value })} placeholder="Terms and Conditions" />
+                                        </div>
+                                        <div>
+                                          <Label className="text-xs font-semibold">Vendor Category</Label>
+                                          <VendorCategoryChecklist
+                                            value={newShop.vendorCategory || ''}
+                                            options={vendorCategories}
+                                            onChange={(v) => setNewShop({ ...newShop, vendorCategory: v })}
+                                          />
+                                        </div>
+                                      </div>
+                                      <div className="flex justify-end gap-2 pt-3 pb-2 border-t sticky -bottom-6 bg-background">
+                                        <Button size="sm" onClick={handleUpdateShop}>Save Changes</Button>
+                                        <Button size="sm" variant="ghost" onClick={() => { setEditingShopId(null); setNewShop({ name: '', location: '', city: '', phoneCountryCode: '+91', state: '', country: '', pincode: '', gstNo: '' }); }}>Cancel</Button>
+                                      </div>
+                                    </div>
+                                  </DialogContent>
+                                </Dialog>
                               )}
                             </div>
                           ))
@@ -4792,9 +4826,9 @@ export default function AdminDashboard() {
                     </div>
                     {!editingShopId && (
                       <div className="space-y-2">
-                        <Label>Temporary password (optional)</Label>
+                        <Label>Password (optional)</Label>
                         <Input value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} autoComplete="off" />
-                        <p className="text-xs text-muted-foreground">Creates the vendor login. They must change it at first login.</p>
+                        <p className="text-xs text-muted-foreground">Creates the vendor login with this password.</p>
                       </div>
                     )}
                     <div className="space-y-2">

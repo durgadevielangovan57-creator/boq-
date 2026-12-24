@@ -300,6 +300,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const userObj: User = data.user;
       const authToken: string = data.token;
 
+      // Store the token before setUser: data loads start as soon as the user is set.
+      setAuthToken(authToken);
+      localStorage.setItem("authToken", authToken);
       setUser(userObj);
       setToken(authToken);
       try {

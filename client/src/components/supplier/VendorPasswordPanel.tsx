@@ -5,24 +5,30 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 
-/** Returns an error message, or null when the password was set. */
-export async function setVendorPassword(shopId: string, password: string): Promise<string | null> {
+/** Saves the password (and vendor email, if given). Returns an error message, or null on success. */
+export async function setVendorPassword(shopId: string, password: string, email?: string): Promise<string | null> {
     const res = await apiFetch(`/api/shops/${shopId}/vendor-password`, {
         method: "POST",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, email }),
     });
     if (res.ok) return null;
     const data = await res.json().catch(() => null);
-    return data?.message || "Could not set the password";
+    return data?.message || "Could not save the password";
 }
 
-export function VendorPasswordPanel({ shopId, email }: { shopId: string; email?: string }) {
+type Props = {
+    shopId: string;
+    email?: string;
+    // Edit form: the parent holds what was typed and saves it with "Save Changes".
+    value?: string | null;
+    onChange?: (password: string) => void;
+};
+
+export function VendorPasswordPanel({ shopId, email, value, onChange }: Props) {
     const { toast } = useToast();
-    const [info, setInfo] = useState<{ status: string; changedAt: string | null } | null>(null);
-    const [password, setPassword] = useState("");
-    // Kept on screen only until the page is reloaded; the server stores a one-way hash.
-    const [justSet, setJustSet] = useState("");
-    // The shop list can be long, so each row asks for its status only once it is on screen.
+    const [info, setInfo] = useState<{ password: string } | null>(null);
+    const [typed, setTyped] = useState<string | null>(null);
+    // The shop list can be long, so each row asks for its password only once it is on screen.
     const box = useRef<HTMLDivElement>(null);
     const [seen, setSeen] = useState(false);
     useEffect(() => {
@@ -35,46 +41,42 @@ export function VendorPasswordPanel({ shopId, email }: { shopId: string; email?:
     const load = () =>
         apiFetch(`/api/shops/${shopId}/vendor-password`)
             .then((r) => (r.ok ? r.json() : null))
-            .then(setInfo)
+            .then((data) => { setInfo(data); setTyped(null); })
             .catch(() => setInfo(null));
 
     useEffect(() => {
         if (seen) load();
     }, [seen, shopId, email]);
 
-    if (!info) return <div ref={box} className="min-h-4" />;
-    const status =
-        info.status === "temporary" ? "Temporary password, not yet changed"
-            : info.status === "none" ? "No vendor login yet"
-                : info.changedAt ? `Changed by vendor on ${new Date(info.changedAt).toLocaleDateString()}`
-                    : "Set by vendor";
+    // In the edit form the field is always shown, so a new vendor can be given a password too.
+    if (!info && !onChange) return <div ref={box} className="min-h-4" />;
+
+    const stored = info?.password || "";
+    const current = (onChange ? value : typed) ?? stored;
 
     const save = async () => {
-        const problem = await setVendorPassword(shopId, password);
+        const problem = await setVendorPassword(shopId, current);
         toast(problem
             ? { title: "Error", description: problem, variant: "destructive" }
-            : { title: "Temporary password set", description: "Share it with the vendor." });
-        if (!problem) {
-            setJustSet(password);
-            setPassword("");
-            load();
-        }
+            : { title: "Password saved", description: "The vendor can log in with this password." });
+        if (!problem) load();
     };
 
     return (
-        <div>
-            <Label className="text-xs font-semibold">Password status: {status}</Label>
+        <div ref={box}>
+            <Label className="text-xs font-semibold">Password</Label>
             <div className="flex gap-2">
-                <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New temporary password" autoComplete="off" />
-                <Button size="sm" variant="outline" onClick={save} disabled={password.length < 6}>Set password</Button>
+                <Input
+                    value={current}
+                    onChange={(e) => (onChange ?? setTyped)(e.target.value)}
+                    placeholder={info && !stored ? "Not saved yet - type a password" : "Password"}
+                    autoComplete="off"
+                />
+                {!onChange && (
+                    <Button size="sm" variant="outline" onClick={save} disabled={current.length < 6 || current === stored}>Save password</Button>
+                )}
             </div>
-            {justSet && (
-                <p className="text-sm mt-1">
-                    Password you just set: <span className="font-mono font-semibold select-all">{justSet}</span>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(justSet)}>Copy</Button>
-                </p>
-            )}
-            <p className="text-xs text-muted-foreground">Save a new vendor email before setting a password.</p>
+            {onChange && <p className="text-xs text-muted-foreground">Saved when you click Save Changes (at least 6 characters).</p>}
         </div>
     );
 }

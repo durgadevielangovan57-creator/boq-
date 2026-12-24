@@ -1,4 +1,10 @@
 import type { Express, Request, Response } from "express";
+import {
+  registerVendorOnboardingRoutes, normalizeEmail, findUserByEmail, findShopByVendorEmail,
+  vendorEmailProblem, linkVendorToShop, setShopVendorEmail, approveShopsOfVendor,
+  settleVendorForShop, newShopProblem, findDuplicateShop, insertVendorShop,
+  canSeeVendorEmail, shopForViewer, mustChangePassword, markPasswordChanged,
+} from "./vendor_onboarding";
 import fs from "fs";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
@@ -34,6 +40,7 @@ import { registerMaterialSamePriceRoutes } from "./material_same_price_requests"
 import { registerMaterialEditRequestRoutes } from "./material_edit_requests";
 import { registerPoMaterialChangeRequestRoutes, submitPoMaterialChangeRequests } from "./po_material_change_requests";
 import { registerQuoteMaterialApprovalRoutes } from "./quote_material_approval_routes";
+import { registerVendorQuoteRoutes } from "./vendor_quote_routes";
 import { registerVendorRateRequestRoutes } from "./vendor_rate_requests";
 import { registerZohoBooksRoutes } from "./zoho_routes";
 import { registerZohoInvoiceRoutes } from "./zoho_invoice_routes";
@@ -129,6 +136,8 @@ export async function registerRoutes(
   await registerPoMaterialChangeRequestRoutes(app);
   // Quote -> Materials Rate & New Material Approval (isolated, additive; reuses material_submissions)
   await registerQuoteMaterialApprovalRoutes(app);
+  // Vendor-created quotes -> Quote Approvals (isolated, additive; own tables)
+  await registerVendorQuoteRoutes(app);
   // Vendor-wise rate update via shareable link (isolated, additive; proposals only, rates change only on internal approval)
   await registerVendorRateRequestRoutes(app);
   await registerZohoBooksRoutes(app);
@@ -2019,6 +2028,8 @@ export async function registerRoutes(
 
   // ====== PUBLIC AUTH ROUTES ======
 
+  await registerVendorOnboardingRoutes(app);
+
   // POST /api/auth/signup - Register a new user
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
     try {
@@ -2050,6 +2061,68 @@ export async function registerRoutes(
 
       if (!role) {
         res.status(400).json({ message: "Role is required" });
+        return;
+      }
+
+      // Vendors: either claim the shop that carries their email (no approval), or
+      // send one form with the shop details for a single approval.
+      if (role === "supplier") {
+        const email = normalizeEmail(username);
+        if (await findUserByEmail(email)) {
+          res.status(409).json({ message: "An account with this email already exists. Please log in." });
+          return;
+        }
+        const invited = await findShopByVendorEmail(email);
+        const claim = invited && invited.owner_role !== "supplier" ? invited : null;
+        if (invited && !claim) {
+          res.status(409).json({ message: "This shop already has a vendor login. Contact the Purchase Team." });
+          return;
+        }
+        const shop = req.body.shop;
+        if (!claim) {
+          const problem = newShopProblem(shop);
+          if (problem) {
+            res.status(400).json({ message: problem });
+            return;
+          }
+          const duplicate = await findDuplicateShop(shop);
+          if (duplicate) {
+            res.status(409).json({
+              message: `"${duplicate.name}" is already registered. Ask the Purchase Team to add ${email} to that shop, then sign up again.`,
+            });
+            return;
+          }
+        }
+
+        const vendor = await storage.createUser({
+          username: email,
+          password,
+          role,
+          fullName,
+          mobileNumber,
+          companyName: claim ? claim.name : String(shop.name).trim(),
+          gstNumber: claim ? null : shop.gstNo || null,
+          businessAddress: claim ? claim.location : shop.location,
+        });
+        try {
+          if (claim) {
+            await linkVendorToShop(vendor.id, email);
+          } else {
+            await query("UPDATE users SET approved = 'pending' WHERE id = $1", [vendor.id]);
+            await insertVendorShop(vendor.id, email, shop);
+          }
+        } catch (err) {
+          // Never leave a login behind without its shop.
+          await query("DELETE FROM users WHERE id = $1", [vendor.id]);
+          throw err;
+        }
+
+        const { password: _pw, ...safeVendor } = vendor;
+        res.status(201).json({
+          message: claim ? "Account created and linked to your shop" : "Registration submitted for approval",
+          linkedShop: claim ? claim.name : null,
+          user: { ...safeVendor, approved: claim ? "approved" : "pending" },
+        });
         return;
       }
 
@@ -2148,7 +2221,9 @@ export async function registerRoutes(
       }
 
       // Find user by username
-      const user = await storage.getUserByUsername(username);
+      let user =
+        (await storage.getUserByUsername(username)) ||
+        (await storage.getUserByUsername(normalizeEmail(username)));
       // Debug logging
       // eslint-disable-next-line no-console
       console.log(
@@ -2158,6 +2233,28 @@ export async function registerRoutes(
       if (!user) {
         res.status(401).json({ message: "Invalid credentials" });
         return;
+      }
+
+      // Compare password
+      const isPasswordValid = await comparePasswords(password, user.password);
+      // eslint-disable-next-line no-console
+      console.log(
+        `[auth] password valid=${isPasswordValid} for username=${username}`,
+      );
+      if (!isPasswordValid) {
+        res.status(401).json({ message: "Invalid credentials" });
+        return;
+      }
+
+      // Pick up a shop the Purchase Team tagged with this vendor's email.
+      if (user.role === "supplier" && user.approved !== "rejected") {
+        try {
+          if (await linkVendorToShop(user.id, user.username)) {
+            user = (await storage.getUser(user.id)) || user;
+          }
+        } catch (e) {
+          console.error("[auth] could not link vendor to shop", e);
+        }
       }
 
       // Check approval status for suppliers
@@ -2176,14 +2273,8 @@ export async function registerRoutes(
         }
       }
 
-      // Compare password
-      const isPasswordValid = await comparePasswords(password, user.password);
-      // eslint-disable-next-line no-console
-      console.log(
-        `[auth] password valid=${isPasswordValid} for username=${username}`,
-      );
-      if (!isPasswordValid) {
-        res.status(401).json({ message: "Invalid credentials" });
+      if (user.role === "supplier" && (await mustChangePassword(user.id))) {
+        res.status(403).json({ message: "Set your own password to continue.", mustChangePassword: true });
         return;
       }
 
@@ -2237,6 +2328,7 @@ export async function registerRoutes(
       if (storage.updateUserPassword) {
         const hashedPassword = await hashPassword(newPassword);
         await storage.updateUserPassword(user.id, hashedPassword);
+        await markPasswordChanged(user.id);
 
         // Send email notification
         await sendPasswordUpdatedEmail(email, user.fullName || user.username);
@@ -2366,6 +2458,7 @@ export async function registerRoutes(
           return;
         }
 
+        await approveShopsOfVendor(String(id));
         res.json({ supplier: result.rows[0] });
       } catch (err: any) {
         console.error("/api/suppliers/:id/approve error", err);
@@ -2424,10 +2517,14 @@ export async function registerRoutes(
 
         // Only PENDING suppliers (so the page won't show approved ones)
         const result = await query(
-          `SELECT id, username, role, approved, approval_reason, created_at
-           FROM users
-           WHERE role = 'supplier' AND approved = 'pending'
-           ORDER BY created_at DESC`,
+          `SELECT u.id, u.username, u.role, u.approved, u.approval_reason, u.created_at,
+                  u.full_name, u.mobile_number, to_jsonb(s) AS shop
+           FROM users u
+           LEFT JOIN LATERAL (
+             SELECT * FROM shops WHERE owner_id::text = u.id::text ORDER BY created_at DESC LIMIT 1
+           ) s ON true
+           WHERE u.role = 'supplier' AND u.approved = 'pending'
+           ORDER BY u.created_at DESC`,
         );
 
         res.json({ suppliers: result.rows });
@@ -2463,6 +2560,7 @@ export async function registerRoutes(
           return;
         }
 
+        await approveShopsOfVendor(String(id));
         res.json({ supplier: result.rows[0] });
       } catch (err: any) {
         console.error("/api/admin/suppliers/:id/approve error", err);
@@ -2508,7 +2606,7 @@ export async function registerRoutes(
   // ====== SHOPS & MATERIALS API ======
 
   // GET /api/shops - list shops
-  app.get("/api/shops", async (_req, res) => {
+  app.get("/api/shops", async (req, res) => {
     try {
       // Return shops that are not explicitly rejected
       const result = await query(
@@ -2521,7 +2619,7 @@ export async function registerRoutes(
       const trashedSet = new Set(trashedIds);
       const filtered = result.rows.filter(r => !archivedSet.has(r.id) && !trashedSet.has(r.id));
 
-      res.json({ shops: filtered });
+      res.json({ shops: filtered.map(r => shopForViewer(req, r)) });
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error("/api/shops error", err);
@@ -2563,6 +2661,29 @@ export async function registerRoutes(
 
         const body = req.body || {};
         const id = randomUUID();
+
+        let vendorEmail = "";
+        if (req.user.role === "supplier") {
+          if (await linkVendorToShop(req.user.id, req.user.username)) {
+            res.status(409).json({ message: "Your shop is already registered. Please refresh the page." });
+            return;
+          }
+          const duplicate = await findDuplicateShop(body);
+          if (duplicate) {
+            res.status(409).json({
+              message: `"${duplicate.name}" is already registered. Ask the Purchase Team to add your email to that shop.`,
+            });
+            return;
+          }
+        } else if (canSeeVendorEmail(req) || (req as any).__permGranted) {
+          vendorEmail = normalizeEmail(body.vendorEmail);
+          const problem = vendorEmail ? await vendorEmailProblem(vendorEmail, null) : null;
+          if (problem) {
+            res.status(409).json({ message: problem });
+            return;
+          }
+        }
+
         const categories = Array.isArray(body.categories)
           ? body.categories
           : [];
@@ -2605,7 +2726,14 @@ export async function registerRoutes(
           return;
         }
 
-        res.status(201).json({ shop: result.rows[0] });
+        const shop = result.rows[0];
+        if (req.user.role === "supplier") vendorEmail = normalizeEmail(req.user.username);
+        if (vendorEmail) {
+          await setShopVendorEmail(shop.id, vendorEmail);
+          shop.vendor_email = vendorEmail;
+        }
+
+        res.status(201).json({ shop });
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error("create shop error", err);
@@ -3017,7 +3145,7 @@ export async function registerRoutes(
       const result = await query("SELECT * FROM shops WHERE id = $1", [id]);
       if (result.rowCount === 0)
         return res.status(404).json({ message: "not found" });
-      res.json({ shop: result.rows[0] });
+      res.json({ shop: shopForViewer(req, result.rows[0]) });
     } catch (err: unknown) {
       console.error(err as any);
       res.status(500).json({ message: "error" });
@@ -3080,8 +3208,17 @@ export async function registerRoutes(
       console.log("PUT /api/shops/:id - Fields to update:", fields);
       console.log("PUT /api/shops/:id - Values:", vals);
 
-      if (fields.length === 0)
+      // A blank value is ignored so an edit can never silently unlink a vendor.
+      const mayTag = canSeeVendorEmail(req) || (req as any).__permGranted;
+      const vendorEmail = mayTag ? normalizeEmail(body.vendorEmail) : "";
+      if (vendorEmail) {
+        const problem = await vendorEmailProblem(vendorEmail, String(id));
+        if (problem) return res.status(409).json({ message: problem });
+      }
+
+      if (fields.length === 0 && !vendorEmail)
         return res.status(400).json({ message: "no fields" });
+      if (fields.length === 0) fields.push("name = name");
       vals.push(id);
       const q = `UPDATE shops SET ${fields.join(", ")} WHERE id = $${idx} RETURNING *`;
       console.log("PUT /api/shops/:id - SQL Query:", q);
@@ -3093,7 +3230,11 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Shop not found" });
       }
       console.log("PUT /api/shops/:id - Update successful, rows affected:", result.rowCount);
-      res.json({ shop: result.rows[0] });
+      if (vendorEmail) {
+        await setShopVendorEmail(String(id), vendorEmail);
+        result.rows[0].vendor_email = vendorEmail;
+      }
+      res.json({ shop: shopForViewer(req, result.rows[0]) });
     } catch (err: unknown) {
       console.error("PUT /api/shops/:id - Database error:", err);
       if (err instanceof Error) {
@@ -3147,6 +3288,9 @@ export async function registerRoutes(
           "UPDATE shops SET approved = true, approval_reason = NULL WHERE id = $1 RETURNING *",
           [id],
         );
+        if (result.rows[0]?.owner_id) {
+          await settleVendorForShop(String(result.rows[0].owner_id), "approved");
+        }
         res.json({ shop: result.rows[0] });
       } catch (err: unknown) {
         console.error(err as any);
@@ -3164,7 +3308,10 @@ export async function registerRoutes(
         const id = req.params.id;
         // Delete associated materials first, then the shop itself
         await query("DELETE FROM materials WHERE shop_id = $1", [id]);
-        await query("DELETE FROM shops WHERE id = $1", [id]);
+        const removed = await query("DELETE FROM shops WHERE id = $1 RETURNING owner_id", [id]);
+        if (removed.rows[0]?.owner_id) {
+          await settleVendorForShop(String(removed.rows[0].owner_id), "rejected");
+        }
         res.json({ message: "Shop rejected and removed", id });
       } catch (err: unknown) {
         console.error(err as any);
@@ -3474,15 +3621,17 @@ export async function registerRoutes(
   );
 
 
-  app.get("/api/shops-pending-approval", async (_req, res) => {
+  app.get("/api/shops-pending-approval", async (req, res) => {
     try {
       const result = await query(
-        "SELECT * FROM shops WHERE approved IS NOT TRUE ORDER BY created_at DESC",
+        `SELECT * FROM shops s WHERE s.approved IS NOT TRUE
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id::text = s.owner_id::text AND u.approved = 'rejected')
+         ORDER BY s.created_at DESC`,
       );
       const requests = result.rows.map((r: any) => ({
         id: r.id,
         status: "pending",
-        shop: r,
+        shop: shopForViewer(req, r),
       }));
       res.json({ shops: requests });
     } catch (err) {
@@ -5415,14 +5564,17 @@ export async function registerRoutes(
           return res.json({ materials: [] });
         }
 
+        // ?lite=1 leaves out the pictures (large base64 text) so the list arrives quickly.
+        const lite = req.query.lite === "1";
+
         // Fetch from `materials` table (approved materials for these shops)
         const materialsResult = await query(
-          `SELECT m.id::text, mt.name, mt.code, m.rate, m.unit,
+          `SELECT m.id::text, COALESCE(mt.name, m.name) as name, COALESCE(mt.code, m.code) as code, m.rate, m.unit,
                   COALESCE(m.category, mt.category) as category,
                   COALESCE(m.subcategory, mt.subcategory) as subcategory,
                   m.brandname, m.modelnumber, m.technicalspecification,
                   m.dimensions, m.finishtype, m.metaltype,
-                  COALESCE(m.image, mt.image) as image,
+                  ${lite ? "NULL" : "COALESCE(m.image, mt.image)"} as image,
                   m.shop_id, s.name as shop_name,
                   m.template_id,
                   m.approved,
@@ -5443,7 +5595,7 @@ export async function registerRoutes(
                   mt.category, mt.subcategory,
                   ms.brandname, ms.modelnumber, ms.technicalspecification,
                   ms.dimensions, ms.finishtype, ms.metaltype,
-                  mt.image,
+                  ${lite ? "NULL" : "mt.image"} as image,
                   ms.shop_id, s.name as shop_name,
                   ms.template_id,
                   ms.approved,
