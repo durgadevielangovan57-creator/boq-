@@ -1,144 +1,269 @@
-import React, { useState, useRef, useEffect } from "react";
-import { MessageCircle, X, Send, Bot, Loader2 } from "lucide-react";
-import { Button } from "./button";
-import { Input } from "./input";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { MessageCircle, History, Plus, Trash2, X, Send, Bot, Mic, Square, Download, Loader2 } from "lucide-react";
+import XLSX from "xlsx-js-style";
 import apiFetch from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import type { BomRow } from "../../../../server/rag/chat";
+
+type Message = { role: "user" | "bot"; text: string; rows?: BomRow[] };
+type Chat = { id: string; title: string; updated: number; messages: Message[] };
+const GREETING: Message[] = [{ role: "bot", text: "Hi! Ask me anything, or give me dimensions to prepare a BOM." }];
+
+// Same columns as the BOQ Excel export
+function downloadExcel(rows: BomRow[]) {
+  const headers = ["Sl", "Area/Category", "Item", "Shop", "Description", "Unit", "Qty/Unit", "Required Qty", "Round off", "Rate/Unit", "Amount"];
+  const first = 4; // first item row in Excel
+  const data: any[][] = [["BILL OF QUANTITIES (BOQ)"], [], headers];
+  rows.forEach((r, i) => {
+    const n = first + i;
+    data.push([i + 1, "-", r.item, r.shop, r.source === "Estimate" ? `${r.description} (estimated rate)` : r.description,
+    r.unit, "", r.qty, r.roundOff, r.rate, { t: "n", f: `I${n}*J${n}`, v: r.amount }]);
+  });
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  data.push(["", "GRAND TOTAL", "", "", "", "", "", "", "", "", { t: "n", f: `SUM(K${first}:K${first + rows.length - 1})`, v: total }]);
+
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws["!cols"] = [5, 20, 30, 15, 50, 10, 12, 15, 12, 15, 18].map((wch) => ({ wch }));
+  for (let R = first - 1; R < data.length; R++) {
+    for (const C of [9, 10]) {
+      const c = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (c && c.t === "n") c.z = '"₹"#,##0.00';
+    }
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "BOQ");
+  XLSX.writeFile(wb, "AI_BOM.xlsx");
+}
+
+// Shows markdown tables as real tables, everything else as text
+function MessageText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const out: ReactElement[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim().startsWith("|")) {
+      out.push(<div key={i} className="whitespace-pre-wrap min-h-[0.5rem]">{lines[i]}</div>);
+      continue;
+    }
+    const start = i;
+    const table: string[][] = [];
+    while (i < lines.length && lines[i].trim().startsWith("|")) {
+      if (!/^[\s|:-]+$/.test(lines[i])) table.push(lines[i].trim().slice(1, -1).split("|").map((c) => c.trim()));
+      i++;
+    }
+    i--;
+    out.push(
+      <div key={start} className="overflow-x-auto">
+        <table className="text-xs border-collapse w-full">
+          <tbody>
+            {table.map((row, r) => (
+              <tr key={r} className={r === 0 ? "font-semibold" : ""}>
+                {row.map((c, k) => <td key={k} className="border border-border px-2 py-1 align-top">{c}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+    );
+  }
+  return <>{out}</>;
+}
+
+// Project and category questions are answered directly from the database
+const DB_QUERY = /how many projects|(list|show|active) projects|(list|show|what|all) categories/i;
+const SUGGESTIONS = ["how many projects", "list categories", "price of MDF"];
 
 export function Chatbot() {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<{role: 'user'|'bot', text: string}[]>([
-    { role: 'bot', text: "Hi! I'm your database assistant. Ask me about material prices, availability, or products.\n\nTry:\n- 'price of MDF'\n- 'do we have hettich hinges'\n- 'list restroom products'" }
-  ]);
-  const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
-  const endRef = useRef<HTMLDivElement>(null);
-
-  const suggestions = [
-    { label: "❓ Help", query: "help" },
-    { label: "🏗️ Projects", query: "how many projects" },
-    { label: "📂 Categories", query: "list categories" },
-    { label: "💰 Price of MDF", query: "price of MDF" }
-  ];
+  const [messages, setMessages] = useState<Message[]>(GREETING);
+  // Chat history is kept in this browser, separately for each logged-in user
+  const { user } = useAuth();
+  const storeKey = user ? `boq-ai-chats:${user.id}` : "";
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [chatId, setChatId] = useState(() => String(Date.now()));
+  const [loadedKey, setLoadedKey] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isOpen, isTyping]);
+    if (!storeKey) return;
+    let saved: Chat[] = [];
+    try { saved = JSON.parse(localStorage.getItem(storeKey) || "[]"); } catch { /* unreadable history */ }
+    setChats(saved);
+    setMessages(saved[0]?.messages || GREETING);
+    setChatId(saved[0]?.id || String(Date.now()));
+    setLoadedKey(storeKey);
+  }, [storeKey]);
 
-  const handleSubmit = async (e: React.FormEvent, overrideQuery?: string) => {
-    if (e) e.preventDefault();
-    const queryToUse = overrideQuery || input;
-    if (!queryToUse.trim() || isLoading) return;
+  useEffect(() => {
+    const first = messages.find((m) => m.role === "user");
+    if (!storeKey || loadedKey !== storeKey || !first) return;
+    setChats((prev) => {
+      const old = prev.find((c) => c.id === chatId);
+      // Opening an old chat does not change its date or position
+      if (old && old.messages === messages) return prev;
+      const next = [{ id: chatId, title: first.text.slice(0, 60), updated: Date.now(), messages }, ...prev.filter((c) => c.id !== chatId)].slice(0, 30);
+      try { localStorage.setItem(storeKey, JSON.stringify(next)); } catch { /* storage full */ }
+      return next;
+    });
+  }, [messages]);
 
-    const userMsg = queryToUse.trim();
+  const newChat = () => {
+    setChatId(String(Date.now()));
+    setMessages(GREETING);
+    setShowHistory(false);
+  };
+
+  const openChat = (c: Chat) => {
+    setChatId(c.id);
+    setMessages(c.messages);
+    setShowHistory(false);
+  };
+
+  const deleteChat = (id: string) => {
+    const next = chats.filter((c) => c.id !== id);
+    setChats(next);
+    try { localStorage.setItem(storeKey, JSON.stringify(next)); } catch { /* storage full */ }
+    if (id === chatId) { setChatId(String(Date.now())); setMessages(GREETING); }
+  };
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading, isOpen]);
+  // Release the mic if the chat is closed while recording
+  useEffect(() => { if (!isOpen && recorderRef.current?.state === "recording") recorderRef.current.stop(); }, [isOpen]);
+
+  const botSay = (text: string, rows?: BomRow[]) => setMessages((p) => [...p, { role: "bot", text, rows }]);
+
+  const send = async (text = input) => {
+    const message = text.trim();
+    if (!message || loading) return;
+    const history = messages.slice(-10).map(({ role, text }) => ({ role, text }));
+    setShowHistory(false);
     setInput("");
-    setMessages(prev => [...prev, { role: 'user', text: userMsg }]);
-    setIsLoading(true);
-    setIsTyping(true);
-
+    setMessages((p) => [...p, { role: "user", text: message }]);
+    setLoading(true);
     try {
-      const res = await apiFetch("/api/bot-query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: userMsg })
-      });
-      
-      const data = await res.json();
-      // Artificial delay for better UX
-      setTimeout(() => {
-        setMessages(prev => [...prev, { role: 'bot', text: data.answer || "Sorry, I had an error." }]);
-        setIsTyping(false);
-      }, 600);
-    } catch (err) {
-      setMessages(prev => [...prev, { role: 'bot', text: "Sorry, I'm having trouble connecting to the database right now." }]);
-      setIsTyping(false);
-    } finally {
-      setIsLoading(false);
+      const isDb = DB_QUERY.test(message);
+      const res = isDb
+        ? await apiFetch("/api/bot-query", { method: "POST", body: JSON.stringify({ query: message }) })
+        : await apiFetch("/api/boq-ai/chat", { method: "POST", body: JSON.stringify({ message, history }) });
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        botSay(`The server at ${res.url} did not return an answer (HTTP ${res.status}). Check VITE_API_BASE_URL in .env and restart the app.`);
+        setLoading(false);
+        return;
+      }
+      botSay(data.answer?.replace(/\*\*/g, "") || data.reply || data.message || "Something went wrong.", data.rows);
+    } catch {
+      botSay("Cannot reach the server. Check that it is running, then try again.");
+    }
+    setLoading(false);
+  };
+
+  const toggleRecording = async () => {
+    if (recording) return recorderRef.current?.stop();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        setTranscribing(true);
+        try {
+          const type = recorder.mimeType || "audio/webm";
+          const res = await apiFetch("/api/boq-ai/voice", { method: "POST", headers: { "Content-Type": type }, body: new Blob(chunks, { type }) });
+          const data = await res.json();
+          if (!data.text) throw new Error("empty");
+          setInput((prev) => (prev ? `${prev} ${data.text}` : data.text));
+        } catch {
+          botSay("I could not understand the audio. Please try again.");
+        }
+        setTranscribing(false);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch {
+      botSay("Microphone is not available. Please allow mic access in the browser.");
     }
   };
 
-  return (
-    <>
-      <Button
-        onClick={() => setIsOpen(true)}
-        className={`fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg ${isOpen ? 'scale-0' : 'scale-100'} transition-transform duration-200 z-50`}
-      >
+  if (!isOpen) {
+    return (
+      <button onClick={() => setIsOpen(true)} title="Assistant"
+        className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg bg-primary text-primary-foreground flex items-center justify-center z-50">
         <MessageCircle size={28} />
-      </Button>
+      </button>
+    );
+  }
 
-      <div className={`fixed bottom-6 right-6 w-[380px] h-[550px] bg-white rounded-2xl shadow-2xl flex flex-col border border-slate-200 z-50 transition-all duration-300 origin-bottom-right ${isOpen ? 'scale-100 opacity-100' : 'scale-0 opacity-0 pointer-events-none'}`}>
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-primary text-primary-foreground rounded-t-2xl shadow-md">
-          <div className="flex items-center gap-2">
-            <div className="bg-white/20 p-1.5 rounded-lg">
-              <Bot size={20} />
-            </div>
-            <div>
-              <div className="font-semibold tracking-wide text-sm leading-tight">Assistant Bot</div>
-              <div className="text-[10px] text-primary-foreground/70 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse" /> AI System Online
-              </div>
-            </div>
-          </div>
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-white hover:bg-white/20" onClick={() => setIsOpen(false)}>
-            <X size={18} />
-          </Button>
-        </div>
-
-        {/* Messages body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50">
-          {messages.map((m, i) => (
-            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2 duration-300`}>
-              <div className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
-                m.role === 'user' 
-                  ? 'bg-primary text-primary-foreground rounded-tr-sm' 
-                  : 'bg-white border border-slate-200 text-slate-700 rounded-tl-sm'
-              }`}>
-                <div className="whitespace-pre-wrap leading-relaxed markdown-lite">
-                   {m.text}
-                </div>
-              </div>
-            </div>
-          ))}
-          {isTyping && (
-            <div className="flex justify-start">
-              <div className="bg-white border border-slate-200 text-slate-700 rounded-2xl rounded-tl-sm px-4 py-3 flex items-center gap-1.5 shadow-sm">
-                <span className="w-1.5 h-1.5 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                <span className="w-1.5 h-1.5 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                <span className="w-1.5 h-1.5 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-              </div>
-            </div>
-          )}
-          <div ref={endRef} />
-        </div>
-
-        {/* Suggestions chips */}
-        <div className="px-4 py-2 flex flex-wrap gap-2 bg-slate-50 border-t border-slate-100">
-           {suggestions.map((s, i) => (
-             <button
-               key={i}
-               onClick={() => handleSubmit(null as any, s.query)}
-               className="text-[11px] bg-white border border-slate-200 hover:border-primary hover:text-primary px-2.5 py-1 rounded-full transition-all shadow-subtle active:scale-95"
-             >
-               {s.label}
-             </button>
-           ))}
-        </div>
-
-        {/* Input area */}
-        <form onSubmit={handleSubmit} className="p-3 bg-white rounded-b-2xl flex gap-2 border-t border-slate-100">
-          <Input 
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            placeholder="Type a message or click a suggestion..."
-            className="flex-1 text-sm bg-slate-50/50 border-slate-200 focus:bg-white transition-all h-10 px-4 rounded-xl"
-            disabled={isLoading}
-          />
-          <Button type="submit" size="icon" disabled={!input.trim() || isLoading} className="shrink-0 h-10 w-10 rounded-xl shadow-md transition-all active:scale-95">
-            <Send size={18} />
-          </Button>
-        </form>
+  return (
+    <div className="fixed bottom-6 right-6 z-[60] w-[520px] max-w-[calc(100vw-3rem)] h-[75vh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-muted/50">
+        <Bot className="w-5 h-5 text-primary" />
+        <p className="flex-1 text-sm font-semibold">BOQ AI Assistant</p>
+        <button onClick={newChat} disabled={loading || transcribing || recording} title="New chat" className="disabled:opacity-40"><Plus className="w-4 h-4" /></button>
+        <button onClick={() => setShowHistory((v) => !v)} disabled={loading || transcribing || recording} title="Chat history" className="disabled:opacity-40"><History className="w-4 h-4" /></button>
+        <button onClick={() => setIsOpen(false)} title="Close"><X className="w-4 h-4" /></button>
       </div>
-    </>
+
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+        {showHistory && (
+          <div className="flex flex-col gap-1">
+            {!chats.length && <p className="text-sm text-muted-foreground">No saved chats yet.</p>}
+            {chats.map((c) => (
+              <div key={c.id} className={`flex items-center gap-2 rounded-lg border border-border px-3 py-2 ${c.id === chatId ? "bg-muted" : ""}`}>
+                <button onClick={() => openChat(c)} className="flex-1 min-w-0 text-left">
+                  <p className="text-sm truncate">{c.title}</p>
+                  <p className="text-xs text-muted-foreground">{new Date(c.updated).toLocaleString()}</p>
+                </button>
+                <button onClick={() => deleteChat(c.id)} title="Delete chat"><Trash2 className="w-4 h-4 text-muted-foreground" /></button>
+              </div>
+            ))}
+          </div>
+        )}
+        {!showHistory && messages.map((m, i) => (
+          <div key={i} className={`rounded-xl px-3 py-2 text-sm ${m.role === "user" ? "self-end max-w-[85%] bg-primary text-primary-foreground" : "self-start max-w-full bg-muted"}`}>
+            <MessageText text={m.text} />
+            {m.rows && (
+              <button onClick={() => downloadExcel(m.rows!)} className="mt-2 flex items-center gap-1 text-xs font-medium text-primary">
+                <Download className="w-3.5 h-3.5" /> Download Excel
+              </button>
+            )}
+          </div>
+        ))}
+        {loading && <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />}
+        <div ref={endRef} />
+      </div>
+
+      <div className="flex flex-wrap gap-2 px-3 pt-2 border-t border-border">
+        {SUGGESTIONS.map((q) => (
+          <button key={q} onClick={() => send(q)} disabled={loading} className="text-xs rounded-full border border-border px-3 py-1 hover:bg-muted">{q}</button>
+        ))}
+      </div>
+
+      <div className="flex gap-2 p-3">
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && send()}
+          placeholder={recording ? "Listening... tap stop when done" : transcribing ? "Converting to English..." : "Type or speak..."}
+          className="flex-1 min-w-0 text-sm bg-muted rounded-xl px-3 py-2 outline-none"
+        />
+        <button onClick={toggleRecording} disabled={transcribing} title={recording ? "Stop recording" : "Speak"}
+          className={`w-9 h-9 rounded-xl flex items-center justify-center disabled:opacity-50 ${recording ? "bg-red-600 text-white animate-pulse" : "bg-muted"}`}>
+          {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        </button>
+        <button onClick={() => send()} disabled={loading || !input.trim()} title="Send"
+          className="w-9 h-9 rounded-xl flex items-center justify-center bg-primary text-primary-foreground disabled:opacity-50">
+          <Send className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
   );
 }

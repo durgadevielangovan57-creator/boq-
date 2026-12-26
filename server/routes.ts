@@ -30,6 +30,7 @@ import { sendSketchPlanEmail, sendSiteReportEmail, sendProposalStatusEmail, send
 import { logActivity } from "./audit";
 import { registerSketchRoutes } from "./sketch_routes";
 import { registerVoiceAssistantRoutes } from "./voice_assistant_routes";
+import boqAiRouter from "./rag/chat";
 import { registerPoMergeRoutes } from "./po_merge_routes";
 import { registerManualPoRoutes } from "./manual_po_routes";
 import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_notification_routes";
@@ -118,6 +119,9 @@ export async function registerRoutes(
 
   // Sketch a Plan AI voice assistant (isolated, additive; intent recognition only)
   registerVoiceAssistantRoutes(app);
+
+  // BOQ AI assistant (chat, BOM with vendor rates, voice)
+  app.use("/api/boq-ai", boqAiRouter);
 
   // PO merge-selected-items routes (additive)
   await registerPoMergeRoutes(app);
