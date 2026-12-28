@@ -1230,6 +1230,17 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             );
           })()}
 
+          {(user?.role === "admin" || user?.role === "software_team") && (
+            <div className="space-y-0.5">
+              <DirectSectionLink
+                href="/furniture-estimator"
+                icon={Hammer}
+                label="BOQ Estimator"
+                activePaths={["/furniture-estimator"]}
+              />
+            </div>
+          )}
+
           {/* Site Management Section */}
           {/* Only ever had one item (Site Reports), so this is a plain direct link now
               instead of an accordion — no chevron, no sub-item, clicking it opens
