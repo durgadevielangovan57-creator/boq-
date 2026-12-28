@@ -180,6 +180,7 @@ rule("PUT", "/api/fb/tender-links/:id", A("form_builder", "edit"));
 rule("DELETE", "/api/fb/tender-links/:id", A("form_builder", "delete"));
 rule("POST", "/api/fb/quotes", A("form_builder", "create"));
 rule("POST", "/api/fb/quotes/from-bom", A("form_builder", "create"));
+rule("POST", "/api/fb/quotes/:id/clone", A("form_builder", "create"));
 rule("PUT", "/api/fb/quotes/:id", A("form_builder", "edit"));
 rule("DELETE", "/api/fb/quotes/:id", A("form_builder", "delete"));
 rule("POST", "/api/fb/quotes/:id/send", A("form_builder", "edit"));

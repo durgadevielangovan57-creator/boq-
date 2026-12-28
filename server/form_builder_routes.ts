@@ -489,7 +489,8 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
             const result = await query(
                 `SELECT q.*, 
            (SELECT COUNT(*) FROM et_fb_quote_recipients r WHERE r.quote_id = q.id) AS recipient_count,
-           (SELECT COUNT(*) FROM et_fb_quote_recipients r WHERE r.quote_id = q.id AND r.status = 'Submitted') AS submitted_count
+           (SELECT COUNT(*) FROM et_fb_quote_recipients r WHERE r.quote_id = q.id AND r.status = 'Submitted') AS submitted_count,
+           (SELECT COUNT(*) FROM et_fb_quote_items i WHERE i.quote_id = q.id) AS item_count
          FROM et_fb_quotes q ORDER BY q.created_at DESC`
             );
             res.json({ quotes: result.rows });
@@ -628,6 +629,51 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
             res.json({ message: "Deleted" });
         } catch (err: any) {
             res.status(500).json({ message: "Failed to delete quote" });
+        }
+    });
+
+    // Admin: clone a quote with all its items. Vendors, their responses, rate history and
+    // old links are NOT copied, so the clone starts clean.
+    app.post("/api/fb/quotes/:id/clone", authMiddleware, requireRole(...ADMIN_ROLES), async (req: Request, res: Response) => {
+        const client = await pool.connect();
+        try {
+            await client.query("BEGIN");
+            const source = await client.query(`SELECT quote_kind FROM et_fb_quotes WHERE id = $1`, [req.params.id]);
+            if (!source.rows[0]) {
+                await client.query("ROLLBACK");
+                return res.status(404).json({ message: "Not found" });
+            }
+            // BOM vendor quotes are used straight from their link, so the clone needs its own.
+            const isBom = source.rows[0].quote_kind === "bom_vendor";
+            const quoteNumber = `${isBom ? "BQ" : "QT"}-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
+            const qRes = await client.query(
+                `INSERT INTO et_fb_quotes
+           (tenant_id, quote_number, title, description, status, valid_until, extra_columns, created_by, quote_kind,
+            project_ids, open_token, bom_project_id, bom_project_name, bom_version_id, bom_version_label, bom_shop_name)
+         SELECT tenant_id, $2, LEFT(title || ' (Copy)', 255), description, $3, valid_until, extra_columns, $4, quote_kind,
+            project_ids, $5, bom_project_id, bom_project_name, bom_version_id, bom_version_label, bom_shop_name
+           FROM et_fb_quotes WHERE id = $1
+         RETURNING *`,
+                [req.params.id, quoteNumber, isBom ? "Sent" : "Draft", req.user?.id || null,
+                isBom ? crypto.randomBytes(20).toString("hex") : null]
+            );
+            const quote = qRes.rows[0];
+            // The vendor's rate starts again from the original rate.
+            await client.query(
+                `INSERT INTO et_fb_quote_items
+           (quote_id, item_name, description, uom, quantity, spec, sort_order, unit, material_id, original_rate, vendor_rate)
+         SELECT $2, item_name, description, uom, quantity, spec, sort_order, unit, material_id, original_rate, original_rate
+           FROM et_fb_quote_items WHERE quote_id = $1`,
+                [req.params.id, quote.id]
+            );
+            await client.query("COMMIT");
+            res.status(201).json({ quote });
+        } catch (err: any) {
+            await client.query("ROLLBACK");
+            console.error("[fb quotes:clone]", err);
+            res.status(500).json({ message: "Failed to clone quote" });
+        } finally {
+            client.release();
         }
     });
 

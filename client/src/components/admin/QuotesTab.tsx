@@ -1809,6 +1809,7 @@ function ActionIconButton({ label, onClick, variant = "outline", destructive = f
                     {label === "Copy Link" && <LinkIcon className="h-3.5 w-3.5" />}
                     {label === "Send" && <Send className="h-3.5 w-3.5" />}
                     {label === "Compare" && <BarChart3 className="h-3.5 w-3.5" />}
+                    {label === "Clone" && <Copy className="h-3.5 w-3.5" />}
                     {label === "Edit" && <Pencil className="h-3.5 w-3.5" />}
                     {label === "Submit Rates to Materials" && <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />}
                     {label === "Delete" && <Trash2 className={`h-3.5 w-3.5 ${destructive ? "text-destructive" : ""}`} />}
@@ -1973,6 +1974,19 @@ export function QuotesTab() {
             load();
         } finally {
             setBulkDeleting(false);
+        }
+    };
+
+    const cloneQuote = async (id: string) => {
+        if (!window.confirm("Clone this quote with all its items?")) return;
+        try {
+            const res = await apiFetch(`/api/fb/quotes/${id}/clone`, { method: "POST" });
+            if (!res.ok) throw new Error();
+            const { quote } = await res.json();
+            toast({ title: "Quote cloned", description: `${quote.quote_number} - ${quote.title}` });
+            load();
+        } catch {
+            toast({ title: "Error", description: "Failed to clone quote", variant: "destructive" });
         }
     };
 
@@ -2141,6 +2155,7 @@ export function QuotesTab() {
                                 </TableHead>
                                 <TableHead>Quote #</TableHead>
                                 <TableHead>Title</TableHead>
+                                <TableHead className="text-center">Items</TableHead>
                                 <TableHead>Type</TableHead>
                                 <TableHead>Status</TableHead>
                                 <TableHead>Sent / Submitted</TableHead>
@@ -2149,11 +2164,11 @@ export function QuotesTab() {
                         </TableHeader>
                         <TableBody>
                             {loading ? (
-                                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
+                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                             ) : quotes.length === 0 ? (
-                                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No quotes yet.</TableCell></TableRow>
+                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No quotes yet.</TableCell></TableRow>
                             ) : filteredQuotes.length === 0 ? (
-                                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No quotes match the selected filters.</TableCell></TableRow>
+                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No quotes match the selected filters.</TableCell></TableRow>
                             ) : (
                                 filteredQuotes.map((q) => (
                                     <TableRow key={q.id} data-state={selectedIds.has(q.id) ? "selected" : undefined}>
@@ -2166,6 +2181,7 @@ export function QuotesTab() {
                                         </TableCell>
                                         <TableCell className="font-medium">{q.quote_number}</TableCell>
                                         <TableCell>{q.title}</TableCell>
+                                        <TableCell className="text-center tabular-nums">{q.item_count ?? "-"}</TableCell>
                                         <TableCell>
                                             <Badge variant="outline" className="text-xs">
                                                 {q.quote_kind === "project_comparison" ? "Project Comparison" : q.quote_kind === "bom_vendor" ? "Vendor Quote (BOM)" : "Standard"}
@@ -2185,6 +2201,7 @@ export function QuotesTab() {
                                                         navigator.clipboard?.writeText(link);
                                                         toast({ title: "Link copied", description: link });
                                                     }} />
+                                                    <ActionIconButton label="Clone" onClick={() => cloneQuote(q.id)} />
                                                     <ActionIconButton label="Delete" variant="ghost" destructive onClick={() => remove(q.id)} />
                                                 </div>
                                             ) : (
@@ -2194,6 +2211,7 @@ export function QuotesTab() {
                                                     <ActionIconButton label="Compare" onClick={() => setComparisonId(q.id)} />
                                                     <ActionIconButton label="Submit Rates to Materials" onClick={() => setSubmitQuoteIds([q.id])} />
                                                     <ActionIconButton label="Edit" onClick={() => setEditQuoteId(q.id)} />
+                                                    <ActionIconButton label="Clone" onClick={() => cloneQuote(q.id)} />
                                                     <ActionIconButton label="Delete" variant="ghost" destructive onClick={() => remove(q.id)} />
                                                 </div>
                                             )}
