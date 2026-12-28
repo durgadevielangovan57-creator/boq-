@@ -104,6 +104,7 @@ import { RateSuggestionPopover } from "@/components/RateSuggestionPopover";
 import { VersionCompareModal } from "@/components/VersionCompareModal";
 import { VersionHistoryModal } from "@/components/ui/VersionHistoryModal";
 import BoqTabBar from "@/components/BoqTabBar";
+import { clusterItems, groupDetails, mergeTableRows } from "@/lib/combinedProducts";
 import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
 import BoqApprovalsPanel from "@/components/BoqApprovalsPanel";
 
@@ -2201,6 +2202,8 @@ export default function FinalizeBoq() {
     return hidden;
   }, [boqItems, customColumns, hiddenPredefinedCols]);
 
+  const [openCombined, setOpenCombined] = useState<string[]>([]);
+
   const calculatedColumnTotals = React.useMemo(() => {
     let totals = allCols.map(() => 0);
     let totalValueSum = 0;
@@ -2208,6 +2211,7 @@ export default function FinalizeBoq() {
     let totalQtySum = 0;
     let overrideTotalSum = 0;
     const itemFinalValues: Record<string, number> = {};
+    const itemRowValues: Record<string, Record<string, number>> = {};
 
     filteredBoqItems.forEach(item => {
       let td = item.table_data || {};
@@ -2285,9 +2289,10 @@ export default function FinalizeBoq() {
       else finalVal = rowCalculatedValues[grandTotalColumn] || 0;
 
       itemFinalValues[item.id] = finalVal;
+      itemRowValues[item.id] = rowCalculatedValues;
     });
 
-    return { totals, totalValueSum, totalRateSum, totalQtySum, overrideTotalSum, itemFinalValues };
+    return { totals, totalValueSum, totalRateSum, totalQtySum, overrideTotalSum, itemFinalValues, itemRowValues };
   }, [filteredBoqItems, allCols, customColumns, customColumnValues, productQuantities, overrideRates, overrideTypes, globalOverrideType, globalOverrideValue, roundOff, grandTotalColumn]);
 
 
@@ -4677,6 +4682,8 @@ export default function FinalizeBoq() {
         });
         sheetData.push(row);
       });
+      const itemRows = sheetData.splice(sheetData.length - filteredBoqItems.length);
+      sheetData.push(...mergeTableRows(itemRows, filteredBoqItems, selectedExportCols).rows);
 
       if (includeGrandTotal) {
         const footerRow: any[] = Array(selectedExportCols.length).fill("");
@@ -5006,6 +5013,13 @@ export default function FinalizeBoq() {
 
         body.push(row);
       });
+      const pdfCols = ["S.No", "Product / Material", "Description", "HSN", "SAC", "Unit", "Qty", "Rate", "Total", "Override Rate", "Override Total", ...allCols.map(c => c.name)]
+        .filter(name => selectedPdfExportCols.includes(name));
+      const merged = mergeTableRows(body, filteredBoqItems, pdfCols);
+      body.splice(0, body.length, ...merged.rows);
+      const images = { ...rowImages };
+      Object.keys(rowImages).forEach(k => delete rowImages[Number(k)]);
+      merged.from.forEach((source, i) => { if (images[source]) rowImages[i] = images[source]; });
 
       const fmtNum = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 });
 
@@ -7863,618 +7877,678 @@ export default function FinalizeBoq() {
                           tableData.subcategory || currentStep11Items[0]?.description || category || ""
                         );
 
-                        return (
-                          <Reorder.Item
-                            key={boqItem.id}
-                            value={boqItem}
-                            as="tr"
-                            className={`hover:bg-blue-50/40 cursor-default transition-colors border-b border-gray-100 group ${isSelected ? "bg-blue-50/60" : "bg-white"}`}
-                          >
-                            {!hiddenPredefinedCols.sno && (
-                              <td
-                                style={{ left: 0, cursor: "grab" }}
-                                className={`sticky left-0 border-r px-2 py-1.5 text-center align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : "bg-gray-50"} col-grip col-grip-sticky`}
-                              >
-                                <div className="flex flex-col items-center gap-1">
-                                  <span className="text-[10px] font-bold text-gray-500">
-                                    {filteredBoqItems.findIndex(i => i.id === boqItem.id) + 1}
-                                  </span>
-                                  {isNewlySynced && (
-                                    <span
-                                      title="Newly added from BOM (not yet reviewed)"
-                                      className="text-[8px] font-bold text-[#3730A3] bg-[#E9E7FD] rounded px-1 py-0.5 leading-none"
-                                    >
-                                      NEW
-                                    </span>
-                                  )}
-                                  <div className="text-gray-300 hover:text-blue-400 transition-colors flex items-center justify-center">
-
-                                    <GripVertical size={14} className="mx-auto" />
-                                  </div>
-                                </div>
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.sno && (
-                              <td
-                                style={{ left: gripWidth }}
-                                className={`sticky border-r px-2 py-1.5 text-center align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : "bg-white group-hover:bg-blue-50"} col-sno col-sno-sticky`}
-                              >
-                                <div className="flex flex-col items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={isSelected}
-                                    disabled={isVersionSubmitted}
-                                    onChange={e => {
-                                      setSelectedProductIds(prev => {
-                                        const next = new Set(prev);
-                                        e.target.checked ? next.add(boqItem.id) : next.delete(boqItem.id);
-                                        return next;
-                                      });
-                                    }}
-                                    className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
-                                  />
-                                </div>
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.product && (
-                              <td
-                                style={{ left: hiddenPredefinedCols.sno ? 0 : gripWidth + snoWidth }}
-                                className={`sticky border-r px-1.5 py-1 font-medium text-gray-800 text-[10px] align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : (isNewlySynced ? "bg-[#E9E7FD]" : "bg-white group-hover:bg-blue-50")} col-product col-product-sticky`}
-                              >
-                                <div className="flex items-center gap-2">
-                                  {(() => {
-                                    const imgSrc = parseProductImage(tableData.image);
-                                    return imgSrc ? (
-                                      <div className="flex-shrink-0">
-                                        <img
-                                          src={imgSrc}
-                                          alt={productName}
-                                          className="h-10 w-10 object-cover rounded border shadow-sm"
-                                          title="Product Image"
-                                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                                        />
-                                      </div>
-                                    ) : null;
-                                  })()}
-                                  <div className="flex flex-col gap-0.5">
-                                    <div className="font-bold leading-tight line-clamp-2">{productName}</div>
-                                    {category && <div className="text-[8px] text-blue-500 font-extrabold uppercase tracking-tighter">{category}</div>}
-                                  </div>
-                                </div>
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.description && (
-                              <td className="border-r px-1.5 py-1 align-middle col-description">
-                                <textarea
-                                  value={manualDesc || tableData.finalize_description || ""}
-                                  disabled={isVersionSubmitted}
-                                  onChange={e => setProductDescriptions(prev => ({ ...prev, [boqItem.id]: e.target.value }))}
-                                  onBlur={() => {
-                                    const newDesc = productDescriptions[boqItem.id] ?? "";
-                                    const oldDesc = tableData.finalize_description ?? "";
-                                    saveItemLayout(boqItem.id, undefined, undefined, productDescriptions[boqItem.id], undefined, undefined, undefined, undefined, undefined,
-                                      oldDesc !== newDesc ? { field: "Description", oldValue: oldDesc, newValue: newDesc } : undefined);
-                                  }}
-                                  rows={2}
-                                  className={`w-full border-none rounded p-1 text-[10px] focus:ring-1 ring-blue-300 outline-none bg-transparent resize-y min-h-[35px] leading-tight ${getIsModified(boqItem.id, "description", manualDesc) ? "text-[#1E3A8A] font-bold italic bg-[#EFF6FF] ring-2 ring-[#BFDBFE] rounded" : ""}`}
-                                  placeholder="Description..."
-                                />
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.hsn && (
-                              <td className="border-r px-2 py-1 text-center font-semibold text-gray-700 text-[10px] align-middle bg-gray-50/30 col-hsn">
-                                {tableData.hsn_code || (tableData.hsn_sac_type === 'hsn' ? tableData.hsn_sac_code : "") || ((!tableData.hsn_sac_type || String(tableData.hsn_sac_type).toLowerCase() === 'hsn') ? (tableData.tax_code_value || tableData.hsn_sac_code) : "") || "—"}
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.sac && (
-                              <td className="border-r px-2 py-1 text-center font-semibold text-gray-700 text-[10px] align-middle bg-gray-50/30 col-sac">
-                                {tableData.sac_code || (tableData.hsn_sac_type === 'sac' ? tableData.hsn_sac_code : "") || ((String(tableData.hsn_sac_type).toLowerCase() === 'sac') ? (tableData.tax_code_value || tableData.hsn_sac_code) : "") || "—"}
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.unit && (
-                              <td className="border-r px-2 py-1 text-center font-medium text-gray-800 align-middle col-unit">
-                                <input
-                                  type="text"
-                                  value={(() => {
-                                    if (tableData.is_lump_sum) return "LS";
-                                    const defaultUnit = (tableData.materialLines && tableData.targetRequiredQty !== undefined)
-                                      ? (tableData.configBasis?.requiredUnitType || tableData.unit || "Sqft")
-                                      : (currentStep11Items[0]?.unit || tableData.unit || "nos");
-                                    return productUnits[boqItem.id] ?? defaultUnit;
-                                  })()}
-                                  disabled={isVersionSubmitted || tableData.is_lump_sum}
-                                  onChange={e => {
-                                    const newUnit = e.target.value;
-                                    setProductUnits(prev => ({ ...prev, [boqItem.id]: newUnit }));
-                                    if (newUnit.toLowerCase() === 'ls') {
-                                      setProductQuantities(prev => ({ ...prev, [boqItem.id]: "1" }));
-                                    }
-                                  }}
-                                  onBlur={() => {
-                                    const currentUnit = productUnits[boqItem.id];
-                                    const oldUnit = tableData.finalize_unit ?? "";
-                                    const unitChange = oldUnit !== (currentUnit ?? "") ? { field: "Unit", oldValue: oldUnit, newValue: currentUnit } : undefined;
-                                    if (currentUnit?.toLowerCase() === 'ls') {
-                                      saveItemLayout(boqItem.id, undefined, undefined, undefined, "1", undefined, currentUnit, undefined, undefined, unitChange);
-                                    } else {
-                                      saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, undefined, currentUnit, undefined, undefined, unitChange);
-                                    }
-                                  }}
-                                  className={`w-full border-none rounded p-0.5 text-[10px] focus:ring-1 ring-blue-300 outline-none ${tableData.is_lump_sum ? 'bg-transparent text-gray-500' : 'bg-transparent'} text-center font-semibold h-7 ${(() => {
-                                    const defaultUnit = (tableData.targetRequiredQty !== undefined && tableData.targetRequiredQty !== null)
-                                      ? (tableData.configBasis?.requiredUnitType || tableData.unit || "Sqft")
-                                      : (currentStep11Items[0]?.unit || tableData.unit || "nos");
-                                    return getIsModified(boqItem.id, "unit", productUnits[boqItem.id] ?? defaultUnit);
-                                  })() ? "text-[#1E3A8A] font-bold underline bg-[#EFF6FF] ring-2 ring-[#BFDBFE] rounded" : ""}`}
-                                  placeholder="Unit"
-                                />
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.qty && (
-                              <td className="border-r px-2 py-1 text-center font-semibold text-gray-800 align-middle w-32 min-w-[100px]">
-                                {(() => {
-                                  // Qty always starts out synced from the BOM's Project Target
-                                  // (targetRequiredQty) whenever the page loads — see the
-                                  // restoredQtys / getEffectiveQty seeding logic. It stays a
-                                  // normal editable field on top of that, so it can still be
-                                  // typed over directly here when needed.
-                                  const effQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
-                                  return (
-                                    <input
-                                      type="number"
-                                      value={effQty}
-                                      disabled={isVersionSubmitted || tableData.is_lump_sum || (productUnits[boqItem.id]?.toLowerCase() === 'ls')}
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      onChange={e => {
-                                        const newQty = e.target.value;
-                                        const isLS = productUnits[boqItem.id]?.toLowerCase() === 'ls';
-                                        if (isLS) return;
-                                        setProductQuantities(prev => ({ ...prev, [boqItem.id]: newQty }));
-                                      }}
-                                      onBlur={async () => {
-                                        const newQty = productQuantities[boqItem.id];
-                                        const oldQty = tableData.finalize_qty;
-                                        await saveItemLayout(boqItem.id, undefined, undefined, undefined, productQuantities[boqItem.id], undefined, undefined, undefined, undefined,
-                                          String(oldQty ?? "") !== String(newQty ?? "") ? { field: "Quantity", oldValue: oldQty, newValue: newQty } : undefined);
-                                      }}
-                                      className={`w-full border border-transparent focus:border-2 focus:border-blue-500 rounded p-0.5 text-[10px] focus:text-[12px] focus:ring-1 ring-blue-300 outline-none transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${(tableData.is_lump_sum || (productUnits[boqItem.id]?.toLowerCase() === 'ls')) ? 'bg-transparent text-gray-500' : 'bg-blue-100/50'} focus:bg-white text-center font-semibold h-7 focus:h-8 ${getIsModified(boqItem.id, "qty", effQty) ? "text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE] rounded" : ""}`}
-                                      placeholder="Qty"
-                                    />
-                                  );
-                                })()}
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.rate && (
-                              <td className="border-r px-2 py-1.5 text-right font-semibold text-gray-500 text-[10px] align-middle">
-                                ₹{(roundOff ? Math.round(rateSqft) : rateSqft).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.system_total && (
-                              <td className="border-r px-2 py-1.5 text-right font-semibold text-gray-800 bg-gray-50 align-middle text-[10px] w-32">
-                                ₹{(() => {
-                                  const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
-                                  const rawVal = rateSqft * displayQty;
-                                  return (roundOff ? Math.round(rawVal) : rawVal).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 });
-                                })()}
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.override_rate && (
-                              <td className="border-r px-1 py-1 text-center font-semibold text-gray-800 align-middle w-20">
-                                <div className="flex flex-col gap-0.5">
-                                  <input
-                                    type="number"
-                                    value={overrideRates[boqItem.id] ?? globalOverrideValue}
-                                    disabled={isVersionSubmitted}
-                                    onWheel={(e) => e.currentTarget.blur()}
-                                    onChange={e => {
-                                      setOverrideRates(prev => ({ ...prev, [boqItem.id]: e.target.value }));
-                                      setOverrideTypes(prev => ({ ...prev, [boqItem.id]: globalOverrideType }));
-                                    }}
-                                    onBlur={async (e) => {
-                                      const val = e.target.value;
-                                      setOverrideRates(prev => ({ ...prev, [boqItem.id]: val }));
-                                      setOverrideTypes(prev => ({ ...prev, [boqItem.id]: globalOverrideType }));
-                                      const oldRate = tableData.finalize_override_rate ?? "";
-                                      const newRate = val === "" ? "" : val;
-                                      await saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, val === "" ? undefined : val, undefined, undefined, globalOverrideType,
-                                        String(oldRate) !== String(newRate) ? { field: "Override Rate", oldValue: oldRate, newValue: newRate } : undefined);
-                                    }}
-                                    className={`w-full border border-transparent focus:border-2 focus:border-blue-500 rounded p-0.5 text-[10px] focus:text-[12px] focus:ring-1 ring-gray-300 outline-none bg-gray-50 focus:bg-white text-center font-semibold h-6 focus:h-7 transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${getIsModified(boqItem.id, "rate", overrideRates[boqItem.id] ?? "") ? "text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE] rounded" : ""}`}
-                                    placeholder="0.00"
-                                  />
-                                  {globalOverrideType === "percentage" && (
-                                    <div className="text-[8px] text-blue-600 font-semibold text-center bg-blue-50 rounded px-1 py-0.5">
-                                      {(() => {
-                                        const pctVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
-                                        const computedRate = rateSqft * pctVal / 100;
-                                        return `≈ ₹${roundOff ? Math.round(computedRate) : computedRate.toFixed(2)}`;
-                                      })()}
-                                    </div>
-                                  )}
-                                </div>
-                              </td>
-                            )}
-                            {!hiddenPredefinedCols.override_total && (() => {
-                              const overrideType = overrideTypes[boqItem.id] ?? globalOverrideType ?? "value";
-                              const overrideInputVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
-                              const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
-                              const systemTotal = rateSqft * displayQty;
-
-                              let effectiveOverrideRate = 0;
-                              if (overrideType === "percentage") {
-                                effectiveOverrideRate = rateSqft * overrideInputVal / 100;
-                              } else {
-                                effectiveOverrideRate = overrideInputVal;
-                              }
-                              const markupTotal = effectiveOverrideRate * displayQty;
-                              // % mode: adds markup on top. ₹ mode: replaces rate entirely.
-                              const rawVal = overrideInputVal !== 0
-                                ? (overrideType === "percentage" ? (systemTotal + markupTotal) : markupTotal)
-                                : systemTotal;
-
-                              // Override Total should always be >= System Total. If an
-                              // override (typically a flat ₹ replace) drives it below the
-                              // system total, flag the cell in red so it's caught immediately.
-                              const isBelowSystemTotal = rawVal < systemTotal;
-
-                              return (
-                                <td
-                                  className={`border-r px-2 py-1.5 text-right font-semibold align-middle text-[10px] w-32 ${isBelowSystemTotal
-                                    ? "bg-red-50 text-red-600"
-                                    : "text-gray-800 bg-gray-50"
-                                    }`}
-                                  title={isBelowSystemTotal ? "Override Total is lower than System Total" : undefined}
-                                >
-                                  ₹{(roundOff ? Math.round(rawVal) : rawVal).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
+                        const entry = clusterItems(filteredBoqItems).find(e => e.items.some(i => i.id === boqItem.id));
+                        const group = entry?.group;
+                        const groupOpen = !!group && openCombined.includes(group.id);
+                        let summary: React.ReactNode = null;
+                        if (group && entry!.items[0].id === boqItem.id) {
+                          const parts = entry!.items.map(item => {
+                            const td: any = typeof item.table_data === "string" ? JSON.parse(item.table_data) : item.table_data || {};
+                            const { itemRate, itemQty } = getItemMetrics(td);
+                            const qty = getEffectiveQty(td, item.id, productQuantities, productUnits, itemQty);
+                            const system = roundOff ? Math.round(itemRate * qty) : itemRate * qty;
+                            const type = overrideTypes[item.id] ?? globalOverrideType ?? "value";
+                            const raw = parseFloat((overrideRates[item.id] ?? globalOverrideValue) || "0") || 0;
+                            const rate = type === "percentage" ? itemRate * raw / 100 : raw;
+                            const markup = roundOff ? Math.round(Math.round(rate) * qty) : rate * qty;
+                            const final = raw !== 0 ? (type === "percentage" ? system + markup : markup) : system;
+                            const unit = productUnits[item.id] ?? String(td.configBasis?.requiredUnitType || td.unit || td.step11_items?.[0]?.unit || "nos");
+                            return { td, qty, unit, system, final };
+                          });
+                          const details = groupDetails(entry!.items);
+                          const qty = parts[0].qty;
+                          const unit = group.unit || parts[0].unit;
+                          const system = parts.reduce((a, p) => a + p.system, 0);
+                          const final = parts.reduce((a, p) => a + p.final, 0);
+                          const money = (v: number) => "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+                          const cell = (hidden: boolean | undefined, content: React.ReactNode) => !hidden && <td className="border-r px-2 py-2 text-xs text-center">{content}</td>;
+                          const hide = hiddenPredefinedCols as any;
+                          summary = (
+                            <tr className="bg-purple-50 border-b border-purple-200 font-semibold">
+                              {cell(hide.sno, clusterItems(filteredBoqItems).findIndex(e => e.group?.id === group.id) + 1)}
+                              {cell(hide.sno, null)}
+                              {cell(hide.product, <>
+                                <div>{group.name}</div>
+                                <button type="button" className="text-[10px] text-purple-700 underline"
+                                  onClick={() => setOpenCombined(p => groupOpen ? p.filter(x => x !== group.id) : [...p, group.id])}>
+                                  {groupOpen ? "Hide products" : "Show products"}
+                                </button>
+                              </>)}
+                              {cell(hide.description, <div title={details.description} className="max-h-10 overflow-y-auto text-left font-normal leading-5">{details.description}</div>)}
+                              {cell(hide.hsn, details.hsn || "—")}
+                              {cell(hide.sac, details.sac || "—")}
+                              {cell(hide.unit, unit)}
+                              {cell(hide.qty, qty)}
+                              {cell(hide.rate, qty ? money(system / qty) : "")}
+                              {cell(hide.system_total, money(system))}
+                              {cell(hide.override_rate, "—")}
+                              {cell(hide.override_total, money(final))}
+                              {allCols.map(col => (
+                                <td key={col.name} className="border-r px-2 py-2 text-xs text-center">
+                                  {money(entry!.items.reduce((a, i) => a + (calculatedColumnTotals.itemRowValues[i.id]?.[col.name] || 0), 0))}
                                 </td>
-                              );
-                            })()}
-                            {/* Custom columns */}
-                            {(() => {
-                              const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
-                              const baseTotalValue = rateSqft * displayQty;
+                              ))}
+                            </tr>
+                          );
+                        }
 
-                              // Calculate effective override rate based on type
-                              const overrideType = overrideTypes[boqItem.id] ?? globalOverrideType ?? "value";
-                              const overrideInputVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
-                              let effectiveOverrideRate = 0;
-                              if (overrideType === "percentage") {
-                                effectiveOverrideRate = rateSqft * overrideInputVal / 100;
-                              } else {
-                                effectiveOverrideRate = overrideInputVal;
-                              }
-                              const overrideRateForRender = roundOff ? Math.round(effectiveOverrideRate) : effectiveOverrideRate;
-                              const overrideMarkupTotalForRender = roundOff ? Math.round(overrideRateForRender * displayQty) : overrideRateForRender * displayQty;
-                              // % mode: adds markup on top. ₹ mode: replaces rate entirely.
-                              const overrideTotalValForRender = overrideInputVal !== 0
-                                ? (overrideType === "percentage" ? (baseTotalValue + overrideMarkupTotalForRender) : overrideMarkupTotalForRender)
-                                : baseTotalValue;
+                        return (
+                          <React.Fragment key={boqItem.id}>
+                            {summary}
+                            {(!group || groupOpen) && (
+                              <Reorder.Item
+                                key={boqItem.id}
+                                value={boqItem}
+                                as="tr"
+                                className={`hover:bg-blue-50/40 cursor-default transition-colors border-b border-gray-100 group ${isSelected ? "bg-blue-50/60" : "bg-white"}`}
+                              >
+                                {!hiddenPredefinedCols.sno && (
+                                  <td
+                                    style={{ left: 0, cursor: "grab" }}
+                                    className={`sticky left-0 border-r px-2 py-1.5 text-center align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : "bg-gray-50"} col-grip col-grip-sticky`}
+                                  >
+                                    <div className="flex flex-col items-center gap-1">
+                                      <span className="text-[10px] font-bold text-gray-500">
+                                        {filteredBoqItems.findIndex(i => i.id === boqItem.id) + 1}
+                                      </span>
+                                      {isNewlySynced && (
+                                        <span
+                                          title="Newly added from BOM (not yet reviewed)"
+                                          className="text-[8px] font-bold text-[#3730A3] bg-[#E9E7FD] rounded px-1 py-0.5 leading-none"
+                                        >
+                                          NEW
+                                        </span>
+                                      )}
+                                      <div className="text-gray-300 hover:text-blue-400 transition-colors flex items-center justify-center">
 
-                              let itemRunningTotal = overrideTotalValForRender;
-                              let accumulator = 0;
-                              const rowCalculatedValues: { [colName: string]: number } = {};
+                                        <GripVertical size={14} className="mx-auto" />
+                                      </div>
+                                    </div>
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.sno && (
+                                  <td
+                                    style={{ left: gripWidth }}
+                                    className={`sticky border-r px-2 py-1.5 text-center align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : "bg-white group-hover:bg-blue-50"} col-sno col-sno-sticky`}
+                                  >
+                                    <div className="flex flex-col items-center gap-2">
+                                      <input
+                                        type="checkbox"
+                                        checked={isSelected}
+                                        disabled={isVersionSubmitted}
+                                        onChange={e => {
+                                          setSelectedProductIds(prev => {
+                                            const next = new Set(prev);
+                                            e.target.checked ? next.add(boqItem.id) : next.delete(boqItem.id);
+                                            return next;
+                                          });
+                                        }}
+                                        className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                                      />
+                                    </div>
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.product && (
+                                  <td
+                                    style={{ left: hiddenPredefinedCols.sno ? 0 : gripWidth + snoWidth }}
+                                    className={`sticky border-r px-1.5 py-1 font-medium text-gray-800 text-[10px] align-middle z-20 transition-colors ${isSelected ? "bg-blue-50" : (isNewlySynced ? "bg-[#E9E7FD]" : "bg-white group-hover:bg-blue-50")} col-product col-product-sticky`}
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      {(() => {
+                                        const imgSrc = parseProductImage(tableData.image);
+                                        return imgSrc ? (
+                                          <div className="flex-shrink-0">
+                                            <img
+                                              src={imgSrc}
+                                              alt={productName}
+                                              className="h-10 w-10 object-cover rounded border shadow-sm"
+                                              title="Product Image"
+                                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                                            />
+                                          </div>
+                                        ) : null;
+                                      })()}
+                                      <div className="flex flex-col gap-0.5">
+                                        <div className="font-bold leading-tight line-clamp-2">{productName}</div>
+                                        {category && <div className="text-[8px] text-blue-500 font-extrabold uppercase tracking-tighter">{category}</div>}
+                                      </div>
+                                    </div>
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.description && (
+                                  <td className="border-r px-1.5 py-1 align-middle col-description">
+                                    <textarea
+                                      value={manualDesc || tableData.finalize_description || ""}
+                                      disabled={isVersionSubmitted}
+                                      onChange={e => setProductDescriptions(prev => ({ ...prev, [boqItem.id]: e.target.value }))}
+                                      onBlur={() => {
+                                        const newDesc = productDescriptions[boqItem.id] ?? "";
+                                        const oldDesc = tableData.finalize_description ?? "";
+                                        saveItemLayout(boqItem.id, undefined, undefined, productDescriptions[boqItem.id], undefined, undefined, undefined, undefined, undefined,
+                                          oldDesc !== newDesc ? { field: "Description", oldValue: oldDesc, newValue: newDesc } : undefined);
+                                      }}
+                                      rows={2}
+                                      className={`w-full border-none rounded p-1 text-[10px] focus:ring-1 ring-blue-300 outline-none bg-transparent resize-y min-h-[35px] leading-tight ${getIsModified(boqItem.id, "description", manualDesc) ? "text-[#1E3A8A] font-bold italic bg-[#EFF6FF] ring-2 ring-[#BFDBFE] rounded" : ""}`}
+                                      placeholder="Description..."
+                                    />
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.hsn && (
+                                  <td className="border-r px-2 py-1 text-center font-semibold text-gray-700 text-[10px] align-middle bg-gray-50/30 col-hsn">
+                                    {tableData.hsn_code || (tableData.hsn_sac_type === 'hsn' ? tableData.hsn_sac_code : "") || ((!tableData.hsn_sac_type || String(tableData.hsn_sac_type).toLowerCase() === 'hsn') ? (tableData.tax_code_value || tableData.hsn_sac_code) : "") || "—"}
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.sac && (
+                                  <td className="border-r px-2 py-1 text-center font-semibold text-gray-700 text-[10px] align-middle bg-gray-50/30 col-sac">
+                                    {tableData.sac_code || (tableData.hsn_sac_type === 'sac' ? tableData.hsn_sac_code : "") || ((String(tableData.hsn_sac_type).toLowerCase() === 'sac') ? (tableData.tax_code_value || tableData.hsn_sac_code) : "") || "—"}
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.unit && (
+                                  <td className="border-r px-2 py-1 text-center font-medium text-gray-800 align-middle col-unit">
+                                    <input
+                                      type="text"
+                                      value={(() => {
+                                        if (tableData.is_lump_sum) return "LS";
+                                        const defaultUnit = (tableData.materialLines && tableData.targetRequiredQty !== undefined)
+                                          ? (tableData.configBasis?.requiredUnitType || tableData.unit || "Sqft")
+                                          : (currentStep11Items[0]?.unit || tableData.unit || "nos");
+                                        return productUnits[boqItem.id] ?? defaultUnit;
+                                      })()}
+                                      disabled={isVersionSubmitted || tableData.is_lump_sum}
+                                      onChange={e => {
+                                        const newUnit = e.target.value;
+                                        setProductUnits(prev => ({ ...prev, [boqItem.id]: newUnit }));
+                                        if (newUnit.toLowerCase() === 'ls') {
+                                          setProductQuantities(prev => ({ ...prev, [boqItem.id]: "1" }));
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        const currentUnit = productUnits[boqItem.id];
+                                        const oldUnit = tableData.finalize_unit ?? "";
+                                        const unitChange = oldUnit !== (currentUnit ?? "") ? { field: "Unit", oldValue: oldUnit, newValue: currentUnit } : undefined;
+                                        if (currentUnit?.toLowerCase() === 'ls') {
+                                          saveItemLayout(boqItem.id, undefined, undefined, undefined, "1", undefined, currentUnit, undefined, undefined, unitChange);
+                                        } else {
+                                          saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, undefined, currentUnit, undefined, undefined, unitChange);
+                                        }
+                                      }}
+                                      className={`w-full border-none rounded p-0.5 text-[10px] focus:ring-1 ring-blue-300 outline-none ${tableData.is_lump_sum ? 'bg-transparent text-gray-500' : 'bg-transparent'} text-center font-semibold h-7 ${(() => {
+                                        const defaultUnit = (tableData.targetRequiredQty !== undefined && tableData.targetRequiredQty !== null)
+                                          ? (tableData.configBasis?.requiredUnitType || tableData.unit || "Sqft")
+                                          : (currentStep11Items[0]?.unit || tableData.unit || "nos");
+                                        return getIsModified(boqItem.id, "unit", productUnits[boqItem.id] ?? defaultUnit);
+                                      })() ? "text-[#1E3A8A] font-bold underline bg-[#EFF6FF] ring-2 ring-[#BFDBFE] rounded" : ""}`}
+                                      placeholder="Unit"
+                                    />
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.qty && (
+                                  <td className="border-r px-2 py-1 text-center font-semibold text-gray-800 align-middle w-32 min-w-[100px]">
+                                    {(() => {
+                                      // Qty always starts out synced from the BOM's Project Target
+                                      // (targetRequiredQty) whenever the page loads — see the
+                                      // restoredQtys / getEffectiveQty seeding logic. It stays a
+                                      // normal editable field on top of that, so it can still be
+                                      // typed over directly here when needed.
+                                      const effQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
+                                      return (
+                                        <input
+                                          type="number"
+                                          value={effQty}
+                                          disabled={isVersionSubmitted || tableData.is_lump_sum || (productUnits[boqItem.id]?.toLowerCase() === 'ls')}
+                                          onWheel={(e) => e.currentTarget.blur()}
+                                          onChange={e => {
+                                            const newQty = e.target.value;
+                                            const isLS = productUnits[boqItem.id]?.toLowerCase() === 'ls';
+                                            if (isLS) return;
+                                            setProductQuantities(prev => ({ ...prev, [boqItem.id]: newQty }));
+                                          }}
+                                          onBlur={async () => {
+                                            const newQty = productQuantities[boqItem.id];
+                                            const oldQty = tableData.finalize_qty;
+                                            await saveItemLayout(boqItem.id, undefined, undefined, undefined, productQuantities[boqItem.id], undefined, undefined, undefined, undefined,
+                                              String(oldQty ?? "") !== String(newQty ?? "") ? { field: "Quantity", oldValue: oldQty, newValue: newQty } : undefined);
+                                          }}
+                                          className={`w-full border border-transparent focus:border-2 focus:border-blue-500 rounded p-0.5 text-[10px] focus:text-[12px] focus:ring-1 ring-blue-300 outline-none transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${(tableData.is_lump_sum || (productUnits[boqItem.id]?.toLowerCase() === 'ls')) ? 'bg-transparent text-gray-500' : 'bg-blue-100/50'} focus:bg-white text-center font-semibold h-7 focus:h-8 ${getIsModified(boqItem.id, "qty", effQty) ? "text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE] rounded" : ""}`}
+                                          placeholder="Qty"
+                                        />
+                                      );
+                                    })()}
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.rate && (
+                                  <td className="border-r px-2 py-1.5 text-right font-semibold text-gray-500 text-[10px] align-middle">
+                                    ₹{(roundOff ? Math.round(rateSqft) : rateSqft).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.system_total && (
+                                  <td className="border-r px-2 py-1.5 text-right font-semibold text-gray-800 bg-gray-50 align-middle text-[10px] w-32">
+                                    ₹{(() => {
+                                      const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
+                                      const rawVal = rateSqft * displayQty;
+                                      return (roundOff ? Math.round(rawVal) : rawVal).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 });
+                                    })()}
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.override_rate && (
+                                  <td className="border-r px-1 py-1 text-center font-semibold text-gray-800 align-middle w-20">
+                                    <div className="flex flex-col gap-0.5">
+                                      <input
+                                        type="number"
+                                        value={overrideRates[boqItem.id] ?? globalOverrideValue}
+                                        disabled={isVersionSubmitted}
+                                        onWheel={(e) => e.currentTarget.blur()}
+                                        onChange={e => {
+                                          setOverrideRates(prev => ({ ...prev, [boqItem.id]: e.target.value }));
+                                          setOverrideTypes(prev => ({ ...prev, [boqItem.id]: globalOverrideType }));
+                                        }}
+                                        onBlur={async (e) => {
+                                          const val = e.target.value;
+                                          setOverrideRates(prev => ({ ...prev, [boqItem.id]: val }));
+                                          setOverrideTypes(prev => ({ ...prev, [boqItem.id]: globalOverrideType }));
+                                          const oldRate = tableData.finalize_override_rate ?? "";
+                                          const newRate = val === "" ? "" : val;
+                                          await saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, val === "" ? undefined : val, undefined, undefined, globalOverrideType,
+                                            String(oldRate) !== String(newRate) ? { field: "Override Rate", oldValue: oldRate, newValue: newRate } : undefined);
+                                        }}
+                                        className={`w-full border border-transparent focus:border-2 focus:border-blue-500 rounded p-0.5 text-[10px] focus:text-[12px] focus:ring-1 ring-gray-300 outline-none bg-gray-50 focus:bg-white text-center font-semibold h-6 focus:h-7 transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${getIsModified(boqItem.id, "rate", overrideRates[boqItem.id] ?? "") ? "text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE] rounded" : ""}`}
+                                        placeholder="0.00"
+                                      />
+                                      {globalOverrideType === "percentage" && (
+                                        <div className="text-[8px] text-blue-600 font-semibold text-center bg-blue-50 rounded px-1 py-0.5">
+                                          {(() => {
+                                            const pctVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
+                                            const computedRate = rateSqft * pctVal / 100;
+                                            return `≈ ₹${roundOff ? Math.round(computedRate) : computedRate.toFixed(2)}`;
+                                          })()}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </td>
+                                )}
+                                {!hiddenPredefinedCols.override_total && (() => {
+                                  const overrideType = overrideTypes[boqItem.id] ?? globalOverrideType ?? "value";
+                                  const overrideInputVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
+                                  const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
+                                  const systemTotal = rateSqft * displayQty;
 
-                              // Calculate ALL columns first to ensure math remains correct even if some are hidden
-                              const allCells = allCols.map((col, idx) => {
-                                let valNum = 0;
-                                let isTotalColumn = col.isTotal;
-
-                                if (isTotalColumn) {
-                                  itemRunningTotal += accumulator;
-                                  accumulator = 0;
-                                  rowCalculatedValues[col.name] = itemRunningTotal;
-                                  valNum = itemRunningTotal;
-                                } else {
-                                  const itemColList = customColumns[boqItem.id] || [];
-                                  const itemCol = itemColList.find((c: any) => c.name === col.name) || col;
-                                  const baseSource = (itemCol as any).baseSource;
-                                  const currentBaseSource = baseSource || "Total Value (₹)";
-                                  const isCalculated = currentBaseSource && currentBaseSource !== "manual";
-
-                                  if (isCalculated) {
-                                    const _ctx: SrcCtx = {
-                                      totalVal: baseTotalValue, rate: rateSqft, qty: displayQty,
-                                      overrideRate: overrideRateForRender, overrideTotal: overrideTotalValForRender,
-                                      rowCalc: rowCalculatedValues, customVals: customColumnValues[boqItem.id]?.[0] || {},
-                                    };
-                                    const baseVal = resolveSource(baseSource, _ctx);
-                                    const multiplierSource = (itemCol as any).multiplierSource || "manual";
-                                    const manualMultiplier = (itemCol as any).percentageValue || 0;
-                                    const operator = (itemCol as any).operator || "%";
-                                    const multiplierVal = multiplierSource === "manual" ? manualMultiplier : resolveSource(multiplierSource, _ctx);
-                                    valNum = applyOperator(baseVal, multiplierVal, operator);
+                                  let effectiveOverrideRate = 0;
+                                  if (overrideType === "percentage") {
+                                    effectiveOverrideRate = rateSqft * overrideInputVal / 100;
                                   } else {
-                                    valNum = parseFloat(customColumnValues[boqItem.id]?.[0]?.[col.name] || "0") || 0;
+                                    effectiveOverrideRate = overrideInputVal;
                                   }
+                                  const markupTotal = effectiveOverrideRate * displayQty;
+                                  // % mode: adds markup on top. ₹ mode: replaces rate entirely.
+                                  const rawVal = overrideInputVal !== 0
+                                    ? (overrideType === "percentage" ? (systemTotal + markupTotal) : markupTotal)
+                                    : systemTotal;
 
-                                  rowCalculatedValues[col.name] = valNum;
-                                  accumulator += valNum;
-                                }
-
-                                if (col.hideColumn) return null;
-
-                                // Render the cell only if not hidden
-                                if (isTotalColumn) {
-                                  return (
-                                    <td key={`${col.name}-${idx}`} className={`border-r px-2 py-1.5 text-right font-semibold text-green-900 bg-green-100/40 text-[10px] ${getIsModified(boqItem.id, "columns", col.name) ? "text-[#1E3A8A] font-extrabold bg-[#EFF6FF] border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE]" : ""}`}>
-                                      ₹{(roundOff ? Math.round(valNum) : valNum).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
-                                    </td>
-                                  );
-                                } else {
-                                  const itemColList = customColumns[boqItem.id] || [];
-                                  const itemCol = itemColList.find((c: any) => c.name === col.name) || col;
-                                  const savedVal = customColumnValues[boqItem.id]?.[0]?.[col.name];
-                                  const currentBaseSource = (itemCol as any).baseSource || "Total Value (₹)";
-                                  const isCalculated = currentBaseSource && currentBaseSource !== "manual";
-
-                                  const displayVal = isCalculated
-                                    ? (roundOff ? Math.round(valNum).toString() : valNum.toFixed(2))
-                                    : ((savedVal !== undefined && savedVal !== null && savedVal !== "") ? String(savedVal) : "");
-                                  const itemMultiplier = (itemCol as any).percentageValue || 0;
-                                  const itemOp = (itemCol as any).operator || "%";
+                                  // Override Total should always be >= System Total. If an
+                                  // override (typically a flat ₹ replace) drives it below the
+                                  // system total, flag the cell in red so it's caught immediately.
+                                  const isBelowSystemTotal = rawVal < systemTotal;
 
                                   return (
                                     <td
-                                      key={`${col.name}-${idx}`}
-                                      className={`border-r px-2 py-1 relative group/cell align-middle text-[11px] min-w-[180px] ${isSupplyLabourExceeding(customColumns[boqItem.id] || [], col.name)
-                                        ? "bg-red-200 text-red-900 border-2 border-red-400"
-                                        : getIsModified(boqItem.id, "columns", col.name) ? "bg-[#EFF6FF] text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE]" : "bg-transparent"
+                                      className={`border-r px-2 py-1.5 text-right font-semibold align-middle text-[10px] w-32 ${isBelowSystemTotal
+                                        ? "bg-red-50 text-red-600"
+                                        : "text-gray-800 bg-gray-50"
                                         }`}
-                                      title={getIsModified(boqItem.id, "columns", col.name) ? "Modified from Template" : ""}
-                                      onDoubleClick={() => {
-                                        if (!isVersionSubmitted) {
-                                          setActiveFormulaCell({ itemId: boqItem.id, colName: col.name });
-                                        }
-                                      }}
+                                      title={isBelowSystemTotal ? "Override Total is lower than System Total" : undefined}
                                     >
-                                      <div className="flex flex-col h-full min-h-[45px] justify-between">
-                                        <div className={cn("absolute left-1 top-1 z-20 transition-all", activeFormulaCell?.itemId === boqItem.id && activeFormulaCell?.colName === col.name ? "pointer-events-auto opacity-100" : "pointer-events-none group-hover/cell:pointer-events-auto focus-within:pointer-events-auto")}>
-                                          <div className={cn("flex items-center gap-1 transition-opacity bg-white/95 p-1 rounded-md shadow-md border border-purple-200", activeFormulaCell?.itemId === boqItem.id && activeFormulaCell?.colName === col.name ? "opacity-100" : "opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100")}>
-                                            <select
-                                              className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
-                                              value={(itemCol as any).multiplierSource || "manual"}
-                                              disabled={isVersionSubmitted}
-                                              onChange={(e) => {
-                                                handleItemCalculation(boqItem.id, col.name, itemMultiplier, itemOp, e.target.value);
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === "Enter") {
-                                                  setActiveFormulaCell(null);
-                                                  saveItemLayout(boqItem.id);
-                                                }
-                                              }}
-                                            >
-                                              <option value="manual">Val</option>
-                                              <option value="Rate / Unit">I: Rate</option>
-                                              <option value="Unit">G: Unit</option>
-                                              <option value="Qty">H: Qty</option>
-                                              <option value="Total Value (₹)">J: Total</option>
-                                              <option value="Override Rate">K: O.Rate</option>
-                                              <option value="Override Total">L: O.Total</option>
-                                              {allCols.filter(c => c.name !== col.name).map((c) => {
-                                                const visibleCols = allCols.filter(vc => !vc.hideColumn);
-                                                const vIdx = visibleCols.findIndex(vc => vc.name === c.name);
-                                                return (
-                                                  <option key={c.name} value={c.name}>
-                                                    {getExcelColumnName(vIdx + 12)}: {c.name.substring(0, 8)}
-                                                  </option>
-                                                );
-                                              })}
-                                            </select>
-
-                                            <select
-                                              className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
-                                              value={(itemCol as any).baseSource || "Total Value (₹)"}
-                                              disabled={isVersionSubmitted}
-                                              onChange={(e) => {
-                                                handleItemCalculation(boqItem.id, col.name, itemMultiplier, itemOp, (itemCol as any).multiplierSource || "manual", e.target.value);
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === "Enter") {
-                                                  setActiveFormulaCell(null);
-                                                  saveItemLayout(boqItem.id);
-                                                }
-                                              }}
-                                            >
-                                              <option value="manual">Fixed Value</option>
-                                              <option value="Total Value (₹)">J: Total</option>
-
-                                              <option value="Rate / Unit">I: Rate</option>
-                                              <option value="Qty">H: Qty</option>
-                                              <option value="Override Rate">K: O.Rate</option>
-                                              <option value="Override Total">L: O.Total</option>
-                                              {allCols.filter(c => c.name !== col.name).map((c) => {
-                                                const visibleCols = allCols.filter(vc => !vc.hideColumn);
-                                                const vIdx = visibleCols.findIndex(vc => vc.name === c.name);
-                                                return (
-                                                  <option key={c.name} value={c.name}>
-                                                    {getExcelColumnName(vIdx + 12)}: {c.name.substring(0, 8)}
-                                                  </option>
-                                                );
-                                              })}
-                                            </select>
-
-                                            {((itemCol as any).multiplierSource || "manual") === "manual" && (
-                                              <input
-                                                type="number"
-                                                className="w-16 focus:w-20 h-6 focus:h-7 bg-white border border-purple-400 focus:border-2 focus:border-purple-600 rounded-md px-1.5 text-[11px] font-semibold text-purple-800 outline-none text-right shadow-sm focus:ring-1 ring-purple-600/30 transition-all duration-150 ease-out focus:relative focus:z-30"
-                                                value={itemMultiplier}
-                                                disabled={isVersionSubmitted}
-                                                onFocus={(e) => {
-                                                  if (!e.currentTarget.dataset.origVal) {
-                                                    e.currentTarget.dataset.origVal = itemMultiplier.toString();
-                                                  }
-                                                }}
-                                                onBlur={(e) => {
-                                                  const oldVal = parseFloat(e.currentTarget.dataset.origVal || "0") || 0;
-                                                  const newVal = parseFloat(e.target.value) || 0;
-                                                  if (activeVersionId && oldVal !== newVal) {
-                                                    let td2 = boqItem.table_data || {};
-                                                    if (typeof td2 === "string") try { td2 = JSON.parse(td2); } catch { td2 = {}; }
-                                                    const resolvedItemName = td2.product_name || boqItem.estimator || "Unknown Item";
-                                                    apiFetch(`/api/boq-versions/${activeVersionId}/log-field-change`, {
-                                                      method: "POST", headers: { "Content-Type": "application/json" },
-                                                      body: JSON.stringify({ field: `${col.name} (VAL %)`, oldValue: oldVal, newValue: newVal, itemName: resolvedItemName, itemId: boqItem.id })
-                                                    }).catch(() => { });
-                                                  }
-                                                  e.currentTarget.removeAttribute('data-orig-val');
-                                                }}
-                                                onWheel={(e) => e.currentTarget.blur()}
-                                                onChange={(e) => {
-                                                  const newVal = parseFloat(e.target.value) || 0;
-                                                  handleItemCalculation(boqItem.id, col.name, newVal, itemOp, (itemCol as any).multiplierSource || "manual", (itemCol as any).baseSource || "Total Value (₹)");
-                                                }}
-                                                onKeyDown={(e) => {
-                                                  if (e.key === "Enter") {
-                                                    setActiveFormulaCell(null);
-                                                    saveItemLayout(boqItem.id);
-                                                  }
-                                                }}
-                                              />
-                                            )}
-
-                                            <select
-                                              className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
-                                              value={itemOp}
-                                              disabled={isVersionSubmitted}
-                                              onChange={(e) => {
-                                                handleItemCalculation(boqItem.id, col.name, itemMultiplier, e.target.value, (itemCol as any).multiplierSource || "manual", (itemCol as any).baseSource || "Total Value (₹)");
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === "Enter") {
-                                                  setActiveFormulaCell(null);
-                                                  saveItemLayout(boqItem.id);
-                                                }
-                                              }}
-                                            >
-                                              <option value="%">%</option>
-                                              <option value="*">×</option>
-                                              <option value="/">÷</option>
-                                              <option value="+">+</option>
-                                            </select>
-
-                                            {/* Rate History icon — lives inside the hover overlay so it's always clickable */}
-                                            {(() => {
-                                              const lower = col.name.toLowerCase();
-                                              const isRateCol = lower.includes("rate") && (lower.includes("supply") || lower.includes("labour") || lower.includes("install") || lower.includes("labor"));
-                                              const prodId = tableData.product_id || tableData.material_id;
-                                              if (isRateCol && prodId) {
-                                                return (
-                                                  <RateSuggestionPopover
-                                                    productId={prodId}
-                                                    columnName={col.name}
-                                                    onSelect={(val) => {
-                                                      // 1. Switch to Fixed Value mode
-                                                      const itemColList = customColumns[boqItem.id] || [];
-                                                      const targetCol = itemColList.find((c: any) => c.name === col.name) || col;
-                                                      const updatedCol = { ...targetCol, baseSource: 'manual', multiplierSource: 'manual', percentageValue: 0 };
-                                                      const nextCols = itemColList.some((c: any) => c.name === col.name)
-                                                        ? itemColList.map((c: any) => c.name === col.name ? updatedCol : c)
-                                                        : [...itemColList, updatedCol];
-                                                      setCustomColumns(prev => ({ ...prev, [boqItem.id]: nextCols }));
-
-                                                      // 2. Set the value
-                                                      const nextVals = {
-                                                        ...customColumnValues[boqItem.id],
-                                                        0: { ...(customColumnValues[boqItem.id]?.[0] || {}), [col.name]: val }
-                                                      };
-                                                      setCustomColumnValues(prev => ({ ...prev, [boqItem.id]: nextVals }));
-
-                                                      // 3. Mark as from history
-                                                      setHistoryUsedFields(prev => ({
-                                                        ...prev,
-                                                        [boqItem.id]: { ...(prev[boqItem.id] || {}), [col.name]: true }
-                                                      }));
-
-                                                      // 4. Save & notify
-                                                      saveItemLayout(boqItem.id, nextCols, nextVals);
-                                                      toast({ title: "Rate Applied", description: `${col.name} set to ₹${val} from history.` });
-                                                    }}
-                                                    triggerClassName="p-1 rounded bg-blue-100 hover:bg-blue-200 border border-blue-300 text-blue-600 hover:text-blue-800 transition-colors"
-                                                  />
-                                                );
-                                              }
-                                              return null;
-                                            })()}
-                                          </div>
-                                        </div>
-
-                                        <div className="flex items-center">
-                                          <input
-                                            type="number"
-                                            disabled={isVersionSubmitted || isCalculated}
-                                            value={displayVal}
-                                            onWheel={(e) => e.currentTarget.blur()}
-                                            onChange={e => setCustomColumnValues(prev => ({
-                                              ...prev,
-                                              [boqItem.id]: {
-                                                ...prev[boqItem.id],
-                                                0: { ...(prev[boqItem.id]?.[0] || {}), [col.name]: e.target.value }
-                                              }
-                                            }))}
-                                            onBlur={() => {
-                                              const oldColVal = tableData.finalize_column_values?.[0]?.[col.name] ?? "";
-                                              const newColVal = customColumnValues[boqItem.id]?.[0]?.[col.name] ?? "";
-                                              saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-                                                String(oldColVal) !== String(newColVal) ? { field: col.name, oldValue: oldColVal, newValue: newColVal } : undefined);
-                                            }}
-                                            className={`w-full h-7 focus:h-8 border border-transparent focus:border-2 focus:border-blue-500 rounded px-1 py-0.5 text-[11px] focus:text-[13px] outline-none bg-transparent focus:bg-white text-right font-bold transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${historyUsedFields[boqItem.id]?.[col.name] ? 'text-blue-700' : 'text-gray-800'
-                                              }`}
-                                            placeholder="0.00"
-                                          />
-                                        </div>
-
-                                        {/* History used badge + Reset button */}
-                                        {historyUsedFields[boqItem.id]?.[col.name] && (
-                                          <div className="flex items-center justify-end gap-1 mt-0.5">
-                                            <span className="text-[8px] font-bold text-blue-500 uppercase tracking-tight bg-blue-50 border border-blue-200 rounded px-1 py-0.5 leading-none">📋 History</span>
-                                            <button
-                                              title="Reset to formula / clear history value"
-                                              className="text-[8px] font-bold text-red-400 hover:text-red-600 uppercase tracking-tight bg-red-50 border border-red-200 rounded px-1 py-0.5 leading-none transition-colors"
-                                              onClick={() => {
-                                                // Switch back to Total Value formula
-                                                const itemColList = customColumns[boqItem.id] || [];
-                                                const targetCol = itemColList.find((c: any) => c.name === col.name) || col;
-                                                const updatedCol = { ...targetCol, baseSource: 'Total Value (₹)', multiplierSource: 'manual', percentageValue: 0 };
-                                                const nextCols = itemColList.some((c: any) => c.name === col.name)
-                                                  ? itemColList.map((c: any) => c.name === col.name ? updatedCol : c)
-                                                  : [...itemColList, updatedCol];
-                                                setCustomColumns(prev => ({ ...prev, [boqItem.id]: nextCols }));
-
-                                                // Clear the value
-                                                const nextVals = {
-                                                  ...customColumnValues[boqItem.id],
-                                                  0: { ...(customColumnValues[boqItem.id]?.[0] || {}), [col.name]: '' }
-                                                };
-                                                setCustomColumnValues(prev => ({ ...prev, [boqItem.id]: nextVals }));
-
-                                                // Remove history flag
-                                                setHistoryUsedFields(prev => {
-                                                  const next = { ...prev };
-                                                  if (next[boqItem.id]) {
-                                                    const cols = { ...next[boqItem.id] };
-                                                    delete cols[col.name];
-                                                    next[boqItem.id] = cols;
-                                                  }
-                                                  return next;
-                                                });
-
-                                                saveItemLayout(boqItem.id, nextCols, nextVals);
-                                                toast({ title: "Reset", description: `${col.name} reverted to formula.` });
-                                              }}
-                                            >↩ Reset</button>
-                                          </div>
-                                        )}
-                                        {/* Row-level badges removed per user request */}
-                                      </div>
+                                      ₹{(roundOff ? Math.round(rawVal) : rawVal).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
                                     </td>
                                   );
-                                }
-                              });
+                                })()}
+                                {/* Custom columns */}
+                                {(() => {
+                                  const displayQty = getEffectiveQty(tableData, boqItem.id, productQuantities, productUnits, Number(currentStep11Items[0]?.qty || 0));
+                                  const baseTotalValue = rateSqft * displayQty;
 
-                              return allCells;
-                            })()}
-                          </Reorder.Item>
+                                  // Calculate effective override rate based on type
+                                  const overrideType = overrideTypes[boqItem.id] ?? globalOverrideType ?? "value";
+                                  const overrideInputVal = parseFloat((overrideRates[boqItem.id] ?? globalOverrideValue) || "0") || 0;
+                                  let effectiveOverrideRate = 0;
+                                  if (overrideType === "percentage") {
+                                    effectiveOverrideRate = rateSqft * overrideInputVal / 100;
+                                  } else {
+                                    effectiveOverrideRate = overrideInputVal;
+                                  }
+                                  const overrideRateForRender = roundOff ? Math.round(effectiveOverrideRate) : effectiveOverrideRate;
+                                  const overrideMarkupTotalForRender = roundOff ? Math.round(overrideRateForRender * displayQty) : overrideRateForRender * displayQty;
+                                  // % mode: adds markup on top. ₹ mode: replaces rate entirely.
+                                  const overrideTotalValForRender = overrideInputVal !== 0
+                                    ? (overrideType === "percentage" ? (baseTotalValue + overrideMarkupTotalForRender) : overrideMarkupTotalForRender)
+                                    : baseTotalValue;
+
+                                  let itemRunningTotal = overrideTotalValForRender;
+                                  let accumulator = 0;
+                                  const rowCalculatedValues: { [colName: string]: number } = {};
+
+                                  // Calculate ALL columns first to ensure math remains correct even if some are hidden
+                                  const allCells = allCols.map((col, idx) => {
+                                    let valNum = 0;
+                                    let isTotalColumn = col.isTotal;
+
+                                    if (isTotalColumn) {
+                                      itemRunningTotal += accumulator;
+                                      accumulator = 0;
+                                      rowCalculatedValues[col.name] = itemRunningTotal;
+                                      valNum = itemRunningTotal;
+                                    } else {
+                                      const itemColList = customColumns[boqItem.id] || [];
+                                      const itemCol = itemColList.find((c: any) => c.name === col.name) || col;
+                                      const baseSource = (itemCol as any).baseSource;
+                                      const currentBaseSource = baseSource || "Total Value (₹)";
+                                      const isCalculated = currentBaseSource && currentBaseSource !== "manual";
+
+                                      if (isCalculated) {
+                                        const _ctx: SrcCtx = {
+                                          totalVal: baseTotalValue, rate: rateSqft, qty: displayQty,
+                                          overrideRate: overrideRateForRender, overrideTotal: overrideTotalValForRender,
+                                          rowCalc: rowCalculatedValues, customVals: customColumnValues[boqItem.id]?.[0] || {},
+                                        };
+                                        const baseVal = resolveSource(baseSource, _ctx);
+                                        const multiplierSource = (itemCol as any).multiplierSource || "manual";
+                                        const manualMultiplier = (itemCol as any).percentageValue || 0;
+                                        const operator = (itemCol as any).operator || "%";
+                                        const multiplierVal = multiplierSource === "manual" ? manualMultiplier : resolveSource(multiplierSource, _ctx);
+                                        valNum = applyOperator(baseVal, multiplierVal, operator);
+                                      } else {
+                                        valNum = parseFloat(customColumnValues[boqItem.id]?.[0]?.[col.name] || "0") || 0;
+                                      }
+
+                                      rowCalculatedValues[col.name] = valNum;
+                                      accumulator += valNum;
+                                    }
+
+                                    if (col.hideColumn) return null;
+
+                                    // Render the cell only if not hidden
+                                    if (isTotalColumn) {
+                                      return (
+                                        <td key={`${col.name}-${idx}`} className={`border-r px-2 py-1.5 text-right font-semibold text-green-900 bg-green-100/40 text-[10px] ${getIsModified(boqItem.id, "columns", col.name) ? "text-[#1E3A8A] font-extrabold bg-[#EFF6FF] border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE]" : ""}`}>
+                                          ₹{(roundOff ? Math.round(valNum) : valNum).toLocaleString(undefined, { minimumFractionDigits: roundOff ? 0 : 2, maximumFractionDigits: roundOff ? 0 : 2 })}
+                                        </td>
+                                      );
+                                    } else {
+                                      const itemColList = customColumns[boqItem.id] || [];
+                                      const itemCol = itemColList.find((c: any) => c.name === col.name) || col;
+                                      const savedVal = customColumnValues[boqItem.id]?.[0]?.[col.name];
+                                      const currentBaseSource = (itemCol as any).baseSource || "Total Value (₹)";
+                                      const isCalculated = currentBaseSource && currentBaseSource !== "manual";
+
+                                      const displayVal = isCalculated
+                                        ? (roundOff ? Math.round(valNum).toString() : valNum.toFixed(2))
+                                        : ((savedVal !== undefined && savedVal !== null && savedVal !== "") ? String(savedVal) : "");
+                                      const itemMultiplier = (itemCol as any).percentageValue || 0;
+                                      const itemOp = (itemCol as any).operator || "%";
+
+                                      return (
+                                        <td
+                                          key={`${col.name}-${idx}`}
+                                          className={`border-r px-2 py-1 relative group/cell align-middle text-[11px] min-w-[180px] ${isSupplyLabourExceeding(customColumns[boqItem.id] || [], col.name)
+                                            ? "bg-red-200 text-red-900 border-2 border-red-400"
+                                            : getIsModified(boqItem.id, "columns", col.name) ? "bg-[#EFF6FF] text-[#1E3A8A] font-extrabold border-2 border-[#93C5FD] ring-2 ring-[#BFDBFE]" : "bg-transparent"
+                                            }`}
+                                          title={getIsModified(boqItem.id, "columns", col.name) ? "Modified from Template" : ""}
+                                          onDoubleClick={() => {
+                                            if (!isVersionSubmitted) {
+                                              setActiveFormulaCell({ itemId: boqItem.id, colName: col.name });
+                                            }
+                                          }}
+                                        >
+                                          <div className="flex flex-col h-full min-h-[45px] justify-between">
+                                            <div className={cn("absolute left-1 top-1 z-20 transition-all", activeFormulaCell?.itemId === boqItem.id && activeFormulaCell?.colName === col.name ? "pointer-events-auto opacity-100" : "pointer-events-none group-hover/cell:pointer-events-auto focus-within:pointer-events-auto")}>
+                                              <div className={cn("flex items-center gap-1 transition-opacity bg-white/95 p-1 rounded-md shadow-md border border-purple-200", activeFormulaCell?.itemId === boqItem.id && activeFormulaCell?.colName === col.name ? "opacity-100" : "opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100")}>
+                                                <select
+                                                  className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
+                                                  value={(itemCol as any).multiplierSource || "manual"}
+                                                  disabled={isVersionSubmitted}
+                                                  onChange={(e) => {
+                                                    handleItemCalculation(boqItem.id, col.name, itemMultiplier, itemOp, e.target.value);
+                                                  }}
+                                                  onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                      setActiveFormulaCell(null);
+                                                      saveItemLayout(boqItem.id);
+                                                    }
+                                                  }}
+                                                >
+                                                  <option value="manual">Val</option>
+                                                  <option value="Rate / Unit">I: Rate</option>
+                                                  <option value="Unit">G: Unit</option>
+                                                  <option value="Qty">H: Qty</option>
+                                                  <option value="Total Value (₹)">J: Total</option>
+                                                  <option value="Override Rate">K: O.Rate</option>
+                                                  <option value="Override Total">L: O.Total</option>
+                                                  {allCols.filter(c => c.name !== col.name).map((c) => {
+                                                    const visibleCols = allCols.filter(vc => !vc.hideColumn);
+                                                    const vIdx = visibleCols.findIndex(vc => vc.name === c.name);
+                                                    return (
+                                                      <option key={c.name} value={c.name}>
+                                                        {getExcelColumnName(vIdx + 12)}: {c.name.substring(0, 8)}
+                                                      </option>
+                                                    );
+                                                  })}
+                                                </select>
+
+                                                <select
+                                                  className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
+                                                  value={(itemCol as any).baseSource || "Total Value (₹)"}
+                                                  disabled={isVersionSubmitted}
+                                                  onChange={(e) => {
+                                                    handleItemCalculation(boqItem.id, col.name, itemMultiplier, itemOp, (itemCol as any).multiplierSource || "manual", e.target.value);
+                                                  }}
+                                                  onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                      setActiveFormulaCell(null);
+                                                      saveItemLayout(boqItem.id);
+                                                    }
+                                                  }}
+                                                >
+                                                  <option value="manual">Fixed Value</option>
+                                                  <option value="Total Value (₹)">J: Total</option>
+
+                                                  <option value="Rate / Unit">I: Rate</option>
+                                                  <option value="Qty">H: Qty</option>
+                                                  <option value="Override Rate">K: O.Rate</option>
+                                                  <option value="Override Total">L: O.Total</option>
+                                                  {allCols.filter(c => c.name !== col.name).map((c) => {
+                                                    const visibleCols = allCols.filter(vc => !vc.hideColumn);
+                                                    const vIdx = visibleCols.findIndex(vc => vc.name === c.name);
+                                                    return (
+                                                      <option key={c.name} value={c.name}>
+                                                        {getExcelColumnName(vIdx + 12)}: {c.name.substring(0, 8)}
+                                                      </option>
+                                                    );
+                                                  })}
+                                                </select>
+
+                                                {((itemCol as any).multiplierSource || "manual") === "manual" && (
+                                                  <input
+                                                    type="number"
+                                                    className="w-16 focus:w-20 h-6 focus:h-7 bg-white border border-purple-400 focus:border-2 focus:border-purple-600 rounded-md px-1.5 text-[11px] font-semibold text-purple-800 outline-none text-right shadow-sm focus:ring-1 ring-purple-600/30 transition-all duration-150 ease-out focus:relative focus:z-30"
+                                                    value={itemMultiplier}
+                                                    disabled={isVersionSubmitted}
+                                                    onFocus={(e) => {
+                                                      if (!e.currentTarget.dataset.origVal) {
+                                                        e.currentTarget.dataset.origVal = itemMultiplier.toString();
+                                                      }
+                                                    }}
+                                                    onBlur={(e) => {
+                                                      const oldVal = parseFloat(e.currentTarget.dataset.origVal || "0") || 0;
+                                                      const newVal = parseFloat(e.target.value) || 0;
+                                                      if (activeVersionId && oldVal !== newVal) {
+                                                        let td2 = boqItem.table_data || {};
+                                                        if (typeof td2 === "string") try { td2 = JSON.parse(td2); } catch { td2 = {}; }
+                                                        const resolvedItemName = td2.product_name || boqItem.estimator || "Unknown Item";
+                                                        apiFetch(`/api/boq-versions/${activeVersionId}/log-field-change`, {
+                                                          method: "POST", headers: { "Content-Type": "application/json" },
+                                                          body: JSON.stringify({ field: `${col.name} (VAL %)`, oldValue: oldVal, newValue: newVal, itemName: resolvedItemName, itemId: boqItem.id })
+                                                        }).catch(() => { });
+                                                      }
+                                                      e.currentTarget.removeAttribute('data-orig-val');
+                                                    }}
+                                                    onWheel={(e) => e.currentTarget.blur()}
+                                                    onChange={(e) => {
+                                                      const newVal = parseFloat(e.target.value) || 0;
+                                                      handleItemCalculation(boqItem.id, col.name, newVal, itemOp, (itemCol as any).multiplierSource || "manual", (itemCol as any).baseSource || "Total Value (₹)");
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                      if (e.key === "Enter") {
+                                                        setActiveFormulaCell(null);
+                                                        saveItemLayout(boqItem.id);
+                                                      }
+                                                    }}
+                                                  />
+                                                )}
+
+                                                <select
+                                                  className="bg-white border border-purple-300 rounded text-[10px] font-semibold text-purple-700 outline-none h-6 px-1 cursor-pointer"
+                                                  value={itemOp}
+                                                  disabled={isVersionSubmitted}
+                                                  onChange={(e) => {
+                                                    handleItemCalculation(boqItem.id, col.name, itemMultiplier, e.target.value, (itemCol as any).multiplierSource || "manual", (itemCol as any).baseSource || "Total Value (₹)");
+                                                  }}
+                                                  onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                      setActiveFormulaCell(null);
+                                                      saveItemLayout(boqItem.id);
+                                                    }
+                                                  }}
+                                                >
+                                                  <option value="%">%</option>
+                                                  <option value="*">×</option>
+                                                  <option value="/">÷</option>
+                                                  <option value="+">+</option>
+                                                </select>
+
+                                                {/* Rate History icon — lives inside the hover overlay so it's always clickable */}
+                                                {(() => {
+                                                  const lower = col.name.toLowerCase();
+                                                  const isRateCol = lower.includes("rate") && (lower.includes("supply") || lower.includes("labour") || lower.includes("install") || lower.includes("labor"));
+                                                  const prodId = tableData.product_id || tableData.material_id;
+                                                  if (isRateCol && prodId) {
+                                                    return (
+                                                      <RateSuggestionPopover
+                                                        productId={prodId}
+                                                        columnName={col.name}
+                                                        onSelect={(val) => {
+                                                          // 1. Switch to Fixed Value mode
+                                                          const itemColList = customColumns[boqItem.id] || [];
+                                                          const targetCol = itemColList.find((c: any) => c.name === col.name) || col;
+                                                          const updatedCol = { ...targetCol, baseSource: 'manual', multiplierSource: 'manual', percentageValue: 0 };
+                                                          const nextCols = itemColList.some((c: any) => c.name === col.name)
+                                                            ? itemColList.map((c: any) => c.name === col.name ? updatedCol : c)
+                                                            : [...itemColList, updatedCol];
+                                                          setCustomColumns(prev => ({ ...prev, [boqItem.id]: nextCols }));
+
+                                                          // 2. Set the value
+                                                          const nextVals = {
+                                                            ...customColumnValues[boqItem.id],
+                                                            0: { ...(customColumnValues[boqItem.id]?.[0] || {}), [col.name]: val }
+                                                          };
+                                                          setCustomColumnValues(prev => ({ ...prev, [boqItem.id]: nextVals }));
+
+                                                          // 3. Mark as from history
+                                                          setHistoryUsedFields(prev => ({
+                                                            ...prev,
+                                                            [boqItem.id]: { ...(prev[boqItem.id] || {}), [col.name]: true }
+                                                          }));
+
+                                                          // 4. Save & notify
+                                                          saveItemLayout(boqItem.id, nextCols, nextVals);
+                                                          toast({ title: "Rate Applied", description: `${col.name} set to ₹${val} from history.` });
+                                                        }}
+                                                        triggerClassName="p-1 rounded bg-blue-100 hover:bg-blue-200 border border-blue-300 text-blue-600 hover:text-blue-800 transition-colors"
+                                                      />
+                                                    );
+                                                  }
+                                                  return null;
+                                                })()}
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center">
+                                              <input
+                                                type="number"
+                                                disabled={isVersionSubmitted || isCalculated}
+                                                value={displayVal}
+                                                onWheel={(e) => e.currentTarget.blur()}
+                                                onChange={e => setCustomColumnValues(prev => ({
+                                                  ...prev,
+                                                  [boqItem.id]: {
+                                                    ...prev[boqItem.id],
+                                                    0: { ...(prev[boqItem.id]?.[0] || {}), [col.name]: e.target.value }
+                                                  }
+                                                }))}
+                                                onBlur={() => {
+                                                  const oldColVal = tableData.finalize_column_values?.[0]?.[col.name] ?? "";
+                                                  const newColVal = customColumnValues[boqItem.id]?.[0]?.[col.name] ?? "";
+                                                  saveItemLayout(boqItem.id, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                                                    String(oldColVal) !== String(newColVal) ? { field: col.name, oldValue: oldColVal, newValue: newColVal } : undefined);
+                                                }}
+                                                className={`w-full h-7 focus:h-8 border border-transparent focus:border-2 focus:border-blue-500 rounded px-1 py-0.5 text-[11px] focus:text-[13px] outline-none bg-transparent focus:bg-white text-right font-bold transition-all duration-150 ease-out focus:relative focus:z-30 focus:shadow-md ${historyUsedFields[boqItem.id]?.[col.name] ? 'text-blue-700' : 'text-gray-800'
+                                                  }`}
+                                                placeholder="0.00"
+                                              />
+                                            </div>
+
+                                            {/* History used badge + Reset button */}
+                                            {historyUsedFields[boqItem.id]?.[col.name] && (
+                                              <div className="flex items-center justify-end gap-1 mt-0.5">
+                                                <span className="text-[8px] font-bold text-blue-500 uppercase tracking-tight bg-blue-50 border border-blue-200 rounded px-1 py-0.5 leading-none">📋 History</span>
+                                                <button
+                                                  title="Reset to formula / clear history value"
+                                                  className="text-[8px] font-bold text-red-400 hover:text-red-600 uppercase tracking-tight bg-red-50 border border-red-200 rounded px-1 py-0.5 leading-none transition-colors"
+                                                  onClick={() => {
+                                                    // Switch back to Total Value formula
+                                                    const itemColList = customColumns[boqItem.id] || [];
+                                                    const targetCol = itemColList.find((c: any) => c.name === col.name) || col;
+                                                    const updatedCol = { ...targetCol, baseSource: 'Total Value (₹)', multiplierSource: 'manual', percentageValue: 0 };
+                                                    const nextCols = itemColList.some((c: any) => c.name === col.name)
+                                                      ? itemColList.map((c: any) => c.name === col.name ? updatedCol : c)
+                                                      : [...itemColList, updatedCol];
+                                                    setCustomColumns(prev => ({ ...prev, [boqItem.id]: nextCols }));
+
+                                                    // Clear the value
+                                                    const nextVals = {
+                                                      ...customColumnValues[boqItem.id],
+                                                      0: { ...(customColumnValues[boqItem.id]?.[0] || {}), [col.name]: '' }
+                                                    };
+                                                    setCustomColumnValues(prev => ({ ...prev, [boqItem.id]: nextVals }));
+
+                                                    // Remove history flag
+                                                    setHistoryUsedFields(prev => {
+                                                      const next = { ...prev };
+                                                      if (next[boqItem.id]) {
+                                                        const cols = { ...next[boqItem.id] };
+                                                        delete cols[col.name];
+                                                        next[boqItem.id] = cols;
+                                                      }
+                                                      return next;
+                                                    });
+
+                                                    saveItemLayout(boqItem.id, nextCols, nextVals);
+                                                    toast({ title: "Reset", description: `${col.name} reverted to formula.` });
+                                                  }}
+                                                >↩ Reset</button>
+                                              </div>
+                                            )}
+                                            {/* Row-level badges removed per user request */}
+                                          </div>
+                                        </td>
+                                      );
+                                    }
+                                  });
+
+                                  return allCells;
+                                })()}
+                              </Reorder.Item>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </Reorder.Group>

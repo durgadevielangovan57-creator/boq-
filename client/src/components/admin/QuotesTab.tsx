@@ -21,6 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
+import { downloadQuoteItemTemplate } from "@/lib/quoteItemTemplate";
 import apiFetch from "@/lib/api";
 import { MaterialPickerDialog, PickedMaterial } from "./MaterialPickerDialog";
 import { QuoteMaterialSubmitDialog } from "./QuoteMaterialSubmitDialog";
@@ -233,6 +234,9 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
                             <div className="flex items-center justify-between">
                                 <Label className="text-sm font-semibold">Items — vendor will only fill in the Rate</Label>
                                 <div>
+                                    <Button type="button" variant="outline" size="sm" className="mr-2" onClick={() => downloadQuoteItemTemplate().catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
+                                        <Download className="h-3.5 w-3.5 mr-1" /> Download Template
+                                    </Button>
                                     <Button type="button" variant="outline" size="sm" onClick={() => setImportDialogOpen(true)}>
                                         <Upload className="h-3.5 w-3.5 mr-1" /> Import from Excel
                                     </Button>
@@ -335,6 +339,12 @@ function CreateQuoteDialog({ open, onOpenChange, onCreated }: { open: boolean; o
                                 </div>
                                 <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 text-[11px] text-indigo-700 leading-relaxed">
                                     <span className="font-bold">Flexible Mapping:</span> your file can have any column names/order. After uploading, you'll pick which column is the Item Name, Spec, UOM, and Quantity — the rest are ignored.
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-emerald-100 bg-emerald-50/60">
+                                    <p className="text-[11px] text-emerald-800">To avoid mapping issues, fill in our ready-made template and upload it here.</p>
+                                    <Button type="button" variant="outline" size="sm" onClick={() => downloadQuoteItemTemplate().catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
+                                        <Download className="h-3.5 w-3.5 mr-1" /> Download Template
+                                    </Button>
                                 </div>
                             </div>
                         ) : isParsingImport ? (
@@ -1968,24 +1978,46 @@ export function QuotesTab() {
 
     const copyLink = async (id: string) => {
         try {
-            const res = await apiFetch(`/api/fb/quotes/${id}/open-link`, { method: "POST" });
-            if (!res.ok) throw new Error();
-            const { token } = await res.json();
-            const link = `${window.location.origin}/q/open/${token}`;
-            // navigator.clipboard requires HTTPS; fall back to execCommand for HTTP
+            const linkRequest = apiFetch(`/api/fb/quotes/${id}/open-link`, { method: "POST" }).then(async (res) => {
+                if (!res.ok) throw new Error();
+                const { token } = await res.json();
+                return `${window.location.origin}/q/open/${token}`;
+            });
+
+            // Safari only allows copying straight from the click, so start the copy now
+            // and hand it the link when the server replies.
+            let copied = false;
             try {
-                await navigator.clipboard.writeText(link);
+                await navigator.clipboard.write([
+                    new ClipboardItem({ "text/plain": linkRequest.then((l) => new Blob([l], { type: "text/plain" })) }),
+                ]);
+                copied = true;
             } catch {
-                const ta = document.createElement("textarea");
-                ta.value = link;
-                ta.style.position = "fixed";
-                ta.style.opacity = "0";
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand("copy");
-                document.body.removeChild(ta);
+                // Not supported or blocked: try the older ways below.
             }
-            toast({ title: "Link copied", description: "Share it with any vendor — they'll enter their shop name and submit rates." });
+
+            const link = await linkRequest;
+            if (!copied) {
+                // navigator.clipboard requires HTTPS; fall back to execCommand for HTTP
+                try {
+                    await navigator.clipboard.writeText(link);
+                    copied = true;
+                } catch {
+                    const ta = document.createElement("textarea");
+                    ta.value = link;
+                    ta.style.position = "fixed";
+                    ta.style.opacity = "0";
+                    document.body.appendChild(ta);
+                    ta.select();
+                    copied = document.execCommand("copy");
+                    document.body.removeChild(ta);
+                }
+            }
+            if (copied) {
+                toast({ title: "Link copied", description: "Share it with any vendor — they'll enter their shop name and submit rates." });
+            } else {
+                window.prompt("Copy this link:", link);
+            }
             load();
         } catch {
             toast({ title: "Error", description: "Failed to create/copy link", variant: "destructive" });

@@ -55,6 +55,8 @@ import { VersionStatusBanner } from './components/VersionStatusBanner';
 import { BoqItemCard, IconActionButton } from './components/BoqItemCard';
 import { ProductFocusDialog } from './components/ProductFocusDialog';
 import { BoqItemRow } from './components/BoqItemRow';
+import { CombineProductsButton, CombinedProductHeader } from './components/CombinedProducts';
+import { clusterItems, mergeCombinedRows, groupDetails, ExportBlock, CombinedGroup } from '@/lib/combinedProducts';
 import { HistorySection } from './components/HistorySection';
 import { ApprovalsList } from './components/ApprovalsList';
 import { ApprovalPreviewDialog } from './components/ApprovalPreviewDialog';
@@ -2247,6 +2249,53 @@ export default function CreateBom() {
   const getEditedValue = (itemKey: string, field: string, original: any) =>
     editedFields[itemKey]?.[field] ?? original;
 
+  // ── Combined products ──────────────────────────────────────────────────────
+  const [openGroupIds, setOpenGroupIds] = useState<string[]>([]);
+  const setCombinedGroup = async (ids: string[], group: CombinedGroup | null) => {
+    try {
+      await handleSaveProject(); // flush pending edits first
+      for (const item of boqItems.filter(i => ids.includes(i.id))) {
+        const res = await apiFetch(`/api/boq-items/${encodeURIComponent(item.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ table_data: parseTableData(item.table_data), changed_fields: { combined_group: group } }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        setBoqItems(prev => prev.map(i => i.id === item.id ? { ...i, table_data: { ...parseTableData(i.table_data), combined_group: group } } : i));
+      }
+      return true;
+    } catch (err) {
+      console.error(err);
+      toast({ title: "Error", description: group ? "Could not combine products" : "Could not ungroup products", variant: "destructive" });
+      await loadBoqItemsAndEdits();
+      return false;
+    }
+  };
+
+  const setCombinedTarget = async (members: BOMItem[], value: number) => {
+    try {
+      await handleSaveProject();
+      const factor = value / Number(parseTableData(members[0].table_data).targetRequiredQty);
+      for (const item of members) {
+        const td = parseTableData(item.table_data);
+        const targetRequiredQty = Number((Number(td.targetRequiredQty) * factor).toFixed(2));
+        // Update the card at once, keeping whatever else is in the latest state.
+        setBoqItems(prev => prev.map(i => i.id === item.id ? { ...i, table_data: { ...parseTableData(i.table_data), targetRequiredQty } } : i));
+        const res = await apiFetch(`/api/boq-items/${encodeURIComponent(item.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ table_data: { ...td, targetRequiredQty }, changed_fields: { targetRequiredQty } }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+      }
+      toast({ title: "Target updated", description: `Applied to ${members.length} products` });
+    } catch (err) {
+      console.error(err);
+      toast({ title: "Error", description: "Could not update the target for every product. Check each one.", variant: "destructive" });
+      await loadBoqItemsAndEdits();
+    }
+  };
+
   // ── Generate Quote: group the current BOM's materials by shop ──────────────
   // Mirrors the same rate/qty resolution used by the Excel/PDF export above
   // (engine materialLines use supplyRate+installRate, manual step11 rows use
@@ -3218,8 +3267,10 @@ export default function CreateBom() {
       exportData.push(mainHeaders);
 
       let grandTotal = 0;
+      const blocks: ExportBlock[] = [];
 
       boqItems.forEach((boqItem, boqIdx) => {
+        const start = exportData.length;
         const tableData = parseTableData(boqItem.table_data);
         const step11Items = Array.isArray(tableData.step11_items) ? tableData.step11_items : [];
         const productName = tableData.product_name || boqItem.estimator;
@@ -3374,12 +3425,25 @@ export default function CreateBom() {
         exportData.push(["", "Grand Total", "", "", "", "", "", "", "", "", productGrandTotal]);
         exportData.push([]); // spacing
         grandTotal += productGrandTotal;
+        blocks.push({ item: boqItem, start, end: exportData.length, lines: displayLines.length, total: productGrandTotal, adj: roundOff });
       });
 
       // Grand total row
       exportData.push(["", "GRAND TOTAL", "", "", "", "", "", "", "", "", grandTotal]);
 
-      const worksheet = XLSX.utils.aoa_to_sheet(exportData);
+      const mergedData = mergeCombinedRows(exportData, blocks, {
+        header: (sl, name, s, tds) => {
+          const d = groupDetails(tds.map(td => ({ table_data: td })));
+          const codes = [d.hsn && `HSN: ${d.hsn}`, d.sac && `SAC: ${d.sac}`].filter(Boolean).join(", ");
+          return [sl, Array.from(new Set(tds.map(t => t.category || "-"))).join(", "), (name + (codes ? ` [${codes}]` : "")).toUpperCase(), "",
+            d.description, s.unit, "", s.qty, "", s.rate, ""];
+        },
+        adjustment: v => ["", "Round Off (Adjustment)", "", "", "", "", "", "", "", "", v],
+        total: v => ["", "Grand Total", "", "", "", "", "", "", "", "", v],
+        spacer: () => [],
+      });
+
+      const worksheet = XLSX.utils.aoa_to_sheet(mergedData);
 
       // Add some basic styling/formatting
       worksheet['!cols'] = [
@@ -3475,8 +3539,10 @@ export default function CreateBom() {
       const tableBody: any[] = [];
       const rowImages: { [rowIndex: number]: string } = {};
       let grandTotal = 0;
+      const blocks: ExportBlock[] = [];
 
       boqItems.forEach((boqItem, boqIdx) => {
+        const start = tableBody.length;
         const td = parseTableData(boqItem.table_data);
         const step11Items = Array.isArray(td.step11_items) ? td.step11_items : [];
         const productName = td.product_name || boqItem.estimator;
@@ -3643,6 +3709,7 @@ export default function CreateBom() {
         ]);
 
         grandTotal += productGrandTotal;
+        blocks.push({ item: boqItem, start, end: tableBody.length, lines: displayLines.length, total: productGrandTotal, adj: roundOff });
       });
 
       // Grand Total Row (Dark accent)
@@ -3651,11 +3718,29 @@ export default function CreateBom() {
         { content: grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { fontStyle: 'bold', halign: 'right', fillColor: [41, 41, 41], textColor: [255, 255, 255] } }
       ]);
 
+      // Combined products print as one entry; images follow their rows.
+      const imageByRow = new Map(Object.entries(rowImages).map(([i, img]) => [tableBody[Number(i)], img]));
+      const fmt2 = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const grey = { fontStyle: 'bold', fillColor: [240, 240, 240] };
+      const mergedBody = mergeCombinedRows(tableBody, blocks, {
+        header: (sl, name, s, tds) => [
+          { content: sl, styles: grey },
+          { content: "", styles: grey },
+          { content: Array.from(new Set(tds.map(t => t.category || "-"))).join(", ").toUpperCase(), styles: grey },
+          { content: name.toUpperCase(), styles: grey },
+          { content: [`Qty: ${s.qtyLabel}`, `Rate: ${fmt2(s.rate)} per ${s.unit}`, ...(d => [d.hsn && `HSN: ${d.hsn}`, d.sac && `SAC: ${d.sac}`, d.description])(groupDetails(tds.map(td => ({ table_data: td }))))].filter(Boolean).join(" | "), colSpan: 8, styles: grey },
+        ],
+        adjustment: v => [{ content: "", colSpan: 10 }, { content: "Round Off" }, { content: (v > 0 ? "+" : "") + fmt2(v), styles: { halign: 'right' } }],
+        total: v => [{ content: "", colSpan: 10 }, { content: "Grand Total", styles: grey }, { content: fmt2(v), styles: { ...grey, halign: 'right' } }],
+      });
+      Object.keys(rowImages).forEach(k => delete rowImages[Number(k)]);
+      mergedBody.forEach((row, i) => { const img = imageByRow.get(row); if (img) rowImages[i] = img; });
+
       // 4. Render Table
       // @ts-ignore
       autoTable(doc, {
         head: [tableHeaders],
-        body: tableBody,
+        body: mergedBody,
         startY: 42,
         styles: { fontSize: 7, cellPadding: 1.5, lineColor: [220, 220, 220], lineWidth: 0.1 },
         headStyles: { fillColor: [41, 41, 41], textColor: [255, 255, 255], fontStyle: "bold" },
@@ -4647,8 +4732,10 @@ export default function CreateBom() {
                             });
 
                             const effectivePageSize = isSinglePage ? 1000 : pageSize;
-                            const totalPages = Math.ceil(filteredItems.length / effectivePageSize);
-                            const paginatedItems = filteredItems.slice((currentPage - 1) * effectivePageSize, currentPage * effectivePageSize);
+                            const entries = clusterItems<BOMItem>(filteredItems);
+                            const totalPages = Math.ceil(entries.length / effectivePageSize);
+                            const paginatedItems = entries.slice((currentPage - 1) * effectivePageSize, currentPage * effectivePageSize).flatMap(e => e.items);
+                            const allEntries = clusterItems<BOMItem>(boqItems);
 
                             return (
                               <div className="space-y-6">
@@ -4762,84 +4849,105 @@ export default function CreateBom() {
                                   </div>
                                 )}
 
+                                <CombineProductsButton items={boqItems} disabled={isVersionSubmitted}
+                                  onCombine={(ids, name) => setCombinedGroup(ids, { id: `grp-${Date.now()}`, name })} />
+
                                 <div className="space-y-6">
                                   {paginatedItems.map((boqItem: BOMItem, pIdx: number) => {
                                     const boqIdx = boqItems.findIndex(bi => bi.id === boqItem.id);
                                     // Use the global index in the sorted list to ensure sequential numbering across categories
                                     const displayIdx = sortedAllItems.findIndex(bi => bi.id === boqItem.id);
 
+                                    const entry = allEntries.find(e => e.items.some(i => i.id === boqItem.id));
+                                    const group = entry?.group;
+                                    const groupOpen = !!group && openGroupIds.includes(group.id);
+                                    const isGroupHead = !!group && paginatedItems.find(i => entry!.items.some(m => m.id === i.id))?.id === boqItem.id;
+
                                     return (
-                                      <div key={boqItem.id} id={`boq-item-card-${boqItem.id}`} className="relative transition-all duration-300">
-                                        {!isVersionSubmitted && (
-                                          <div className="absolute -left-5 top-[22px] z-10">
-                                            <Checkbox
-                                              checked={selectedBoqIds.includes(boqItem.id)}
-                                              onCheckedChange={(c) => toggleBoqSelected(boqItem.id, !!c)}
-                                              aria-label="Select product"
+                                      <React.Fragment key={boqItem.id}>
+                                        {group && isGroupHead && (
+                                          <CombinedProductHeader group={group} members={entry!.items}
+                                            total={entry!.items.reduce((a, i) => a + getSingleBoqItemTotal(i), 0)}
+                                            open={groupOpen}
+                                            onToggle={() => setOpenGroupIds(p => groupOpen ? p.filter(x => x !== group.id) : [...p, group.id])}
+                                            onTarget={isVersionSubmitted ? undefined : value => setCombinedTarget(entry!.items, value)}
+                                            onDetails={isVersionSubmitted ? undefined : details => setCombinedGroup(entry!.items.map(i => i.id), details)}
+                                            onUngroup={isVersionSubmitted ? undefined : () => setCombinedGroup(entry!.items.map(i => i.id), null)} />
+                                        )}
+                                        {(!group || groupOpen) && (
+                                          <div id={`boq-item-card-${boqItem.id}`} className={cn("relative transition-all duration-300", group && "ml-4 border-l-4 border-purple-200 pl-4")}>
+                                            {!isVersionSubmitted && (
+                                              <div className="absolute -left-5 top-[22px] z-10">
+                                                <Checkbox
+                                                  checked={selectedBoqIds.includes(boqItem.id)}
+                                                  onCheckedChange={(c) => toggleBoqSelected(boqItem.id, !!c)}
+                                                  aria-label="Select product"
+                                                />
+                                              </div>
+                                            )}
+                                            <BoqItemCard boqItem={boqItem} boqIdx={displayIdx} isVersionSubmitted={isVersionSubmitted}
+                                              expandedProductIds={expandedProductIds} setExpandedProductIds={setExpandedProductIds}
+                                              getEditedValue={getEditedValue} updateEditedField={updateEditedField}
+                                              handleDeleteRow={handleDeleteRow} handleFinalizeProduct={handleFinalizeProduct}
+                                              handleAddItem={handleAddItem} loadBoqItemsAndEdits={loadBoqItemsAndEdits} setBoqItems={setBoqItems}
+                                              checkBudgetEarly={checkBudgetEarly} handleSaveProject={handleSaveProject}
+                                              onAnalysis={(name) => setAnalysisProduct(name)}
+                                              onFocusProduct={handleFocusProduct}
+                                              allProductNames={boqItems.map(bi => parseTableData(bi.table_data).product_name).filter(Boolean)}
+                                              isCardDragOver={cardDragOverIdx === boqIdx}
+                                              onCardDragStart={(e) => { cardDragIdxRef.current = boqIdx; e.dataTransfer.effectAllowed = 'move'; }}
+                                              onCardDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setCardDragOverIdx(boqIdx); }}
+                                              onCardDrop={(e) => {
+                                                e.preventDefault();
+                                                setCardDragOverIdx(null);
+                                                const fromIdx = cardDragIdxRef.current;
+                                                if (fromIdx === null || fromIdx === boqIdx) return;
+                                                const reordered = [...boqItems];
+                                                const [moved] = reordered.splice(fromIdx, 1);
+                                                reordered.splice(boqIdx, 0, moved);
+                                                setBoqItems(reordered);
+                                                apiFetch('/api/boq-items/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: reordered.map(i => i.id) }) }).catch(console.error);
+                                                cardDragIdxRef.current = null;
+                                              }}
+                                              mismatches={activeMismatches.filter(m => m.boqItemId === boqItem.id)}
+                                              isCompactView={isCompactView}
+                                              onSaveAsTemplate={(item, live) => {
+                                                setTemplateToSave(item);
+                                                setTemplateLive(live || null);
+                                                setTemplateSaveMode("full");
+                                                setNewTemplateName(parseTableData(item.table_data).product_name || item.estimator);
+                                                setShowSaveTemplateDialog(true);
+                                              }}
+                                              editedFields={editedFields}
+                                              comments={comments}
+                                              users={users}
+                                              currentUser={user}
+                                              onAddComment={(versionId: string, itemId?: string) => {
+                                                const productName = parseTableData(boqItem.table_data).product_name || boqItem.estimator;
+                                                setCommentTarget({ type: itemId ? 'item' : 'product', id: itemId || boqItem.id, name: itemId ? `${productName} - Item ${itemId}` : productName });
+                                                setShowCommentDialog(true);
+                                              }}
+                                              selectedVersionId={selectedVersionId}
+                                              totalProducts={boqItems.length}
+                                              itemCategoryFilter={itemCategoryFilter}
+                                              bomButtonsEnabled={bomButtonsEnabled}
+                                              refreshComments={loadComments}
+                                              onProductOrdinalChange={(toIdx) => {
+                                                if (toIdx === displayIdx) return;
+                                                const reordered = [...boqItems];
+                                                const [moved] = reordered.splice(boqIdx, 1);
+                                                reordered.splice(toIdx, 0, moved);
+                                                setBoqItems(reordered);
+                                                apiFetch('/api/boq-items/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: reordered.map(i => i.id) }) }).catch(console.error);
+                                              }}
+                                              onBomShopRateChangeSubmitted={fetchBomShopRateRequests}
+                                              bomShopRateRequests={bomShopRateRequests}
+                                              manualItemRequests={manualItemRequests}
+                                              onManualItemRequestSubmitted={fetchManualItemRequests}
                                             />
                                           </div>
                                         )}
-                                        <BoqItemCard boqItem={boqItem} boqIdx={displayIdx} isVersionSubmitted={isVersionSubmitted}
-                                          expandedProductIds={expandedProductIds} setExpandedProductIds={setExpandedProductIds}
-                                          getEditedValue={getEditedValue} updateEditedField={updateEditedField}
-                                          handleDeleteRow={handleDeleteRow} handleFinalizeProduct={handleFinalizeProduct}
-                                          handleAddItem={handleAddItem} loadBoqItemsAndEdits={loadBoqItemsAndEdits} setBoqItems={setBoqItems}
-                                          checkBudgetEarly={checkBudgetEarly} handleSaveProject={handleSaveProject}
-                                          onAnalysis={(name) => setAnalysisProduct(name)}
-                                          onFocusProduct={handleFocusProduct}
-                                          allProductNames={boqItems.map(bi => parseTableData(bi.table_data).product_name).filter(Boolean)}
-                                          isCardDragOver={cardDragOverIdx === boqIdx}
-                                          onCardDragStart={(e) => { cardDragIdxRef.current = boqIdx; e.dataTransfer.effectAllowed = 'move'; }}
-                                          onCardDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setCardDragOverIdx(boqIdx); }}
-                                          onCardDrop={(e) => {
-                                            e.preventDefault();
-                                            setCardDragOverIdx(null);
-                                            const fromIdx = cardDragIdxRef.current;
-                                            if (fromIdx === null || fromIdx === boqIdx) return;
-                                            const reordered = [...boqItems];
-                                            const [moved] = reordered.splice(fromIdx, 1);
-                                            reordered.splice(boqIdx, 0, moved);
-                                            setBoqItems(reordered);
-                                            apiFetch('/api/boq-items/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: reordered.map(i => i.id) }) }).catch(console.error);
-                                            cardDragIdxRef.current = null;
-                                          }}
-                                          mismatches={activeMismatches.filter(m => m.boqItemId === boqItem.id)}
-                                          isCompactView={isCompactView}
-                                          onSaveAsTemplate={(item, live) => {
-                                            setTemplateToSave(item);
-                                            setTemplateLive(live || null);
-                                            setTemplateSaveMode("full");
-                                            setNewTemplateName(parseTableData(item.table_data).product_name || item.estimator);
-                                            setShowSaveTemplateDialog(true);
-                                          }}
-                                          editedFields={editedFields}
-                                          comments={comments}
-                                          users={users}
-                                          currentUser={user}
-                                          onAddComment={(versionId: string, itemId?: string) => {
-                                            const productName = parseTableData(boqItem.table_data).product_name || boqItem.estimator;
-                                            setCommentTarget({ type: itemId ? 'item' : 'product', id: itemId || boqItem.id, name: itemId ? `${productName} - Item ${itemId}` : productName });
-                                            setShowCommentDialog(true);
-                                          }}
-                                          selectedVersionId={selectedVersionId}
-                                          totalProducts={boqItems.length}
-                                          itemCategoryFilter={itemCategoryFilter}
-                                          bomButtonsEnabled={bomButtonsEnabled}
-                                          refreshComments={loadComments}
-                                          onProductOrdinalChange={(toIdx) => {
-                                            if (toIdx === displayIdx) return;
-                                            const reordered = [...boqItems];
-                                            const [moved] = reordered.splice(boqIdx, 1);
-                                            reordered.splice(toIdx, 0, moved);
-                                            setBoqItems(reordered);
-                                            apiFetch('/api/boq-items/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemIds: reordered.map(i => i.id) }) }).catch(console.error);
-                                          }}
-                                          onBomShopRateChangeSubmitted={fetchBomShopRateRequests}
-                                          bomShopRateRequests={bomShopRateRequests}
-                                          manualItemRequests={manualItemRequests}
-                                          onManualItemRequestSubmitted={fetchManualItemRequests}
-                                        />
-                                      </div>
+                                      </React.Fragment>
                                     );
                                   })}
                                 </div>

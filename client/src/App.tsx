@@ -70,6 +70,7 @@ import ProjectDashboard from "@/pages/ProjectDashboard";
 import SketchPlans from "@/pages/SketchPlans";
 import CreateSketchPlan from "@/pages/CreateSketchPlan";
 import SketchTemplates from "@/pages/SketchTemplates";
+import FurnitureEstimator from "@/features/furniture/FurnitureEstimator";
 
 import SupplierMaterials from "@/pages/supplier/SupplierMaterials";
 import SupplierMyMaterials from "@/pages/supplier/SupplierMyMaterials";
@@ -167,6 +168,7 @@ function Router() {
       <Route path="/create-sketch-plan" component={CreateSketchPlan} />
       <Route path="/edit-sketch-plan/:id" component={CreateSketchPlan} />
       <Route path="/sketch-templates" component={SketchTemplates} />
+      <Route path="/furniture-estimator" component={FurnitureEstimator} />
 
       {/* ================= PROCUREMENT ================= */}
       <Route path="/purchase-orders" component={PurchaseOrders} />

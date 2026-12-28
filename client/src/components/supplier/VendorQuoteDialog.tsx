@@ -8,8 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, Search as SearchIcon, Upload, Loader2, Maximize2, Minimize2, Package } from "lucide-react";
+import { Plus, Trash2, Search as SearchIcon, Upload, Loader2, Maximize2, Minimize2, Package, ChevronDown, Check, Download } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { downloadQuoteItemTemplate } from "@/lib/quoteItemTemplate";
 import { changeType, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
 
 function emptyItem(): any {
@@ -31,11 +32,15 @@ const fromSaved = (i: any) => ({
 function OwnMaterialPicker({ open, onOpenChange, materials, onPick }: { open: boolean; onOpenChange: (o: boolean) => void; materials: any[]; onPick: (m: any) => void }) {
     const [q, setQ] = useState("");
     const [template, setTemplate] = useState("all");
-    useEffect(() => { if (!open) { setQ(""); setTemplate("all"); } }, [open]);
+    const [showTemplates, setShowTemplates] = useState(false);
+    const [templateQ, setTemplateQ] = useState("");
+    useEffect(() => { if (!open) { setQ(""); setTemplate("all"); setShowTemplates(false); setTemplateQ(""); } }, [open]);
     const templates = Array.from(new Set(materials.map((m) => m.template_name).filter(Boolean))).sort() as string[];
     const results = materials.filter((m) =>
         (template === "all" || m.template_name === template) &&
         `${m.name} ${m.code || ""} ${m.category || ""} ${m.brandname || ""}`.toLowerCase().includes(q.toLowerCase()));
+    const templateMatches = templates.filter((t) => t.toLowerCase().includes(templateQ.trim().toLowerCase()));
+    const chooseTemplate = (t: string) => { setTemplate(t); setShowTemplates(false); setTemplateQ(""); };
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-[600px] max-h-[80vh] flex flex-col">
@@ -47,15 +52,32 @@ function OwnMaterialPicker({ open, onOpenChange, materials, onPick }: { open: bo
                     <Input className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search materials by name, code, category..." autoFocus />
                 </div>
                 {templates.length > 0 && (
-                    <Select value={template} onValueChange={setTemplate}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">All my templates</SelectItem>
-                            {templates.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
+                    <Button type="button" variant="outline" className="w-full shrink-0 justify-between gap-2 font-normal"
+                        aria-expanded={showTemplates} onClick={() => setShowTemplates((v) => !v)}>
+                        <span className="truncate">{template === "all" ? "All my templates" : template}</span>
+                        <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
                 )}
-                <div className="overflow-y-auto flex-1 space-y-1 min-h-[200px]">
+                {/* Shown in place of the material list, so it has its own search and scrolls inside the dialog. */}
+                {showTemplates && (
+                    <div className="flex flex-col min-h-0 flex-1 border rounded-md">
+                        <div className="relative border-b p-2">
+                            <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input className="pl-8" value={templateQ} onChange={(e) => setTemplateQ(e.target.value)} placeholder="Search templates..." autoFocus />
+                        </div>
+                        <div className="h-[320px] min-h-0 shrink overflow-y-auto p-1">
+                            {["all", ...templateMatches].map((t) => (
+                                <button type="button" key={t} onClick={() => chooseTemplate(t)}
+                                    className={`flex w-full items-start gap-2 rounded px-2 py-2 text-left text-sm hover:bg-muted ${t === template ? "bg-muted font-medium" : ""}`}>
+                                    <Check className={`h-4 w-4 mt-0.5 shrink-0 ${t === template ? "" : "invisible"}`} />
+                                    <span>{t === "all" ? "All my templates" : t}</span>
+                                </button>
+                            ))}
+                            {templateMatches.length === 0 && <p className="text-sm text-muted-foreground text-center py-4">No templates found.</p>}
+                        </div>
+                    </div>
+                )}
+                <div className={`overflow-y-auto flex-1 space-y-1 min-h-[200px] ${showTemplates ? "hidden" : ""}`}>
                     {results.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-8">No materials found.</p>
                     ) : results.map((m) => (
@@ -328,6 +350,9 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <Label className="text-sm font-semibold">Items — pick from your materials or type a new item</Label>
                                     <div>
+                                        <Button type="button" variant="outline" size="sm" className="mr-2" onClick={() => downloadQuoteItemTemplate({ includeRate: true }).catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
+                                            <Download className="h-3.5 w-3.5 mr-1" /> Download Template
+                                        </Button>
                                         <Button type="button" variant="outline" size="sm" onClick={() => setImportDialogOpen(true)}>
                                             <Upload className="h-3.5 w-3.5 mr-1" /> Import from Excel
                                         </Button>
@@ -451,6 +476,12 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
                                 </div>
                                 <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 text-[11px] text-indigo-700 leading-relaxed">
                                     <span className="font-bold">Flexible Mapping:</span> your file can have any column names/order. After uploading, you'll pick which column is the Item Name, Spec, UOM, Quantity, and Rate — the rest are ignored.
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-emerald-100 bg-emerald-50/60">
+                                    <p className="text-[11px] text-emerald-800">To avoid mapping issues, fill in our ready-made template and upload it here.</p>
+                                    <Button type="button" variant="outline" size="sm" onClick={() => downloadQuoteItemTemplate({ includeRate: true }).catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
+                                        <Download className="h-3.5 w-3.5 mr-1" /> Download Template
+                                    </Button>
                                 </div>
                             </div>
                         ) : isParsingImport ? (

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, ChevronDown, ChevronRight, Loader2, XCircle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useData } from "@/lib/store";
+import { VendorQuoteCompare } from "@/components/admin/VendorQuoteCompare";
 import { changeType, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
 
 const BASE = "/api/vendor-quote-approvals";
@@ -199,6 +200,7 @@ export default function VendorQuoteApprovals() {
                             {t === "pending" ? "Pending" : "History"} ({quotes.filter((q) => isPending(q) === (t === "pending")).length})
                         </Button>
                     ))}
+                    <VendorQuoteCompare quotes={quotes} />
                 </div>
                 {loading && <Loader2 className="w-5 h-5 animate-spin" />}
                 {!loading && !shown.length && (
