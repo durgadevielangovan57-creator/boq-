@@ -2143,8 +2143,10 @@ export function QuotesTab() {
                         )}
                         <span className="text-xs text-muted-foreground ml-auto">{filteredQuotes.length} of {quotes.length} quote(s)</span>
                     </div>
+                    {/* Own scroll area: scrollbar sits right beside the Delete column, header stays visible */}
+                    <div className="[&>div]:max-h-[60vh] [&>div]:overflow-y-scroll [&>div]:pr-2">
                     <Table>
-                        <TableHeader>
+                        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_hsl(var(--border))]">
                             <TableRow>
                                 <TableHead className="w-10">
                                     <Checkbox
@@ -2221,6 +2223,7 @@ export function QuotesTab() {
                             )}
                         </TableBody>
                     </Table>
+                    </div>
                 </CardContent>
             </Card>
 
