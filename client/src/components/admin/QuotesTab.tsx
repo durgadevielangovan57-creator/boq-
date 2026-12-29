@@ -1804,11 +1804,11 @@ function ActionIconButton({ label, onClick, variant = "outline", destructive = f
     return (
         <Tooltip>
             <TooltipTrigger asChild>
-                <Button variant={variant} size="icon" className="h-8 w-8" onClick={onClick} aria-label={label}>
+                <Button variant="outline" size="icon" className="h-9 w-9 rounded-lg border-border/70 shadow-none" onClick={onClick} aria-label={label}>
                     {label === "View" && <Eye className="h-3.5 w-3.5" />}
-                    {label === "Copy Link" && <LinkIcon className="h-3.5 w-3.5" />}
+                    {label === "Copy Link" && <LinkIcon className="h-3.5 w-3.5 text-blue-700" />}
                     {label === "Send" && <Send className="h-3.5 w-3.5" />}
-                    {label === "Compare" && <BarChart3 className="h-3.5 w-3.5" />}
+                    {label === "Compare" && <BarChart3 className="h-3.5 w-3.5 text-violet-600" />}
                     {label === "Clone" && <Copy className="h-3.5 w-3.5" />}
                     {label === "Edit" && <Pencil className="h-3.5 w-3.5" />}
                     {label === "Submit Rates to Materials" && <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />}
@@ -1822,6 +1822,48 @@ function ActionIconButton({ label, onClick, variant = "outline", destructive = f
 
 // Send button is only HIDDEN (dialog, API and code untouched). Set to true to show it again.
 const SHOW_SEND_BUTTON = false;
+
+// Dropdown with a search box, used for the project / category tags.
+function TagPicker({ label, value, options, fallbackLabel, onChange }: {
+    label: string;
+    value: string;
+    options: { value: string; label: string }[];
+    fallbackLabel?: string;
+    onChange: (value: string) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const selected = value ? (options.find((o) => o.value === value)?.label || fallbackLabel || value) : "";
+    const pick = (v: string) => {
+        setOpen(false);
+        if (v !== value) onChange(v);
+    };
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <Button variant="outline" role="combobox" aria-label={`Select ${label}`} title={selected} className={`h-9 max-w-[140px] rounded-lg px-3 text-xs font-normal shadow-none ${selected ? "border-border" : "border-dashed text-muted-foreground"}`}>
+                    <span className="truncate">{selected || `+ ${label[0].toUpperCase()}${label.slice(1)}`}</span>
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[260px] p-0" align="start">
+                <Command>
+                    <CommandInput placeholder={`Search ${label}...`} />
+                    <CommandList>
+                        <CommandEmpty>No {label} found.</CommandEmpty>
+                        <CommandGroup>
+                            {value && <CommandItem value="clear selection" onSelect={() => pick("")}><X className="mr-2 h-4 w-4" /> Clear selection</CommandItem>}
+                            {options.map((o) => (
+                                <CommandItem key={o.value} value={`${o.label} ${o.value}`} onSelect={() => pick(o.value)}>
+                                    <Check className={`mr-2 h-4 w-4 ${o.value === value ? "opacity-100" : "opacity-0"}`} />
+                                    <span className="flex-1 truncate">{o.label}</span>
+                                </CommandItem>
+                            ))}
+                        </CommandGroup>
+                    </CommandList>
+                </Command>
+            </PopoverContent>
+        </Popover>
+    );
+}
 
 export function QuotesTab() {
     const { toast } = useToast();
@@ -1890,6 +1932,44 @@ export function QuotesTab() {
         apiFetch("/api/fb/projects").then((r) => r.json()).then((d) => setAllProjects((d.projects || []).map((p: any) => ({ id: String(p.id), name: p.name })))).catch(() => { });
     }, []);
 
+    const [categories, setCategories] = useState<string[]>([]);
+    // Saves of one quote are queued, so a quick second choice can't be overtaken by the first.
+    const tagSaves = useRef<Record<string, Promise<void>>>({});
+
+    useEffect(() => {
+        apiFetch("/api/categories").then((r) => r.json()).then((d) => setCategories(d.categories || [])).catch(() => { });
+    }, []);
+
+    const tagValues = (q: any) => ({
+        projectId: String(q.tag_project_id ?? q.bom_project_id ?? ""),
+        category: String(q.tag_category ?? ""),
+    });
+
+    // Saves as soon as a value is picked.
+    const saveTags = (q: any, change: Partial<ReturnType<typeof tagValues>>) => {
+        const { projectId, category } = { ...tagValues(q), ...change };
+        const projectName = allProjects.find((p) => p.id === projectId)?.name
+            || (projectId === String(q.tag_project_id) ? q.tag_project_name : q.bom_project_name) || null;
+        // Empty string (not null) keeps a cleared choice from falling back to the BOM value on screen.
+        setQuotes((prev) => prev.map((x) => x.id === q.id
+            ? { ...x, tag_project_id: projectId, tag_project_name: projectId ? projectName : null, tag_category: category }
+            : x));
+        tagSaves.current[q.id] = (tagSaves.current[q.id] || Promise.resolve()).then(async () => {
+            try {
+                const res = await apiFetch(`/api/fb/quotes/${q.id}/tags`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ projectId, projectName: projectId ? projectName : null, category }),
+                });
+                if (!res.ok) throw new Error();
+                toast({ title: "Saved" });
+            } catch {
+                toast({ title: "Error", description: "Failed to save. Reloading the list.", variant: "destructive" });
+                load();
+            }
+        });
+    };
+
     // Project ids a quote belongs to: BOM vendor quotes -> bom_project_id, comparison quotes -> project_ids.
     const quoteProjectIds = (q: any): string[] => {
         const ids: string[] = [];
@@ -1897,6 +1977,7 @@ export function QuotesTab() {
         let pj = q.project_ids;
         if (typeof pj === "string") { try { pj = JSON.parse(pj); } catch { pj = []; } }
         if (Array.isArray(pj)) pj.forEach((x: any) => ids.push(String(x)));
+        if (q.tag_project_id && !ids.includes(String(q.tag_project_id))) ids.push(String(q.tag_project_id));
         return ids;
     };
 
@@ -1907,6 +1988,7 @@ export function QuotesTab() {
         return Array.from(counts.entries()).map(([id, count]) => {
             const name = allProjects.find((p) => p.id === id)?.name
                 || quotes.find((q) => String(q.bom_project_id) === id)?.bom_project_name
+                || quotes.find((q) => String(q.tag_project_id) === id)?.tag_project_name
                 || "Unknown project";
             return { id, name, count };
         }).sort((a, b) => a.name.localeCompare(b.name));
@@ -1920,7 +2002,7 @@ export function QuotesTab() {
         if (projectFilter !== "all" && !quoteProjectIds(q).includes(projectFilter)) return false;
         const t = searchText.trim().toLowerCase();
         if (t) {
-            const hay = `${q.quote_number || ""} ${q.title || ""} ${q.bom_shop_name || ""} ${q.bom_project_name || ""}`.toLowerCase();
+            const hay = `${q.quote_number || ""} ${q.title || ""} ${q.bom_shop_name || ""} ${q.bom_project_name || ""} ${q.tag_project_name || ""} ${q.tag_category || ""}`.toLowerCase();
             if (!hay.includes(t)) return false;
         }
         return true;
@@ -2068,29 +2150,29 @@ export function QuotesTab() {
                             </>
                         )}
                         <Button variant="outline" onClick={() => setProjectQuoteOpen(true)}>
-                            <FolderKanban className="h-4 w-4 mr-1" /> Project Comparison Quote
+                            Project comparison
                         </Button>
-                        <Button className="tg-create-btn" onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Quote</Button>
+                        <Button className="bg-blue-700 text-white hover:bg-blue-800" onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4 mr-1" /> New quote</Button>
                     </div>
                 );
                 return actionsHost ? createPortal(actionButtons, actionsHost) : actionButtons;
             })()}
 
-            <Card className="tg-card">
-                <CardHeader>
-                    <CardTitle>All Quotes</CardTitle>
-                    <CardDescription>Build a quote with your items, send it to vendors, and let them simply fill in their rates.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap items-center gap-2 mb-4">
-                        <div className="relative w-full sm:w-64">
-                            <SearchIcon className="h-4 w-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                            <Input className="pl-8 h-9" placeholder="Search quote #, title, shop…" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
-                        </div>
-
-                        <Popover open={projectPickerOpen} onOpenChange={setProjectPickerOpen}>
+            <Card className="tg-card overflow-hidden">
+                <div className="flex flex-wrap items-center gap-2 border-b p-3">
+                    <Checkbox
+                        checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                        onCheckedChange={toggleSelectAll}
+                        aria-label="Select all quotes"
+                        title="Select all"
+                        className="mx-2"
+                    />
+                    <div className="relative min-w-[200px] flex-1">
+                        <Input className="h-10" placeholder="Search quote #, title, shop…" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+                    </div>
+                    <Popover open={projectPickerOpen} onOpenChange={setProjectPickerOpen}>
                             <PopoverTrigger asChild>
-                                <Button variant="outline" role="combobox" className="h-9 w-[240px] justify-between font-normal">
+                                <Button variant="outline" role="combobox" className="h-10 w-[150px] justify-between text-sm font-normal">
                                     <span className="truncate">
                                         {projectFilter === "all" ? "All projects" : (projectOptions.find((p) => p.id === projectFilter)?.name || "Project")}
                                     </span>
@@ -2121,7 +2203,7 @@ export function QuotesTab() {
                         </Popover>
 
                         <Select value={typeFilter} onValueChange={setTypeFilter}>
-                            <SelectTrigger className="h-9 w-[180px]"><SelectValue placeholder="Type" /></SelectTrigger>
+                            <SelectTrigger className="h-10 w-[120px]"><SelectValue placeholder="Type" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">All types</SelectItem>
                                 <SelectItem value="standard">Standard</SelectItem>
@@ -2131,7 +2213,7 @@ export function QuotesTab() {
                         </Select>
 
                         <Select value={statusFilter} onValueChange={setStatusFilter}>
-                            <SelectTrigger className="h-9 w-[160px]"><SelectValue placeholder="Status" /></SelectTrigger>
+                            <SelectTrigger className="h-10 w-[130px]"><SelectValue placeholder="Status" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">All statuses</SelectItem>
                                 {statusOptions.map((st) => <SelectItem key={st} value={st}>{st}</SelectItem>)}
@@ -2139,62 +2221,46 @@ export function QuotesTab() {
                         </Select>
 
                         {filtersActive && (
-                            <Button variant="ghost" size="sm" className="h-9" onClick={clearFilters}><X className="h-4 w-4 mr-1" /> Clear</Button>
-                        )}
-                        <span className="text-xs text-muted-foreground ml-auto">{filteredQuotes.length} of {quotes.length} quote(s)</span>
-                    </div>
-                    {/* Own scroll area: scrollbar sits right beside the Delete column, header stays visible */}
-                    <div className="[&>div]:max-h-[60vh] [&>div]:overflow-y-scroll [&>div]:pr-2">
-                    <Table>
-                        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_hsl(var(--border))]">
-                            <TableRow>
-                                <TableHead className="w-10">
-                                    <Checkbox
-                                        checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                                        onCheckedChange={toggleSelectAll}
-                                        aria-label="Select all quotes"
-                                    />
-                                </TableHead>
-                                <TableHead>Quote #</TableHead>
-                                <TableHead>Title</TableHead>
-                                <TableHead className="text-center">Items</TableHead>
-                                <TableHead>Type</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead>Sent / Submitted</TableHead>
-                                <TableHead className="text-right">Action</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {loading ? (
-                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
-                            ) : quotes.length === 0 ? (
-                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No quotes yet.</TableCell></TableRow>
-                            ) : filteredQuotes.length === 0 ? (
-                                <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No quotes match the selected filters.</TableCell></TableRow>
-                            ) : (
-                                filteredQuotes.map((q) => (
-                                    <TableRow key={q.id} data-state={selectedIds.has(q.id) ? "selected" : undefined}>
-                                        <TableCell>
-                                            <Checkbox
-                                                checked={selectedIds.has(q.id)}
-                                                onCheckedChange={() => toggleSelect(q.id)}
-                                                aria-label={`Select quote ${q.quote_number}`}
-                                            />
-                                        </TableCell>
-                                        <TableCell className="font-medium">{q.quote_number}</TableCell>
-                                        <TableCell>{q.title}</TableCell>
-                                        <TableCell className="text-center tabular-nums">{q.item_count ?? "-"}</TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline" className="text-xs">
-                                                {q.quote_kind === "project_comparison" ? "Project Comparison" : q.quote_kind === "bom_vendor" ? "Vendor Quote (BOM)" : "Standard"}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell><Badge variant={q.status === "Draft" ? "secondary" : "default"}>{q.status}</Badge></TableCell>
-                                        <TableCell>
-                                            {q.quote_kind === "bom_vendor" ? (q.bom_shop_name || "-") : `${q.recipient_count || 0} / ${q.submitted_count || 0}`}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            {q.quote_kind === "bom_vendor" ? (
+                        <Button variant="ghost" size="sm" onClick={clearFilters}><X className="h-4 w-4 mr-1" /> Clear</Button>
+                    )}
+                </div>
+                <div className="max-h-[65vh] overflow-y-auto">
+                    {loading || filteredQuotes.length === 0 ? (
+                        <p className="py-8 text-center text-sm text-muted-foreground">
+                            {loading ? "Loading..." : quotes.length === 0 ? "No quotes yet." : "No quotes match the selected filters."}
+                        </p>
+                    ) : (
+                        filteredQuotes.map((q, index) => (
+                            <div
+                                key={q.id}
+                                className={`flex flex-wrap items-center gap-3 border-b border-l-4 px-4 py-2.5 last:border-b-0 hover:bg-muted/40 ${["border-l-blue-700", "border-l-teal-700", "border-l-orange-700"][index % 3]}`}
+                            >
+                                <Checkbox
+                                    checked={selectedIds.has(q.id)}
+                                    onCheckedChange={() => toggleSelect(q.id)}
+                                    aria-label={`Select quote ${q.quote_number}`}
+                                />
+                                <div className="min-w-[180px] flex-1">
+                                    <p className="text-sm font-semibold leading-snug">{q.title}</p>
+                                    <p className="text-xs text-muted-foreground">
+                                        {q.item_count ?? "-"} items · {q.quote_kind === "project_comparison" ? "Project Comparison" : q.quote_kind === "bom_vendor" ? "Vendor Quote (BOM)" : "Standard"} · {q.quote_kind === "bom_vendor" ? (q.bom_shop_name || "-") : `${q.submitted_count || 0} submitted of ${q.recipient_count || 0} sent`}
+                                    </p>
+                                </div>
+                                <TagPicker
+                                    label="project"
+                                    value={tagValues(q).projectId}
+                                    fallbackLabel={q.tag_project_name || q.bom_project_name}
+                                    options={allProjects.map((p) => ({ value: p.id, label: p.name }))}
+                                    onChange={(v) => saveTags(q, { projectId: v })}
+                                />
+                                <TagPicker
+                                    label="category"
+                                    value={tagValues(q).category}
+                                    options={categories.map((c) => ({ value: c, label: c }))}
+                                    onChange={(v) => saveTags(q, { category: v })}
+                                />
+                                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${q.status === "Draft" ? "bg-amber-100 text-amber-800" : q.status === "Submitted" ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"}`}>{q.status}</span>
+                                {q.quote_kind === "bom_vendor" ? (
                                                 <div className="flex items-center justify-end gap-1.5">
                                                     <ActionIconButton label="View" onClick={() => setBomDetailId(q.id)} />
                                                     <ActionIconButton label="Submit Rates to Materials" onClick={() => setSubmitQuoteIds([q.id])} />
@@ -2217,14 +2283,10 @@ export function QuotesTab() {
                                                     <ActionIconButton label="Delete" variant="ghost" destructive onClick={() => remove(q.id)} />
                                                 </div>
                                             )}
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
-                    </div>
-                </CardContent>
+                            </div>
+                        ))
+                    )}
+                </div>
             </Card>
 
             <CreateQuoteDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={load} />

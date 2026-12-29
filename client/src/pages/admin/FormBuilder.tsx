@@ -383,8 +383,8 @@ export default function AdminFormBuilder() {
                 ) : (
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
-                            <h1 className="text-2xl font-bold flex items-center gap-2"><ReceiptText className="h-6 w-6" /> Quotes</h1>
-                            <p className="text-muted-foreground text-sm">Build quotes once, then reuse them across your tenders.</p>
+                            <h1 className="text-2xl font-bold">Quotes</h1>
+                            <p className="text-muted-foreground text-sm">Add items, send to vendors, and they fill in their rates.</p>
                         </div>
                         {/* QuotesTab renders its action buttons (Project Comparison Quote / New Quote) here */}
                         <div id="quotes-header-actions" />

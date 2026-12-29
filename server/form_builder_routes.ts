@@ -118,6 +118,10 @@ async function ensureFormBuilderTables(): Promise<void> {
     await pool.query(`ALTER TABLE et_fb_quotes ADD COLUMN IF NOT EXISTS project_ids JSONB NOT NULL DEFAULT '[]'`);
     // Generic "Copy Link" (not tied to a specific vendor) - anyone with the link can fill in their shop name & submit.
     await pool.query(`ALTER TABLE et_fb_quotes ADD COLUMN IF NOT EXISTS open_token VARCHAR(64) UNIQUE`);
+    // Project / category tags on the quotes list - additive columns only.
+    await pool.query(`ALTER TABLE et_fb_quotes ADD COLUMN IF NOT EXISTS tag_project_id VARCHAR(64)`);
+    await pool.query(`ALTER TABLE et_fb_quotes ADD COLUMN IF NOT EXISTS tag_project_name VARCHAR(255)`);
+    await pool.query(`ALTER TABLE et_fb_quotes ADD COLUMN IF NOT EXISTS tag_category VARCHAR(255)`);
     await pool.query(`ALTER TABLE et_fb_quote_recipients ADD COLUMN IF NOT EXISTS shop_name VARCHAR(255)`);
 
     // --- Generate Quote (from Generate BOM) - additive columns only, reuses et_fb_quotes/items ---
@@ -1300,6 +1304,23 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
     // ---------------------------------------------------------------
     // PROJECTS (for the "Project Comparison Quote" flow)
     // ---------------------------------------------------------------
+
+    // Save the project / category tags of one quote.
+    app.patch("/api/fb/quotes/:id/tags", authMiddleware, requireRole(...ADMIN_ROLES), async (req: Request, res: Response) => {
+        try {
+            const { projectId, projectName, category } = req.body || {};
+            const result = await query(
+                `UPDATE et_fb_quotes SET tag_project_id = $1, tag_project_name = $2, tag_category = $3, updated_at = now()
+         WHERE id = $4 RETURNING id`,
+                [projectId || null, projectName || null, category || null, req.params.id]
+            );
+            if (!result.rows[0]) return res.status(404).json({ message: "Not found" });
+            res.json({ ok: true });
+        } catch (err: any) {
+            console.error("[fb quotes:tags]", err);
+            res.status(500).json({ message: "Failed to save tags" });
+        }
+    });
 
     app.get("/api/fb/projects", authMiddleware, requireRole(...ADMIN_ROLES), async (req: Request, res: Response) => {
         try {
