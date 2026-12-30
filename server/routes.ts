@@ -35,6 +35,7 @@ import { registerPoMergeRoutes } from "./po_merge_routes";
 import { registerManualPoRoutes } from "./manual_po_routes";
 import { registerPoNotificationRoutes, notifyDirectPoSubmitted } from "./po_notification_routes";
 import { registerPoBudgetTrackerRoutes, poActivityMiddleware } from "./po_budget_tracker";
+import { registerPoBalanceRoutes } from "./po_balance";
 import { registerPoChangeHistoryRoutes, ensurePoChangeHistoryTable, pairChanges, recordPoChanges } from "./po_change_history";
 import { registerMaterialPriceHistoryRoutes } from "./material_price_history";
 import { registerMaterialSamePriceRoutes } from "./material_same_price_requests";
@@ -132,6 +133,7 @@ export async function registerRoutes(
   await registerPoNotificationRoutes(app);
   await registerPoChangeHistoryRoutes(app);
   await registerPoBudgetTrackerRoutes(app);
+  registerPoBalanceRoutes(app);
   await registerMaterialPriceHistoryRoutes(app);
   // Same-price confirmation requests (isolated, additive; intercepts approve/reject ONLY for source=same_price rows)
   await registerMaterialSamePriceRoutes(app);
@@ -14982,7 +14984,9 @@ export async function registerRoutes(
       res.json({
         purchaseOrder: currentPo,
         items: itemsResult.rows,
-        relatedPos: relatedPosResult.rows,
+        relatedPos: /-B\d+/.test(currentPo.po_number)
+          ? relatedPosResult.rows
+          : relatedPosResult.rows.filter((r: any) => !/-B\d+/.test(r.po_number)),
         parentItems: parentItems,
         bomItems: bomItems,
         rateReductions: rateReductionsRes.rows

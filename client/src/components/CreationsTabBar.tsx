@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { cn } from "@/lib/utils";
-import { Package, Boxes, Tags, Building2, Store } from "lucide-react";
+import { Package, Boxes, Tags, Building2, Store, Upload } from "lucide-react";
 import { useData } from "@/lib/store";
 import { useAuth } from "@/lib/auth-context";
 import { isOrgModuleAllowed } from "@shared/plans";
 import apiFetch from "@/lib/api";
 
-export type CreationsTabKey = "item" | "product" | "vendor-category" | "create-shops" | "create-project";
+export type CreationsTabKey = "item" | "product" | "vendor-category" | "create-shops" | "create-project" | "bulk-upload";
 
 /**
  * Tabs of the Creations flow, in the order they should appear:
@@ -32,6 +32,7 @@ export const CREATIONS_TABS: {
         { key: "product", label: "Product", href: "/admin/dashboard?tab=create-product", icon: Boxes, moduleKey: "create_product" },
         { key: "vendor-category", label: "Vendor Category", href: "/admin/vendor-categories", icon: Tags, moduleKey: "create_vendor_category" },
         { key: "create-shops", label: "Create Shops", href: "/admin/dashboard?tab=shops", icon: Store, moduleKey: "manage_shops" },
+        { key: "bulk-upload", label: "Bulk Upload", href: "/admin/bulk-material-upload", icon: Upload, moduleKey: "bulk_upload" },
     ];
 
 /** Same default role conditions the sidebar used for each of the four links. */
@@ -57,6 +58,8 @@ export function creationsDefaultCondition(
             return isAdminOrSoftwareOrPurchaseTeam && !isPreSales && !isContractor && !isProductManager;
         case "manage_shops":
             // Same rule "Manage Shops" used in the old Management section.
+            return !isVoltAmpele && isAdminOrSoftware && !isPreSales && !isContractor && !isProductManager;
+        case "bulk_upload":
             return !isVoltAmpele && isAdminOrSoftware && !isPreSales && !isContractor && !isProductManager;
         case "create_project":
             return canCreateBOQAndProject && !isProductManager && !isVoltAmpele;
@@ -96,7 +99,7 @@ export default function CreationsTabBar({ active }: { active: CreationsTabKey })
     if (tabs.length < 2) return null;
 
     return (
-        <div className="flex items-center gap-1.5 rounded-xl p-1.5 bg-[#F3F1FB] w-full max-w-3xl mb-4 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-1.5 rounded-xl p-1.5 bg-[#F3F1FB] w-full max-w-4xl mb-4 flex-wrap sm:flex-nowrap">
             {tabs.map((tab) => {
                 const isActive = tab.key === active;
                 const Icon = tab.icon;

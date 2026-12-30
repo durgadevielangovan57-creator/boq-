@@ -1131,7 +1131,8 @@ export default function PurchaseOrders() {
     };
 
     const getBasePoNumber = (poNumber: string) => {
-        return poNumber.replace(/-(R\d+|Deferred\d+)$/, "");
+        // Balance POs (-B1, -B2, ...) are listed under the PO they were split from.
+        return poNumber.replace(/-(R\d+|Deferred\d+)$/, "").replace(/-B\d+$/, "");
     };
 
     const filteredProjects = projects.filter((project) =>
@@ -1199,6 +1200,27 @@ export default function PurchaseOrders() {
         const dateB = new Date(groupedPOs[b][0].created_at).getTime();
         return dateB - dateA;
     });
+
+    // What is left of the first PO after its revisions and balance POs. Shown once a balance PO exists.
+    const getBalanceAmount = (base: string): number | null => {
+        const family = purchaseOrders.filter((p) => getBasePoNumber(p.po_number) === base && p.status?.toLowerCase() !== "rejected");
+        const root = family.find((p) => p.po_number === base);
+        if (!root || !family.some((p) => /-B\d+/.test(p.po_number))) return null;
+        const revisionNo = (n: string) => Number(n.match(/-R(\d+)$/)?.[1] ?? 0);
+        const latest = new Map<string, PurchaseOrder>(); // balance and deferred POs: newest revision only
+        const taken: PurchaseOrder[] = [];
+        family.forEach((p) => {
+            const key = p.po_number.replace(/-R\d+$/, "");
+            if (key === base) {
+                if (p.id !== root.id) taken.push(p);
+                return;
+            }
+            const current = latest.get(key);
+            if (!current || revisionNo(p.po_number) > revisionNo(current.po_number)) latest.set(key, p);
+        });
+        const used = [...taken, ...Array.from(latest.values())].reduce((sum, p) => sum + (parseFloat(p.total_amount) || 0), 0);
+        return Math.max((parseFloat(root.total_amount) || 0) - used, 0);
+    };
 
     if (loading) {
         return (
@@ -1616,6 +1638,11 @@ export default function PurchaseOrders() {
                                                                     <TableCell>{mainPo!.vendor_name || "N/A"}</TableCell>
                                                                     <TableCell className="text-right font-bold text-green-700">
                                                                         ₹{parseFloat(mainPo!.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                                        {getBalanceAmount(base) !== null && (
+                                                                            <div className="text-[11px] font-semibold text-amber-700">
+                                                                                Balance ₹{getBalanceAmount(base)!.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                                            </div>
+                                                                        )}
                                                                     </TableCell>
                                                                     <TableCell>{getStatusBadge(mainPo!.status)}{getZohoStatusBadge(mainPo!)}</TableCell>
                                                                     <TableCell className="text-xs text-muted-foreground">

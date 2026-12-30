@@ -72,6 +72,7 @@ import { useAuth } from "@/lib/auth-context";
 import html2pdf from "html2pdf.js";
 import { usePoChangeReasons } from "@/components/PoChangeReasonDialog";
 import { PoHistoryDialog } from "@/components/PoHistoryDialog";
+import { PoBalanceButton } from "@/components/PoBalanceButton";
 import { useAddOrSeparateChoice } from "@/components/AddOrSeparatePoDialog";
 import { appendToSyncedPo, startSeparatePo, additionsAsChanges, type PoAddition } from "@/lib/syncedPoAdditions";
 import { PoChangeLogPreview, PoApprovalChanges, fetchPoChanges, type PoChangeData } from "@/components/PoChangeLog";
@@ -875,6 +876,14 @@ export default function PurchaseOrderDetail({
         }
     };
 
+    // A rejected annexure can be revised again only if it is the latest revision; revising an
+    // older one would reuse an existing -R number.
+    const revisionNo = (n: string) => Number(n.match(/-R(\d+)$/)?.[1] ?? 0);
+    const baseNo = (n: string) => n.replace(/-(R\d+|Deferred\d+)$/, "");
+    const hasLaterRevision = !!po && relatedPos.some(
+        (p) => baseNo(p.po_number) === baseNo(po.po_number) && revisionNo(p.po_number) > revisionNo(po.po_number)
+    );
+
     const startRevision = async (syncMode: boolean = false) => {
         if (!po) return;
 
@@ -1139,8 +1148,9 @@ export default function PurchaseOrderDetail({
 
         let baseSaved = false;
         if (baseDiff.length > 0 || headerChanged) {
+            // Every old line was replaced: one edit saves the removals and the new lines together.
             if (baseItems.length === 0) {
-                toast({ title: "Error", description: "Keep at least one existing item on the PO.", variant: "destructive" });
+                await submitSyncEdit(reasons);
                 return;
             }
             const outcome = await submitSyncEdit(reasons, baseItems, true);
@@ -1307,11 +1317,14 @@ export default function PurchaseOrderDetail({
             });
             if (res.ok) {
                 const data = await res.json();
-                toast({ title: "Success", description: "PO Revised successfully." });
+                // Draft balance POs are saved in place (same id), so reload instead of navigating.
+                const samePo = data.newPo.id === po?.id;
+                toast({ title: "Success", description: samePo ? "PO updated." : "PO Revised successfully." });
                 setIsReviseMode(false);
                 setShowReviseDialog(false);
                 onChanged?.();
-                goToPo(data.newPo.id);
+                if (samePo) await fetchPODetail();
+                else goToPo(data.newPo.id);
             } else {
                 const errData = await res.json().catch(() => ({}));
                 toast({ title: "Cannot revise PO", description: errData.message || "Failed to revise PO", variant: "destructive" });
@@ -1527,6 +1540,8 @@ export default function PurchaseOrderDetail({
                             {isGeneratingExcel ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
                         </Button>
 
+                        {po && po.source !== "manual" && !isReviseMode && <PoBalanceButton poId={po.id} />}
+
                         {po?.source === "manual" && !isReviseMode && (
                             ["draft", "rejected"].includes(po?.status?.toLowerCase()) ||
                             (["approved", "ordered"].includes(po?.status?.toLowerCase()) && po?.zoho_sync_status === "synced")
@@ -1578,7 +1593,7 @@ export default function PurchaseOrderDetail({
                             </Button>
                         )}
 
-                        {po.source !== "manual" && po.status !== "revised" && po.status !== "delivered" && po.status !== "rejected" && !isReviseMode && (
+                        {po.source !== "manual" && po.status !== "revised" && po.status !== "delivered" && (po.status !== "rejected" || !hasLaterRevision) && !isReviseMode && (
                             <Button variant="outline" size="icon" className="h-9 w-9" title="Revise PO" aria-label="Revise PO" onClick={handleReviseClick}>
                                 <Edit className="h-4 w-4" />
                             </Button>

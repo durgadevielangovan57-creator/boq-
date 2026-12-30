@@ -119,7 +119,7 @@ export function Header() {
     { label: "Manage Materials", href: "/admin/manage-materials" },
     { label: "Manage Shops", href: "/admin/dashboard?tab=shops" },
     { label: "Manage Categories", href: "/admin/manage-categories" },
-    // { label: "Bulk Upload", href: "/admin/bulk-material-upload" }, // hidden for now
+    { label: "Bulk Upload", href: "/admin/bulk-material-upload" },
     { label: "Generate BOM", href: "/create-bom" },
     { label: "Generate PO", href: "/generate-po" },
     { label: "Finalize BOQ", href: "/finalize-bom" },

@@ -132,6 +132,7 @@ rule("GET", "/api/bom-approvals", A("bom_approvals", "view"));
 // ===== Purchase orders / delivery / PO requests =============================
 rule("POST", "/api/purchase-orders/generate", A("generate_po", "create"));
 rule("POST", "/api/purchase-orders/:id/revise", A("purchase_orders", "edit"));
+rule("POST", "/api/purchase-orders/:id/balance", A("purchase_orders", "create"));
 rule("PATCH", "/api/purchase-orders/:id/status", A("purchase_orders", "edit"));
 rule("POST", "/api/purchase-orders/:id/rate-reductions", A("purchase_orders", "edit"));
 rule("POST", "/api/purchase-orders/rate-reductions/:id/approve", A("po_approvals", "approve"));

@@ -1039,10 +1039,10 @@ export default function CreatePurchaseOrder() {
             // With no additions this is exactly the normal edit-and-sync. With additions, the
             // existing PO is only edited when something other than the additions changed.
             const needBaseEdit = additions.length === 0 || baseDiff.length > 0 || headerChanged;
-            if (additions.length > 0 && needBaseEdit && baseItems.length === 0) {
-                toast({ title: "Validation Error", description: "Keep at least one existing item on the PO.", variant: "destructive" });
-                return;
-            }
+            // Every old line was removed and replaced by new ones: save the removals and the new
+            // lines together in one edit (the server does this in a single transaction).
+            const replaceAll = additions.length > 0 && baseItems.length === 0;
+            const editItems = replaceAll ? items : baseItems;
 
             try {
                 setIsSaving(true);
@@ -1055,7 +1055,7 @@ export default function CreatePurchaseOrder() {
                             paymentTerms,
                             deliveryAddress,
                             notes,
-                            items: baseItems.map((itm) => ({
+                            items: editItems.map((itm) => ({
                                 materialId: itm.materialId || null,
                                 item: itm.item,
                                 description: itm.description || null,
@@ -1089,7 +1089,7 @@ export default function CreatePurchaseOrder() {
                             title: "Saved, but Zoho Books was not updated yet",
                             description:
                                 (syncData.message || "The Zoho update failed.") +
-                                (additions.length > 0
+                                (additions.length > 0 && !replaceAll
                                     ? " The new items were NOT added yet. Use “Retry Zoho Update” on the PO page, then add them again."
                                     : " Use “Retry Zoho Update” on the PO page."),
                             variant: "destructive",
@@ -1099,7 +1099,7 @@ export default function CreatePurchaseOrder() {
                     }
                 }
 
-                if (additions.length > 0) {
+                if (additions.length > 0 && !replaceAll) {
                     const r = await appendToSyncedPo(editPoId, additions, cleanReason(Object.values(changeReasons).join("\n")));
                     if (!r.saved) {
                         toast({ title: "Items not added", description: r.message, variant: "destructive" });

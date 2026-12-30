@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Loader2, FileSpreadsheet, Upload, Undo2, AlertTriangle, CheckCircle2, SlidersHorizontal } from "lucide-react";
+import { Download, Loader2, FileSpreadsheet, Upload, Undo2, AlertTriangle, CheckCircle2, SlidersHorizontal } from "lucide-react";
+import { downloadBomTemplate } from "@/lib/uploadTemplates";
 import { useToast } from "@/hooks/use-toast";
 import apiFetch from "@/lib/api";
 import { readWorkbookGrids, parseGrids, suggestMapping, describeColumns, toBatchItem, ImportRow, ParsedWorkbook, SheetGrid, SheetOptions, SheetMapping } from "../excelBoqImport";
@@ -226,6 +227,9 @@ export function ExcelImportDialog({ open, onOpenChange, projectId, versionId, bo
                         <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={parsing || saving}>
                             {parsing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}
                             {parsed ? "Choose another file" : "Choose Excel file"}
+                        </Button>
+                        <Button variant="outline" onClick={downloadBomTemplate}>
+                            <Download className="h-4 w-4 mr-2" /> Download Template
                         </Button>
                         {parsed && <span className="text-sm text-slate-600">{parsed.fileName}</span>}
                         {parsed && (

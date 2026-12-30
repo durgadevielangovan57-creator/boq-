@@ -163,11 +163,11 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
       loc.includes('/admin/spy') || loc.includes('/admin/access-control'))
       return 'overview';
     if (loc.includes('create-item') || loc.includes('create-product') ||
-      loc.includes('create-project') || loc.includes('vendor-categories'))
+      loc.includes('create-project') || loc.includes('vendor-categories') ||
+      loc.includes('bulk-material-upload'))
       return 'creations';
     if (loc.includes('manage-product') || loc.includes('manage-materials') ||
-      loc.includes('manage-shops') || loc.includes('manage-categories') ||
-      loc.includes('bulk-material-upload'))
+      loc.includes('manage-shops') || loc.includes('manage-categories'))
       return 'management';
     if (loc.includes('create-bom') || loc.includes('generate-po') ||
       loc.includes('finalize-bom') || loc.includes('sketch-plans'))
@@ -1127,7 +1127,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             const canSeeCreateVendorCategory = isVisible('create_vendor_category', isAdminOrSoftwareOrPurchaseTeam && !isPreSales && !isContractor && !isProductManager);
             const canSeeCreateShops = isVisible('manage_shops', isAdminOrSoftware && !isPreSales && !isContractor && !isProductManager);
             const canSeeCreateProject = isVisible('create_project', canCreateBOQAndProject && !isProductManager && !isVoltAmpele);
-            const canSeeCreate = canSeeCreateItem || canSeeCreateProduct || canSeeCreateVendorCategory || canSeeCreateShops || canSeeCreateProject;
+            const canSeeBulkUpload = isVisible('bulk_upload', isAdminOrSoftware && !isPreSales && !isContractor && !isProductManager);
+            const canSeeCreate = canSeeBulkUpload || canSeeCreateItem || canSeeCreateProduct || canSeeCreateVendorCategory || canSeeCreateShops || canSeeCreateProject;
 
             if (!canSeeCreate) return null;
 
@@ -1139,7 +1140,9 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                   ? "/admin/dashboard?tab=create-product"
                   : canSeeCreateVendorCategory
                     ? "/admin/vendor-categories"
-                    : "/admin/dashboard?tab=shops";
+                    : canSeeCreateShops
+                      ? "/admin/dashboard?tab=shops"
+                      : "/admin/bulk-material-upload";
 
             return (
               <div className="space-y-0.5">
@@ -1150,7 +1153,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                   active={
                     (location.startsWith("/admin/dashboard") && ["materials", "create-product", "shops"].includes(currentAdminTab || "")) ||
                     location.startsWith("/admin/vendor-categories") ||
-                    location.startsWith("/create-project")
+                    location.startsWith("/create-project") ||
+                    location.startsWith("/admin/bulk-material-upload")
                   }
                 />
               </div>

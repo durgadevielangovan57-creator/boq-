@@ -1,15 +1,16 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { postJSON } from "@/lib/api";
 import { useData } from "@/lib/store";
 import { Layout } from "@/components/layout/Layout";
-import ManagementTabBar from "@/components/ManagementTabBar";
+import CreationsTabBar from "@/components/CreationsTabBar";
+import { downloadMaterialTemplate, downloadShopTemplate, readUploadFile } from "@/lib/uploadTemplates";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Loader2, Upload, Trash2, Eye, Copy, FileText, AlertCircle, CheckCircle2, Store } from "lucide-react";
+import { Loader2, Upload, Trash2, Eye, Copy, FileText, AlertCircle, CheckCircle2, Store, Download } from "lucide-react";
 
 // ── Config per tab ──────────────────────────────────────────────────────────
 
@@ -54,6 +55,7 @@ export default function BulkMaterialUpload() {
   const [shopResult, setShopResult] = useState<any>(null);
 
   const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
   const { refreshMaterials, refreshPendingApprovals } = useData();
 
   const isMat = activeTab === "materials";
@@ -138,6 +140,26 @@ export default function BulkMaterialUpload() {
     toast({ title: "Template Copied", description: "Header template (TSV) copied to clipboard." });
   };
 
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = ""; // so the same file can be chosen again
+    if (!file) return;
+    try {
+      const imported = await readUploadFile(file, headers, labels);
+      if (!imported.length) return toast({ title: "No Data", description: "The file has no filled rows.", variant: "destructive" });
+      const typed = rows.some(r => Object.values(r).some(v => v.trim()));
+      if (typed && !window.confirm("Replace the rows already in the grid with the rows from this file?")) return;
+      if (isMat) imported.forEach(r => { if (r.name && !r.code) r.code = generateCodeFromName(r.name); });
+      setRows(imported);
+      setPreview(null);
+      setResult(null);
+      toast({ title: "File Imported", description: `${imported.length} rows added to the grid. Check them, then Preview.` });
+    } catch (err: any) {
+      toast({ title: "Import Failed", description: err?.message || "Could not read the file.", variant: "destructive" });
+    }
+  };
+
   const resetGrid = () => {
     setRows(Array(10).fill(null).map(() => emptyRow(headers)));
     setPreview(null);
@@ -161,7 +183,7 @@ export default function BulkMaterialUpload() {
   return (
     <Layout>
       <div className="space-y-6">
-        <ManagementTabBar active="bulk-upload" />
+        <CreationsTabBar active="bulk-upload" />
         <div className="flex justify-between items-start">
           <div>
             <h2 className="text-3xl font-bold tracking-tight">Bulk Upload</h2>
@@ -188,6 +210,13 @@ export default function BulkMaterialUpload() {
                 {isMat ? "Material Entry Grid" : "Shop Entry Grid"}
               </CardTitle>
               <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={isMat ? downloadMaterialTemplate : downloadShopTemplate}>
+                  <Download className="mr-2 h-3.5 w-3.5" /> Download Template
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+                  <Upload className="mr-2 h-3.5 w-3.5" /> Import Excel
+                </Button>
+                <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
                 <Button variant="outline" size="sm" onClick={copyTemplate}>
                   <Copy className="mr-2 h-3.5 w-3.5" /> Copy Headers
                 </Button>
