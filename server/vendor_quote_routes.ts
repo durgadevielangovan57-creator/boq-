@@ -80,6 +80,10 @@ function ensureTables(): Promise<void> {
          result_material_id TEXT)`,
             `ALTER TABLE vendor_quotes ADD COLUMN IF NOT EXISTS valid_until TEXT`,
             `ALTER TABLE vendor_quote_items ADD COLUMN IF NOT EXISTS quantity NUMERIC`,
+            `ALTER TABLE vendor_quotes ADD COLUMN IF NOT EXISTS delivery_schedule TEXT`,
+            `ALTER TABLE vendor_quotes ADD COLUMN IF NOT EXISTS delivery_date TEXT`,
+            `ALTER TABLE vendor_quotes ADD COLUMN IF NOT EXISTS completion_period TEXT`,
+            `ALTER TABLE vendor_quotes ADD COLUMN IF NOT EXISTS payment_terms TEXT`,
             `CREATE INDEX IF NOT EXISTS idx_vq_vendor ON vendor_quotes (vendor_user_id)`,
             `CREATE INDEX IF NOT EXISTS idx_vqi_quote ON vendor_quote_items (quote_id)`,
         ];
@@ -164,7 +168,8 @@ async function buildLines(runner: Runner, shopId: string, raw: any[], submit: bo
                 item_type: "existing", material_id: m.id, name: m.name, code: m.code, unit: m.unit,
                 current_rate: current, proposed_rate: proposed, category: m.category, subcategory: m.subcategory,
                 brandname: m.brandname, modelnumber: m.modelnumber, technicalspecification: m.technicalspecification,
-                hsn_code: m.hsn_code, sac_code: m.sac_code, remarks: str(it.remarks),
+                // The material's own code wins; the vendor's entry only fills a blank one.
+                hsn_code: m.hsn_code || str(it.hsn_code, 50), sac_code: m.sac_code || str(it.sac_code, 50), remarks: str(it.remarks),
                 decision: submit && proposed === current ? "not_required" : "pending",
             };
         } else {
@@ -237,6 +242,8 @@ async function saveQuote(req: Request, quoteId: string | null) {
 
     const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(body.validUntil || "")) ? body.validUntil : null;
 
+    const deliveryDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.deliveryDate || "")) ? body.deliveryDate : null;
+
     const client = await pool.connect();
     try {
         await client.query("BEGIN");
@@ -272,6 +279,11 @@ async function saveQuote(req: Request, quoteId: string | null) {
             );
         }
         await client.query(`UPDATE vendor_quotes SET valid_until = $2 WHERE id::text = $1`, [id, validUntil]);
+        await client.query(
+            `UPDATE vendor_quotes SET delivery_schedule = $2, delivery_date = $3, completion_period = $4, payment_terms = $5
+        WHERE id::text = $1`,
+            [id, str(body.deliverySchedule, 2000), deliveryDate, str(body.completionPeriod, 200), str(body.paymentTerms, 2000)],
+        );
         for (let i = 0; i < lines.length; i++) {
             const values = [randomUUID(), id, i, ...LINE_COLS.map((c) => lines[i][c])];
             await client.query(

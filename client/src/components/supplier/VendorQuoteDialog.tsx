@@ -1,20 +1,20 @@
 import { useState, useEffect } from "react";
 import * as XLSX from "xlsx";
+import { matchToCatalog } from "@/lib/vendorQuoteClone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, Search as SearchIcon, Upload, Loader2, Maximize2, Minimize2, Package, ChevronDown, Check, Download } from "lucide-react";
+import { Plus, Trash2, Search as SearchIcon, Upload, Loader2, Maximize2, Minimize2, Package, ChevronDown, Check, Download, FileText, Truck, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { downloadQuoteItemTemplate } from "@/lib/quoteItemTemplate";
-import { changeType, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
+import { changeType, lineAmount, quoteTotal, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
 
 function emptyItem(): any {
-    return { itemName: "", description: "", uom: "", quantity: 1, spec: "", rate: "" };
+    return { itemName: "", description: "", uom: "", quantity: 1, spec: "", rate: "", hsn_code: "", sac_code: "" };
 }
 
 const fromSaved = (i: any) => ({
@@ -98,13 +98,28 @@ function OwnMaterialPicker({ open, onOpenChange, materials, onPick }: { open: bo
     );
 }
 
+const INTER = { fontFamily: "'Inter', sans-serif" };
+const LABEL = "text-sm font-semibold text-[#172033]";
+const HEADING = "flex items-center gap-2 text-base font-bold text-[#172033]";
+const PANEL = "rounded-xl bg-white shadow-sm ring-1 ring-[#E2E8F0]";
+const BASE_FIELD = "border-[#E2E8F0] bg-white text-sm text-[#172033] md:text-sm placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-blue-300 disabled:opacity-100 disabled:bg-slate-50 read-only:bg-slate-50";
+const FIELD = `${BASE_FIELD} h-10 rounded-lg`;
+const AREA = `${BASE_FIELD} resize-none rounded-lg`;
+const CELL = `${BASE_FIELD} h-9 min-w-0 rounded-lg px-2.5 shadow-none`;
+const SECONDARY = "gap-1.5 rounded-lg border-[#E2E8F0] bg-white font-semibold text-[#172033] shadow-sm hover:bg-slate-50";
+/** Field name above a cell, shown only where rows are stacked and have no column headings. */
+const MINI = "mb-1 block text-xs font-medium text-[#475467] xl:hidden";
+const ITEM_GRID = "gap-2 px-3 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_168px_72px_84px_104px_104px_36px]";
+
 /** Vendor copy of the admin "New Quote" dialog, limited to the vendor's own shop, with a Rate column. */
-export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void; quote: any | null }) {
+export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote, cloneFrom = null }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void; quote: any | null; cloneFrom?: any | null }) {
     const { toast } = useToast();
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [validUntil, setValidUntil] = useState("");
     const [items, setItems] = useState<any[]>([emptyItem()]);
+    const [terms, setTerms] = useState({ deliverySchedule: "", deliveryDate: "", completionPeriod: "", paymentTerms: "" });
+    const setTerm = (patch: Partial<typeof terms>) => setTerms((prev) => ({ ...prev, ...patch }));
     const [saving, setSaving] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [pickerForRow, setPickerForRow] = useState<number | null>(null);
@@ -112,6 +127,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
     const [shopId, setShopId] = useState("");
     const [materials, setMaterials] = useState<any[]>([]);
     const readOnly = !!quote && quote.status !== "draft";
+    const [matching, setMatching] = useState(false); // cloned items not yet checked against My Materials
     const [expanded, setExpanded] = useState(false); // full-screen toggle for the dialog
 
     // Excel/CSV Import — column mapping dialog state (mirrors the "Import and Map"
@@ -131,11 +147,23 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
     useEffect(() => {
         if (open) {
             setExpanded(false);
-            setTitle(quote?.title || "");
-            setDescription(quote?.notes || "");
-            setValidUntil(quote?.valid_until || "");
-            setItems(quote?.items?.length ? quote.items.map(fromSaved) : [emptyItem()]);
-            setShopId(quote?.shop_id || "");
+            const source = quote || cloneFrom;
+            // An expired date is not worth copying into a new quote.
+            const expired = !quote && source?.valid_until < new Date().toLocaleDateString("en-CA");
+            setTitle(source?.title || "");
+            setDescription(source?.notes || "");
+            setValidUntil(expired ? "" : source?.valid_until || "");
+            const staleDelivery = !quote && source?.delivery_date < new Date().toLocaleDateString("en-CA");
+            setTerms({
+                deliverySchedule: source?.delivery_schedule || "",
+                deliveryDate: staleDelivery ? "" : source?.delivery_date || "",
+                completionPeriod: source?.completion_period || "",
+                paymentTerms: source?.payment_terms || "",
+            });
+            setItems(source?.items?.length ? source.items.map(fromSaved) : [emptyItem()]);
+            setShopId(source?.shop_id || "");
+            setMaterials([]);
+            setMatching(!!cloneFrom);
             setImportDialogOpen(false);
             setImportFileName(null);
             setImportHeaders([]);
@@ -143,7 +171,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
             vqApi("/api/vendor-quotes/shops")
                 .then((r) => {
                     setShops(r.shops);
-                    setShopId((id) => id || r.shops[0]?.id || "");
+                    setShopId((id) => (r.shops.some((s: any) => s.id === id) ? id : r.shops[0]?.id || ""));
                 })
                 .catch(showError);
         }
@@ -151,8 +179,19 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
 
     useEffect(() => {
         if (!open || !shopId) return;
-        vqApi(`/api/vendor-quotes/catalog?shopId=${shopId}`).then((r) => setMaterials(r.materials)).catch(showError);
-    }, [open, shopId]);
+        let stale = false;
+        vqApi(`/api/vendor-quotes/catalog?shopId=${shopId}`)
+            .then((r) => {
+                if (stale) return;
+                setMaterials(r.materials);
+                if (matching) {
+                    setItems((prev) => matchToCatalog(prev, r.materials));
+                    setMatching(false);
+                }
+            })
+            .catch((e) => { if (!stale) showError(e); });
+        return () => { stale = true; };
+    }, [open, shopId, matching]); // matching: a clone can reuse the shop already selected
 
     const setItem = (idx: number, patch: any) => setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
     const addItem = () => setItems((prev) => [...prev, emptyItem()]);
@@ -172,6 +211,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
         setItem(pickerForRow, {
             materialId: m.id, itemName: m.name, uom: m.unit || "", spec: m.technicalspecification || "",
             currentRate: m.rate === null ? null : Number(m.rate), rate: m.rate === null ? "" : String(Number(m.rate)),
+            hsn_code: m.hsn_code || "", sac_code: m.sac_code || "",
         });
     };
 
@@ -260,6 +300,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
             return {
                 ...it, materialId: own.id, itemName: own.name, uom: own.unit || "",
                 spec: own.technicalspecification || "", currentRate: current,
+                hsn_code: own.hsn_code || "", sac_code: own.sac_code || "",
                 rate: it.rate || (current === null ? "" : String(current)),
             };
         });
@@ -288,7 +329,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
         setSaving(true);
         try {
             await vqApi(quote ? `/api/vendor-quotes/${quote.id}` : "/api/vendor-quotes", quote ? "PUT" : "POST", {
-                shopId, title, notes: description, validUntil: validUntil || null, submit,
+                shopId, title, notes: description, validUntil: validUntil || null, submit, ...terms,
                 items: items.map((it) => ({
                     ...it, type: it.materialId ? "existing" : "new", name: it.itemName, unit: it.uom,
                     technicalspecification: it.spec, proposedRate: it.rate,
@@ -307,132 +348,192 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote }: { op
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className={expanded
-                    ? "w-screen h-screen max-w-none sm:max-w-none max-h-none flex flex-col overflow-hidden m-0 rounded-none"
-                    : "sm:max-w-[900px] max-h-[85vh] overflow-y-auto"}>
-                    <DialogHeader className="pr-10 pb-3 border-b flex-row items-center justify-between space-y-0">
-                        <DialogTitle>{readOnly ? quote.quote_number : quote ? "Edit Quote" : "New Quote"}</DialogTitle>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setExpanded((v) => !v)} title={expanded ? "Shrink" : "Full screen"}>
-                            {expanded ? <><Minimize2 className="h-3.5 w-3.5 mr-1" /> Shrink</> : <><Maximize2 className="h-3.5 w-3.5 mr-1" /> Expand</>}
-                        </Button>
+                {/* The built-in close button (last child) is replaced by the one in the header. */}
+                <DialogContent aria-describedby={undefined} style={INTER}
+                    className={`flex flex-col gap-0 overflow-hidden border-0 bg-[#F8FAFC] p-0 text-[#172033] shadow-2xl [&>button:last-child]:hidden ${expanded
+                        ? "h-[100dvh] max-h-none w-screen max-w-none rounded-none sm:max-w-none sm:rounded-none"
+                        : "max-h-[92dvh] w-[96vw] max-w-[1240px] rounded-xl sm:max-w-[1240px] sm:rounded-xl"}`}>
+                    <DialogHeader className="shrink-0 flex-row items-center justify-between gap-3 space-y-0 border-b border-[#E2E8F0] bg-white px-4 py-3 text-left sm:px-6">
+                        <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]"><FileText className="h-5 w-5" /></span>
+                            <DialogTitle className="truncate text-lg font-bold leading-tight" style={INTER}>{readOnly ? quote.quote_number : quote ? "Edit Quote" : cloneFrom ? "Clone Quote" : "New Quote"}</DialogTitle>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                            <Button type="button" variant="ghost" size="sm" className="h-9 gap-1.5 rounded-lg text-[#475467]" onClick={() => setExpanded((v) => !v)} title={expanded ? "Shrink" : "Full screen"}>
+                                {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                                <span className="hidden sm:inline">{expanded ? "Shrink" : "Expand"}</span>
+                            </Button>
+                            <DialogClose asChild>
+                                <Button type="button" variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-[#475467]" aria-label="Close"><X className="h-5 w-5" /></Button>
+                            </DialogClose>
+                        </div>
                     </DialogHeader>
-                    <div className={expanded ? "space-y-4 py-2 flex-1 overflow-y-auto pr-2" : "space-y-4 py-2"}>
-                        {shops.length > 1 && (
-                            <div className="space-y-1.5">
-                                <Label>Shop</Label>
-                                <Select value={shopId} onValueChange={setShopId} disabled={readOnly || items.some((i) => i.materialId)}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        {shops.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        )}
-                        <fieldset disabled={readOnly} className="space-y-4 min-w-0">
-                            <div className="rounded-lg border p-4 space-y-4">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <div className="space-y-1.5">
-                                        <Label>Title</Label>
-                                        <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Cement & Steel Rate Quote" />
+
+                    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                        <fieldset disabled={readOnly} className="min-w-0 space-y-5">
+                            <section className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
+                                {shops.length > 1 && (
+                                    <div className="space-y-1.5 md:col-span-2">
+                                        <Label className={LABEL}>Shop</Label>
+                                        <Select value={shopId} onValueChange={setShopId} disabled={readOnly || items.some((i) => i.materialId)}>
+                                            <SelectTrigger className={FIELD}><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                {shops.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+                                            </SelectContent>
+                                        </Select>
                                     </div>
-                                    <div className="space-y-1.5">
-                                        <Label>Valid Until</Label>
-                                        <Input type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
-                                    </div>
+                                )}
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="vq-title" className={LABEL}>Title</Label>
+                                    <Input id="vq-title" className={FIELD} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Cement & Steel Rate Quote" />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label>Description</Label>
-                                    <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional notes for the approver" />
+                                    <Label htmlFor="vq-valid" className={LABEL}>Valid Until</Label>
+                                    <Input id="vq-valid" className={FIELD} type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
                                 </div>
-                            </div>
+                                <div className="space-y-1.5 md:col-span-2">
+                                    <Label htmlFor="vq-description" className={LABEL}>Description</Label>
+                                    <Textarea id="vq-description" className={`${AREA} min-h-[68px]`} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional notes for the approver" />
+                                </div>
+                            </section>
 
-                            <div className="rounded-lg border p-4 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <Label className="text-sm font-semibold">Items — pick from your materials or type a new item</Label>
+                            <section className={`${PANEL} p-4 sm:p-5`}>
+                                <h3 className={HEADING} style={INTER}><Truck className="h-4 w-4 text-[#2563EB]" /> Delivery, Completion &amp; Payment</h3>
+                                <div className="mt-4 grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="vq-delivery-date" className={LABEL}>Expected Delivery Date</Label>
+                                        <Input id="vq-delivery-date" className={FIELD} type="date" value={terms.deliveryDate} onChange={(e) => setTerm({ deliveryDate: e.target.value })} />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="vq-completion" className={LABEL}>Completion Period</Label>
+                                        <Input id="vq-completion" className={FIELD} maxLength={200} value={terms.completionPeriod} onChange={(e) => setTerm({ completionPeriod: e.target.value })} placeholder="e.g. 45 days from order" />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="vq-delivery" className={LABEL}>Delivery Schedule</Label>
+                                        <Textarea id="vq-delivery" className={`${AREA} h-20`} maxLength={2000} value={terms.deliverySchedule} onChange={(e) => setTerm({ deliverySchedule: e.target.value })} placeholder="e.g. 50% in week 1, balance in week 3" />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="vq-payment" className={LABEL}>Payment Terms</Label>
+                                        <Textarea id="vq-payment" className={`${AREA} h-20`} maxLength={2000} value={terms.paymentTerms} onChange={(e) => setTerm({ paymentTerms: e.target.value })} placeholder="e.g. 30% advance, 70% within 15 days of delivery" />
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section>
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                                     <div>
-                                        <Button type="button" variant="outline" size="sm" className="mr-2" onClick={() => downloadQuoteItemTemplate({ includeRate: true }).catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
-                                            <Download className="h-3.5 w-3.5 mr-1" /> Download Template
+                                        <h3 className={HEADING} style={INTER}><Package className="h-4 w-4 text-[#2563EB]" /> Items</h3>
+                                        <p className="text-[13px] text-[#475467]">Pick from your materials or type a new item.</p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button type="button" variant="outline" size="sm" className={SECONDARY} onClick={() => downloadQuoteItemTemplate({ includeRate: true }).catch(() => toast({ title: "Error", description: "Could not create the template.", variant: "destructive" }))}>
+                                            <Download className="h-4 w-4" /> Download Template
                                         </Button>
-                                        <Button type="button" variant="outline" size="sm" onClick={() => setImportDialogOpen(true)}>
-                                            <Upload className="h-3.5 w-3.5 mr-1" /> Import from Excel
+                                        <Button type="button" variant="outline" size="sm" className={SECONDARY} onClick={() => setImportDialogOpen(true)}>
+                                            <Upload className="h-4 w-4" /> Import from Excel
                                         </Button>
                                     </div>
                                 </div>
-                                <div className="overflow-x-auto border rounded-md">
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>Item</TableHead>
-                                                <TableHead>Spec</TableHead>
-                                                <TableHead className="w-[90px]">UOM</TableHead>
-                                                <TableHead className="w-[90px]">Quantity</TableHead>
-                                                <TableHead className="w-[120px]">Rate</TableHead>
-                                                <TableHead className="w-10" />
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {items.map((it, idx) => (
-                                                <TableRow key={idx} className="[&>td]:align-top">
-                                                    <TableCell className="min-w-[240px]">
-                                                        <div className="flex items-center gap-1">
-                                                            <Input value={it.itemName} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { itemName: e.target.value })} placeholder="Item name" />
-                                                            <Button type="button" variant="outline" size="icon" className="shrink-0" title="Pick from my materials" onClick={() => openPickerForRow(idx)}>
-                                                                <SearchIcon className="h-3.5 w-3.5" />
-                                                            </Button>
-                                                        </div>
-                                                        {it.itemName && (
-                                                            <div className="mt-1 flex flex-wrap items-center gap-1">
-                                                                <Badge variant="outline" className={`text-[10px] ${changeType(it.materialId ? "existing" : "new", it.currentRate, it.rate).className}`}>
-                                                                    {changeType(it.materialId ? "existing" : "new", it.currentRate, it.rate).label}
-                                                                </Badge>
-                                                                {it.materialId && <span className="text-[10px] text-muted-foreground">Current {rupees(it.currentRate)}</span>}
-                                                                {readOnly && <span className="text-[10px] font-medium">{STATUS_LABEL[it.decision]}{it.reject_reason ? `: ${it.reject_reason}` : ""}</span>}
-                                                            </div>
-                                                        )}
-                                                    </TableCell>
-                                                    <TableCell className="min-w-[220px]"><Input value={it.spec} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { spec: e.target.value })} placeholder="Specification" /></TableCell>
-                                                    <TableCell className="w-[90px]"><Input className="px-2" value={it.uom} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { uom: e.target.value })} placeholder="e.g. Kg" /></TableCell>
-                                                    <TableCell className="w-[90px]">
-                                                        <Input
-                                                            className="px-2"
-                                                            type="number"
-                                                            min="0"
-                                                            onKeyDown={(e) => ["-", "e", "E", "+"].includes(e.key) && e.preventDefault()}
-                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                            value={it.quantity}
-                                                            onChange={(e) => {
-                                                                const val = parseFloat(e.target.value);
-                                                                if (val < 0) return;
-                                                                setItem(idx, { quantity: e.target.value })
-                                                            }}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="w-[120px]">
-                                                        <Input className="px-2" type="number" min="0" step="0.01" aria-label="Rate" placeholder="Rate"
-                                                            onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                                            value={it.rate} onChange={(e) => setItem(idx, { rate: e.target.value })} />
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        {items.length > 1 && !readOnly && (
-                                                            <Button variant="ghost" size="icon" onClick={() => removeItem(idx)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                                                        )}
-                                                    </TableCell>
-                                                </TableRow>
-                                            ))}
-                                        </TableBody>
-                                    </Table>
+
+                                <div className={`${PANEL} overflow-hidden`}>
+                                    <div aria-hidden="true" className={`${ITEM_GRID} hidden border-b border-[#E2E8F0] bg-[#F8FAFC] py-2.5 text-xs font-semibold uppercase tracking-wide text-[#475467] xl:grid`}>
+                                        <span>Item</span><span>Spec</span><span>HSN / SAC</span><span>UOM</span><span>Quantity</span><span>Rate</span><span className="text-right">Amount</span><span />
+                                    </div>
+                                    {items.map((it, idx) => (
+                                        <div key={idx} className={`${ITEM_GRID} grid grid-cols-2 items-start border-b border-[#E2E8F0] py-3 sm:grid-cols-6 xl:py-2`}>
+                                            <div className="col-span-2 min-w-0 sm:col-span-3 xl:col-span-1">
+                                                <span className={MINI}>Item</span>
+                                                <div className="flex items-center gap-1">
+                                                    <Input className={CELL} aria-label="Item name" value={it.itemName} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { itemName: e.target.value })} placeholder="Item name" />
+                                                    <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 rounded-lg text-[#2563EB] hover:bg-blue-50" title="Pick from my materials" aria-label="Pick from my materials" onClick={() => openPickerForRow(idx)}>
+                                                        <SearchIcon className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                                {it.itemName && (
+                                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                                        <Badge variant="outline" className={`text-[10px] ${changeType(it.materialId ? "existing" : "new", it.currentRate, it.rate).className}`}>
+                                                            {changeType(it.materialId ? "existing" : "new", it.currentRate, it.rate).label}
+                                                        </Badge>
+                                                        {it.materialId && <span className="text-[11px] text-[#475467]">Current {rupees(it.currentRate)}</span>}
+                                                        {readOnly && <span className="text-[11px] font-medium">{STATUS_LABEL[it.decision]}{it.reject_reason ? `: ${it.reject_reason}` : ""}</span>}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div className="col-span-2 min-w-0 sm:col-span-3 xl:col-span-1">
+                                                <span className={MINI}>Spec</span>
+                                                <Input className={CELL} aria-label="Specification" value={it.spec} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { spec: e.target.value })} placeholder="Specification" />
+                                            </div>
+                                            <div className="col-span-2 xl:col-span-1">
+                                                <span className={MINI}>HSN / SAC</span>
+                                                <div className="grid grid-cols-2 gap-1">
+                                                    {(["hsn_code", "sac_code"] as const).map((key) => {
+                                                        const label = key === "hsn_code" ? "HSN" : "SAC";
+                                                        const fromMaterial = !!it.materialId && !!materials.find((m) => m.id === it.materialId)?.[key];
+                                                        return (
+                                                            <Input key={key} className={CELL} maxLength={50} aria-label={`${label} code`} placeholder={label}
+                                                                title={`${label} code`} readOnly={fromMaterial} value={it[key] || ""}
+                                                                onChange={(e) => setItem(idx, { [key]: e.target.value })} />
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <span className={MINI}>UOM</span>
+                                                <Input className={CELL} aria-label="UOM" value={it.uom} readOnly={!!it.materialId} onChange={(e) => setItem(idx, { uom: e.target.value })} placeholder="e.g. Kg" />
+                                            </div>
+                                            <div>
+                                                <span className={MINI}>Quantity</span>
+                                                <Input
+                                                    className={CELL}
+                                                    aria-label="Quantity"
+                                                    type="number"
+                                                    min="0"
+                                                    onKeyDown={(e) => ["-", "e", "E", "+"].includes(e.key) && e.preventDefault()}
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                    value={it.quantity}
+                                                    onChange={(e) => {
+                                                        const val = parseFloat(e.target.value);
+                                                        if (val < 0) return;
+                                                        setItem(idx, { quantity: e.target.value })
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <span className={MINI}>Rate</span>
+                                                <Input className={CELL} type="number" min="0" step="0.01" aria-label="Rate" placeholder="Rate"
+                                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                                    value={it.rate} onChange={(e) => setItem(idx, { rate: e.target.value })} />
+                                            </div>
+                                            <div className="min-w-0 text-right">
+                                                <span className={MINI}>Amount</span>
+                                                <p className="break-words text-sm font-semibold leading-9 tabular-nums">{rupees(lineAmount(it.quantity, it.rate))}</p>
+                                            </div>
+                                            <div className="col-span-2 flex justify-end sm:col-span-6 xl:col-span-1">
+                                                {items.length > 1 && !readOnly && (
+                                                    <Button type="button" variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-[#475467] hover:bg-red-50 hover:text-red-600" aria-label="Remove item" onClick={() => removeItem(idx)}><Trash2 className="h-4 w-4" /></Button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                    <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+                                        <Button type="button" variant="ghost" size="sm" className="h-9 gap-1.5 rounded-lg font-semibold text-[#2563EB] hover:bg-blue-50 hover:text-[#2563EB]" onClick={addItem}><Plus className="h-4 w-4" /> Add Item</Button>
+                                        <div className="flex items-baseline gap-3 pr-1" aria-live="polite">
+                                            <span className="text-sm font-medium text-[#475467]">Total Quote Amount</span>
+                                            <span className="text-xl font-bold tabular-nums">{rupees(quoteTotal(items.map((it) => lineAmount(it.quantity, it.rate))))}</span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <Button variant="outline" size="sm" onClick={addItem}><Plus className="h-4 w-4 mr-1" /> Add Item</Button>
-                                <p className="text-xs text-muted-foreground">Tip: click the search icon next to an item to pick it from your own materials (auto-fills unit, spec &amp; current rate).</p>
-                            </div>
+                                <p className="mt-2 text-[13px] text-[#475467]">Tip: click the search icon next to an item to pick it from your own materials (auto-fills unit, spec &amp; current rate).</p>
+                            </section>
                         </fieldset>
                     </div>
-                    <DialogFooter className="border-t pt-4 gap-2 sm:space-x-0">
-                        <Button variant="outline" onClick={() => onOpenChange(false)}>{readOnly ? "Close" : "Cancel"}</Button>
+
+                    <DialogFooter className="shrink-0 flex-row flex-wrap justify-end gap-2 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:space-x-0 sm:px-6">
+                        <Button variant="ghost" className="h-10 rounded-lg px-4 font-semibold text-[#475467]" onClick={() => onOpenChange(false)}>{readOnly ? "Close" : "Cancel"}</Button>
                         {!readOnly && (
                             <>
-                                <Button variant="outline" onClick={() => create(false)} disabled={saving || !shopId}>{quote ? "Save Changes" : "Create Quote"}</Button>
-                                <Button onClick={() => create(true)} disabled={saving || !shopId}>Submit for Approval</Button>
+                                <Button variant="outline" className={`${SECONDARY} h-10 px-4`} onClick={() => create(false)} disabled={saving || !shopId || matching}>{quote ? "Save Changes" : "Create Quote"}</Button>
+                                <Button className="h-10 rounded-lg border-0 bg-[#2563EB] px-5 font-semibold text-white shadow-sm hover:bg-blue-700" onClick={() => create(true)} disabled={saving || !shopId || matching}>Submit for Approval</Button>
                             </>
                         )}
                     </DialogFooter>

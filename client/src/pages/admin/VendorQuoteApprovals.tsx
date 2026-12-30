@@ -9,7 +9,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Loader2, XCircle } from "lucid
 import { useToast } from "@/hooks/use-toast";
 import { useData } from "@/lib/store";
 import { VendorQuoteCompare } from "@/components/admin/VendorQuoteCompare";
-import { changeType, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
+import { changeType, lineAmount, quoteTotal, rupees, STATUS_LABEL, vqApi } from "@/lib/vendorQuotes";
 
 const BASE = "/api/vendor-quote-approvals";
 
@@ -17,7 +17,7 @@ const BASE = "/api/vendor-quote-approvals";
 const LONG_QUOTE = 10;
 
 // Heading row and item rows share these columns so everything lines up.
-const COLS = "xl:grid xl:grid-cols-[minmax(0,1fr)_60px_120px_120px_110px_190px] xl:gap-4";
+const COLS = "xl:grid xl:grid-cols-[minmax(0,1fr)_60px_110px_110px_100px_120px_190px] xl:gap-4";
 
 const STATUS_STYLE: Record<string, string> = {
     pending: "border-amber-300 bg-amber-50 text-amber-800",
@@ -161,6 +161,7 @@ export default function VendorQuoteApprovals() {
                     </Cell>
                     <Cell label="New rate"><span className="font-semibold">{rupees(item.proposed_rate)}</span></Cell>
                     <Cell label="Difference"><RateChange item={item} /></Cell>
+                    <Cell label="Amount"><span className="font-semibold">{rupees(lineAmount(item.quantity, item.proposed_rate))}</span></Cell>
                     <div className="flex justify-end">
                         {item.decision === "pending" ? (
                             <div className="flex gap-2">
@@ -217,6 +218,9 @@ export default function VendorQuoteApprovals() {
                         ["Vendor", quote.vendor_full_name || quote.vendor_name],
                         ["Submitted", new Date(quote.submitted_at).toLocaleString("en-IN")],
                         ["Valid until", quote.valid_until],
+                        ["Expected delivery", quote.delivery_date],
+                        ["Completion period", quote.completion_period],
+                        ["Total quote amount", rupees(quoteTotal(quote.items.map((i: any) => lineAmount(i.quantity, i.proposed_rate))))],
                     ].filter(([, value]) => value);
                     const long = quote.items.length > LONG_QUOTE;
                     const open = opened[quote.id] ?? !long;
@@ -263,6 +267,8 @@ export default function VendorQuoteApprovals() {
                                         ))}
                                     </dl>
                                     {quote.notes && <p className="text-sm text-gray-600">Notes: {quote.notes}</p>}
+                                    {quote.delivery_schedule && <p className="whitespace-pre-line break-words text-sm text-gray-600">Delivery schedule: {quote.delivery_schedule}</p>}
+                                    {quote.payment_terms && <p className="whitespace-pre-line break-words text-sm text-gray-600">Payment terms: {quote.payment_terms}</p>}
                                     {rejectBox(quote.id)}
                                 </div>
                                 {open && (
@@ -282,6 +288,7 @@ export default function VendorQuoteApprovals() {
                                                 <span className="text-right">Current rate</span>
                                                 <span className="text-right">New rate</span>
                                                 <span className="text-right">Difference</span>
+                                                <span className="text-right">Amount</span>
                                                 <span className="text-right">{tab === "pending" ? "Action" : "Result"}</span>
                                             </div>
                                             <ul>{matches.map(({ item, index }: any) => itemRow(item, index))}</ul>
