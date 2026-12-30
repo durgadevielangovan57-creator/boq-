@@ -935,7 +935,8 @@ export async function registerFormBuilderRoutes(app: Express): Promise<void> {
         try {
             const vendorId = req.user!.id;
             const result = await query(
-                `SELECT q.*, r.status AS my_status, r.sent_at, r.submitted_at
+                `SELECT q.*, r.status AS my_status, r.sent_at, r.submitted_at,
+           (SELECT COUNT(*) FROM et_fb_quote_items i WHERE i.quote_id = q.id) AS item_count
          FROM et_fb_quote_recipients r
          JOIN et_fb_quotes q ON q.id = r.quote_id
          WHERE r.vendor_id = $1
