@@ -62,6 +62,7 @@ import { ApprovalsList } from './components/ApprovalsList';
 import { ApprovalPreviewDialog } from './components/ApprovalPreviewDialog';
 import { VersionHistoryModal } from '@/components/ui/VersionHistoryModal';
 import { ExcelImportDialog } from './components/ExcelImportDialog';
+import { ImportVendorQuoteDialog } from './components/ImportVendorQuoteDialog';
 import { BomExcelMaterialMapping } from './components/BomExcelMaterialMapping';
 import { FileSpreadsheet as ExcelImportIcon } from "lucide-react";
 import { BomBoqTransferButtons } from "@/components/BomBoqTransfer";
@@ -437,6 +438,7 @@ export default function CreateBom() {
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [showProposalImportDialog, setShowProposalImportDialog] = useState(false);
   const [showExcelImportDialog, setShowExcelImportDialog] = useState(false);
+  const [showVendorQuoteDialog, setShowVendorQuoteDialog] = useState(false);
 
   // ── Bulk select + delete of BOQ products (additive; uses the same DELETE
   // endpoint the per-card trash button already uses) ─────────────────────────
@@ -4300,6 +4302,14 @@ export default function CreateBom() {
                               colorClass="bg-white border-slate-200 text-slate-700 hover:border-slate-300"
                             />
 
+                            <ActionChip
+                              icon={FileText}
+                              label="Import Vendor Quote"
+                              onClick={() => setShowVendorQuoteDialog(true)}
+                              disabled={isVersionSubmitted || !selectedVersionId || !bomButtonsEnabled || isSaving}
+                              colorClass="bg-white border-indigo-200 text-indigo-700 hover:border-indigo-300"
+                            />
+
                             {selectedVersion && (
                               <>
                                 <ActionChip
@@ -4554,6 +4564,16 @@ export default function CreateBom() {
                   versionId={selectedVersionId}
                   boqItems={boqItems}
                   onChanged={loadBoqItemsAndEdits}
+                />
+
+                <ImportVendorQuoteDialog
+                  open={showVendorQuoteDialog}
+                  onOpenChange={setShowVendorQuoteDialog}
+                  projectId={selectedProjectId}
+                  versionId={selectedVersionId}
+                  needsReason={(selectedVersion?.version_number ?? 1) > 1}
+                  boqItems={boqItems}
+                  onImported={loadBoqItemsAndEdits}
                 />
 
                 <ProductPicker open={showProductPicker} onOpenChange={setShowProductPicker} onSelectProduct={handleSelectProduct} selectedProjectId={selectedProjectId!} />

@@ -16,6 +16,7 @@ import { FormRenderer } from "@/components/formbuilder/FormRenderer";
 import { ReportDesigner } from "@/components/formbuilder/ReportDesigner";
 import { ReportRenderer } from "@/components/formbuilder/ReportRenderer";
 import { QuotesTab } from "@/components/admin/QuotesTab";
+import { VendorQuotesView } from "@/components/admin/VendorQuotesView";
 import { FormSchema, emptySchema } from "@/lib/formSchema";
 import { ReportSchema, emptyReportSchema } from "@/lib/reportSchema";
 import "../tenders-glass.css";
@@ -371,6 +372,7 @@ function SummarySheetManager() {
 const SHOW_FORM_TEMPLATES_AND_SUMMARY_SHEETS = false;
 
 export default function AdminFormBuilder() {
+    const [quotesView, setQuotesView] = useState<"requests" | "vendor">("requests");
     return (
         <Layout>
             <div className="p-6 space-y-6 tg-page">
@@ -387,12 +389,26 @@ export default function AdminFormBuilder() {
                             <p className="text-muted-foreground text-sm">Add items, send to vendors, and they fill in their rates.</p>
                         </div>
                         {/* QuotesTab renders its action buttons (Project Comparison Quote / New Quote) here */}
-                        <div id="quotes-header-actions" />
+                        <div id="quotes-header-actions" className={quotesView === "vendor" ? "hidden" : undefined} />
                     </div>
                 )}
 
                 {!SHOW_FORM_TEMPLATES_AND_SUMMARY_SHEETS ? (
-                    <QuotesTab />
+                    <>
+                        <div role="tablist" aria-label="Quote views" className="inline-flex gap-1 rounded-lg bg-slate-100 p-1">
+                            {([["requests", "Quote requests"], ["vendor", "Vendor quotes"]] as const).map(([key, label]) => (
+                                <button key={key} type="button" role="tab" aria-selected={quotesView === key} onClick={() => setQuotesView(key)}
+                                    className={`rounded-md px-4 py-2 text-sm font-medium ${quotesView === key ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                        {/* QuotesTab stays mounted so its filters and header buttons survive switching views */}
+                        <div className={quotesView === "requests" ? undefined : "hidden"}>
+                            <QuotesTab />
+                        </div>
+                        {quotesView === "vendor" && <VendorQuotesView />}
+                    </>
                 ) : (
                     <Tabs defaultValue="forms">
                         <TabsList>

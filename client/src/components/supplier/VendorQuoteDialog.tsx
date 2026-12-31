@@ -126,7 +126,11 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote, cloneF
     const [shops, setShops] = useState<any[]>([]);
     const [shopId, setShopId] = useState("");
     const [materials, setMaterials] = useState<any[]>([]);
-    const readOnly = !!quote && quote.status !== "draft";
+    const canRevise = !!quote && quote.overall_status === "rejected";
+    const readOnly = !!quote && quote.status !== "draft" && !canRevise;
+    const rejections: string[] = canRevise
+        ? (quote.items || []).filter((i: any) => i.decision === "rejected").map((i: any) => `${i.name}: ${i.reject_reason || "No reason given"}`)
+        : [];
     const [matching, setMatching] = useState(false); // cloned items not yet checked against My Materials
     const [expanded, setExpanded] = useState(false); // full-screen toggle for the dialog
 
@@ -371,6 +375,14 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote, cloneF
 
                     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
                         <fieldset disabled={readOnly} className="min-w-0 space-y-5">
+                            {canRevise && (
+                                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                                    <p className="font-semibold">This quote was rejected. Correct it and submit again.</p>
+                                    <ul className="mt-1 list-disc pl-5">
+                                        {rejections.map((r, i) => <li key={i} className="break-words">{r}</li>)}
+                                    </ul>
+                                </div>
+                            )}
                             <section className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
                                 {shops.length > 1 && (
                                     <div className="space-y-1.5 md:col-span-2">
@@ -532,7 +544,7 @@ export function VendorQuoteDialog({ open, onOpenChange, onCreated, quote, cloneF
                         <Button variant="ghost" className="h-10 rounded-lg px-4 font-semibold text-[#475467]" onClick={() => onOpenChange(false)}>{readOnly ? "Close" : "Cancel"}</Button>
                         {!readOnly && (
                             <>
-                                <Button variant="outline" className={`${SECONDARY} h-10 px-4`} onClick={() => create(false)} disabled={saving || !shopId || matching}>{quote ? "Save Changes" : "Create Quote"}</Button>
+                                {!canRevise && <Button variant="outline" className={`${SECONDARY} h-10 px-4`} onClick={() => create(false)} disabled={saving || !shopId || matching}>{quote ? "Save Changes" : "Create Quote"}</Button>}
                                 <Button className="h-10 rounded-lg border-0 bg-[#2563EB] px-5 font-semibold text-white shadow-sm hover:bg-blue-700" onClick={() => create(true)} disabled={saving || !shopId || matching}>Submit for Approval</Button>
                             </>
                         )}

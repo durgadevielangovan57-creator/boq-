@@ -156,9 +156,9 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 const INTER = { fontFamily: "'Inter', sans-serif" };
-const FIELD = "h-10 rounded-xl border border-slate-200 bg-white shadow-none";
+const FIELD = "h-9 rounded-lg border border-slate-200 bg-white shadow-none";
 // One column template for every row, so they line up without a header row.
-const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 xl:grid-cols-[220px_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_176px] xl:gap-x-4";
+const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 xl:grid-cols-[210px_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_144px] xl:gap-x-4";
 
 export default function SupplierQuoteFill() {
     const [quotes, setQuotes] = useState<any[]>([]);
@@ -214,8 +214,9 @@ export default function SupplierQuoteFill() {
             title: (q.title || "") as string,
             status: (STATUS_LABEL[q.overall_status] || q.overall_status) as string,
             time: new Date(q.submitted_at || q.updated_at || q.created_at || 0).getTime(),
-            action: q.status === "draft" ? "Edit / Submit" : "View",
-            ActionIcon: q.status === "draft" ? Pencil : ExternalLink,
+            action: q.status === "draft" ? "Edit / Submit" : q.overall_status === "rejected" ? "Resubmit" : "View",
+            ActionIcon: q.status === "draft" || q.overall_status === "rejected" ? Pencil : ExternalLink,
+            reason: Array.from(new Set((q.items || []).filter((i: any) => i.decision === "rejected" && i.reject_reason).map((i: any) => i.reject_reason))).join("; "),
             itemCount: (q.items?.length ?? 0) as number,
             pending: q.status === "draft" ? 0 : (q.items || []).filter((i: any) => i.decision === "pending").length as number,
             open: () => setDialog({ quote: q }),
@@ -252,19 +253,19 @@ export default function SupplierQuoteFill() {
 
     return (
         <SupplierLayout>
-            <div className="w-full space-y-5 p-4 text-[#0f1f3d] md:p-6 tg-page" style={INTER}>
+            <div className={`w-full space-y-3 p-3 text-[#0f1f3d] md:p-4 tg-page`} style={INTER}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex min-w-0 items-center gap-4">
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 shadow-sm ring-1 ring-blue-100">
-                            <ReceiptText className="h-7 w-7" />
+                    <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 shadow-sm ring-1 ring-blue-100">
+                            <ReceiptText className="h-5 w-5" />
                         </div>
                         <div className="min-w-0">
-                            <h1 className="text-2xl font-bold leading-tight tracking-tight" style={INTER}>Quotes</h1>
+                            <h1 className="text-xl font-bold leading-tight tracking-tight" style={INTER}>Quotes</h1>
                             <p className="text-sm text-slate-500">Quotes sent to you — fill in your rates and submit.</p>
                         </div>
                     </div>
                     {canCreate && !activeId && (
-                        <Button onClick={() => setDialog({ quote: null })} className="h-10 gap-2 rounded-xl bg-blue-600 px-5 font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700">
+                        <Button onClick={() => setDialog({ quote: null })} className="h-9 gap-2 rounded-lg bg-blue-600 px-4 font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700">
                             <Plus className="h-4 w-4" /> New Quote
                         </Button>
                     )}
@@ -275,8 +276,8 @@ export default function SupplierQuoteFill() {
                     <QuoteFillView quoteId={activeId} onBack={() => setActiveId(null)} />
                 ) : (
                     <>
-                        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-sm">
-                            <div className="relative w-full sm:w-auto sm:min-w-[300px] sm:flex-1">
+                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+                            <div className="relative w-full sm:w-auto sm:min-w-[280px] sm:flex-1">
                                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                                 <input
                                     type="text"
@@ -313,15 +314,15 @@ export default function SupplierQuoteFill() {
                         </div>
 
                         {loading ? (
-                            <div className="py-20 text-center italic text-muted-foreground">Loading...</div>
+                            <div className="py-10 text-center italic text-muted-foreground">Loading...</div>
                         ) : visible.length === 0 ? (
-                            <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-20 text-center text-muted-foreground">
+                            <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-10 text-center text-muted-foreground">
                                 {rows.length === 0 ? "No quotes yet." : "No matching quotes found."}
                             </div>
                         ) : (
-                            <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+                            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                                 {/* Small column headings, only where the rows are laid out in columns. */}
-                                <div aria-hidden="true" className={`${ROW_GRID} !hidden border-b border-slate-100 bg-slate-50/70 px-5 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 xl:!grid`}>
+                                <div aria-hidden="true" className={`${ROW_GRID} !hidden border-b border-slate-100 bg-slate-50/70 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 xl:!grid`}>
                                     <span className="pl-12">Quote #</span>
                                     <span>Title</span>
                                     <span>Items</span>
@@ -330,13 +331,16 @@ export default function SupplierQuoteFill() {
                                 </div>
                                 <ul>
                                     {visible.map((r) => (
-                                        <li key={r.id} className={`${ROW_GRID} min-h-[68px] border-b border-slate-100 px-4 py-3 transition-colors last:border-b-0 hover:bg-slate-50/70 md:px-5`}>
+                                        <li key={r.id} className={`${ROW_GRID} min-h-[52px] border-b border-slate-100 px-4 py-2 transition-colors last:border-b-0 hover:bg-slate-50/70 md:px-5`}>
                                             <div className="flex min-w-0 items-center gap-3">
-                                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><FileText className="h-4 w-4" /></span>
+                                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><FileText className="h-4 w-4" /></span>
                                                 <span className="truncate text-[13px] font-semibold tabular-nums text-slate-600" title={r.number}>{r.number}</span>
                                             </div>
                                             <div className="col-span-2 row-start-2 min-w-0 md:col-span-1 xl:row-start-auto">
                                                 <p className="line-clamp-2 break-words text-[15px] font-bold leading-snug" title={r.title}>{r.title}</p>
+                                                {"reason" in r && r.reason && (
+                                                    <p className="line-clamp-2 break-words text-xs text-red-700" title={r.reason}>Rejected: {r.reason}</p>
+                                                )}
                                                 {/* Below desktop width there is no Items column, so the count sits here. */}
                                                 {r.itemCount !== null && (
                                                     <p className="text-sm text-slate-500 xl:hidden">
@@ -355,13 +359,13 @@ export default function SupplierQuoteFill() {
                                                 </span>
                                             </div>
                                             <div className="col-span-2 flex items-center justify-end gap-2 md:col-span-1">
-                                                <Button variant="outline" onClick={r.open} className="h-9 w-[128px] gap-1.5 rounded-lg border-slate-300 bg-white px-2 text-[13px] font-semibold text-slate-800 shadow-none hover:bg-slate-50">
+                                                <Button variant="outline" onClick={r.open} className="h-8 w-[104px] gap-1.5 rounded-lg border-slate-300 bg-white px-2 text-[13px] font-semibold text-slate-800 shadow-none hover:bg-slate-50">
                                                     <r.ActionIcon className="h-4 w-4" /> {r.action}
                                                 </Button>
                                                 {canCreate ? (
                                                     <DropdownMenu>
                                                         <DropdownMenuTrigger asChild>
-                                                            <Button variant="outline" size="icon" disabled={cloningId === r.id} aria-label={`More actions for ${r.number}`} title="More actions" className="h-9 w-9 shrink-0 rounded-lg border-slate-200 bg-white text-slate-600 shadow-none hover:bg-slate-50">
+                                                            <Button variant="outline" size="icon" disabled={cloningId === r.id} aria-label={`More actions for ${r.number}`} title="More actions" className="h-8 w-8 shrink-0 rounded-lg border-slate-200 bg-white text-slate-600 shadow-none hover:bg-slate-50">
                                                                 {cloningId === r.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
                                                             </Button>
                                                         </DropdownMenuTrigger>

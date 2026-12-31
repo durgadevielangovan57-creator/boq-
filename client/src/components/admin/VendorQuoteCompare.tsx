@@ -11,7 +11,7 @@ import { buildComparison } from "@/lib/vendorQuoteCompare";
 const shopOf = (q: any) => q.shop_name || "Shop removed";
 
 /** "Compare Quotes" button + dialog for Quote Approvals. It only reads the quotes; nothing is changed. */
-export function VendorQuoteCompare({ quotes }: { quotes: any[] }) {
+export function VendorQuoteCompare({ quotes, preselected = [], viewOnly = false }: { quotes: any[]; preselected?: string[]; viewOnly?: boolean }) {
     const [open, setOpen] = useState(false);
     const [comparing, setComparing] = useState(false);
     const [selected, setSelected] = useState<string[]>([]);
@@ -36,11 +36,11 @@ export function VendorQuoteCompare({ quotes }: { quotes: any[] }) {
     const bestCommon = commonCount ? Math.min(...summary.map((s) => s.commonTotal)) : null;
 
     const openDialog = () => {
-        setSelected([]);
+        setSelected(preselected);
         setQuoteSearch("");
         setItemSearch("");
         setSharedOnly(false);
-        setComparing(false);
+        setComparing(preselected.length > 1);
         setOpen(true);
     };
 
@@ -57,8 +57,8 @@ export function VendorQuoteCompare({ quotes }: { quotes: any[] }) {
                         <DialogTitle>{showTable ? `Comparing ${chosen.length} quotes` : "Compare Quotes"}</DialogTitle>
                         <DialogDescription>
                             {showTable
-                                ? "Lowest rate is green, highest is red. Approve or reject from the main page as usual."
-                                : "Select two or more quotes, from Pending or History."}
+                                ? `Lowest rate is green, highest is red.${viewOnly ? "" : " Approve or reject from the main page as usual."}`
+                                : `Select two or more quotes${viewOnly ? "" : ", from Pending or History"}.`}
                         </DialogDescription>
                     </DialogHeader>
 

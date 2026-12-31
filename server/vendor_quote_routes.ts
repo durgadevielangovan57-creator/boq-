@@ -257,7 +257,14 @@ async function saveQuote(req: Request, quoteId: string | null) {
                 [quoteId, user.id],
             );
             if (!cur.rows[0]) throw new HttpError(404, "Quote not found.");
-            if (cur.rows[0].status !== "draft") throw new HttpError(409, "A submitted quote can't be changed.");
+            if (cur.rows[0].status !== "draft") {
+                // A fully rejected quote may be corrected and resubmitted: nothing pending, nothing approved.
+                const decided = await client.query(`SELECT decision FROM vendor_quote_items WHERE quote_id::text = $1`, [quoteId]);
+                const d = decided.rows.map((r: any) => r.decision);
+                const fullyRejected = d.includes("rejected") && !d.includes("pending") && !d.includes("approved");
+                if (!fullyRejected) throw new HttpError(409, "A submitted quote can't be changed.");
+                if (!submit) throw new HttpError(409, "Correct the quote and submit it again.");
+            }
         }
         const lines = await buildLines(client, shop.id, items, submit, id);
         const status = submit ? "submitted" : "draft";
@@ -498,6 +505,12 @@ export async function registerVendorQuoteRoutes(app: Express) {
         if (!r.rows[0]) throw new HttpError(404, "Draft not found.");
         return { ok: true };
     }));
+
+    // ---------- Generate BOM (read-only) ----------
+    const bomUser = [authMiddleware, requireRole(...APPROVERS, "pre_sales", "product_manager")];
+    app.get("/api/bom-vendor-quotes", ...bomUser, route("Failed to load vendor quotes", async () => ({
+        quotes: await loadQuotes("q.status = 'submitted'", []),
+    })));
 
     // ---------- Approver ----------
     app.get("/api/vendor-quote-approvals", ...approver, route("Failed to load quote approvals", async () => ({

@@ -396,6 +396,22 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
 
   const step11Items = Array.isArray(tableData.step11_items) ? tableData.step11_items : [];
   const productName = tableData.product_name || boqItem.estimator;
+
+  // Rename, offered only on products imported from a vendor quote.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const saveName = async () => {
+    const name = (nameDraft || "").trim();
+    setNameDraft(null);
+    if (!name || name === productName) return;
+    try {
+      const updatedTd = { ...tableData, product_name: name };
+      const resp = await apiFetch(`/api/boq-items/${boqItem.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ table_data: updatedTd, changed_fields: { product_name: name } }) });
+      if (!resp.ok) throw new Error();
+      setBoqItems((prev: BOMItem[]) => prev.map((i: BOMItem) => i.id === boqItem.id ? { ...i, table_data: updatedTd } : i));
+    } catch {
+      toast({ title: "Error", description: "Failed to rename product", variant: "destructive" });
+    }
+  };
   const productClass = useProductClassification(tableData);
 
   // ── Save / Save As eligibility ──────────────────────────────────────────
@@ -442,7 +458,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
   let displayLines: any[] = step11Items;
   let isEngineBased = false;
   const isLooseItem = !tableData.materialLines || tableData.targetRequiredQty === undefined || tableData.targetRequiredQty === null;
-  const isMultiItemLooseProduct = isLooseItem && step11Items.length > 1;
+  const isMultiItemLooseProduct = isLooseItem && step11Items.length > 1 && !tableData.vendor_quote_id; // Save As is optional for imported quotes
 
   if (tableData.materialLines && tableData.targetRequiredQty !== undefined) {
     isEngineBased = true;
@@ -770,9 +786,31 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
             </select>
           )}
           {displayImage && <img src={displayImage} alt={productName} className="h-7 w-7 object-cover rounded shadow-sm border border-slate-200" />}
-          <span className="truncate max-w-[200px] sm:max-w-sm text-sm" title={productName}>
-            {isVersionSubmitted ? `${boqIdx + 1}. ` : ""}{productName}
-          </span>
+          {nameDraft !== null ? (
+            <input
+              autoFocus
+              className="h-7 w-64 rounded border border-slate-300 px-2 text-sm font-normal text-slate-800"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setNameDraft(null);
+              }}
+              onBlur={saveName}
+            />
+          ) : (
+            <span className="truncate max-w-[200px] sm:max-w-sm text-sm" title={productName}>
+              {isVersionSubmitted ? `${boqIdx + 1}. ` : ""}{productName}
+            </span>
+          )}
+          {tableData.vendor_quote_id && !isVersionSubmitted && nameDraft === null && (
+            <button type="button" title="Rename product" className="p-1 text-slate-400 hover:text-indigo-600"
+              onClick={(e) => { e.stopPropagation(); setNameDraft(productName); }}>
+              <Edit className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {!isCompactView && !isVersionSubmitted && (
             <div className="flex items-center gap-2 ml-2">
@@ -1340,7 +1378,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
                     <td className="border px-2 py-1"></td>
                   </tr>
                 )}
-                {!useStandardRate && (() => {
+                {!useStandardRate && !tableData.vendor_quote_id && (() => {
                   const targetQty = calculationTarget;
                   const displayRate = Number(ratePerUnit.toFixed(2));
                   const logicalTotal = targetQty * displayRate;
