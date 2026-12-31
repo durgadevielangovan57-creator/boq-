@@ -19,6 +19,7 @@
  * has a submitted / approved PO for that version is skipped and reported.
  * Not covered yet: revise, rate reductions, merge, delivery tracker, Zoho sync, PO requests.
  */
+import { ceilQty } from "../shared/ceilQty";
 import type { Request, Response } from "express";
 import { pool } from "./db/client";
 import { mergeShops } from "./org_shared";
@@ -172,10 +173,10 @@ function linesOf(td: any): any[] {
         const wUsed = applyW ? (rowW !== undefined ? rowW : defaultW) : 0;
         const frozen = l.freezeAndEdit === true || l.freezeAndEdit === "true" || l.freezeAndEdit === 1 || l.freeze_and_edit === true || l.freeze_and_edit === "true" || l.freeze_and_edit === 1;
         const eff = baseQty + baseQty * wUsed;
-        const roundedAtBasis = applyR ? Math.ceil(eff) : eff;
+        const roundedAtBasis = applyR ? ceilQty(eff) : eff;
         const perUnit = base > 0 ? roundedAtBasis / base : 0;
         const scaled = frozen ? roundedAtBasis : Number((perUnit * target).toFixed(2));
-        const qty = frozen ? roundedAtBasis : applyR ? Math.ceil(scaled) : scaled;
+        const qty = frozen ? roundedAtBasis : applyR ? ceilQty(scaled) : scaled;
         const rate = Number(l.supply_rate || l.supplyRate || 0) + Number(l.install_rate || l.installRate || 0);
         lines.push({ ...l, qty, rate, amount: Number((qty * rate).toFixed(2)), item: l.name || l.material_name || "Unknown Item" });
       }

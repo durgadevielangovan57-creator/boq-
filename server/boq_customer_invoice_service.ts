@@ -13,6 +13,7 @@
  * =====================================================================
  */
 
+import { ceilQty } from "../shared/ceilQty";
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -91,11 +92,11 @@ function computeBoqLines(basis: any, lines: any[], targetRequiredQty: number) {
       l.freeze_and_edit === "true" ||
       l.freeze_and_edit === 1;
     const effectiveQtyAtBasis = baseQty + wastageQty;
-    const roundedQtyAtBasis = applyR ? Math.ceil(effectiveQtyAtBasis) : effectiveQtyAtBasis;
+    const roundedQtyAtBasis = applyR ? ceilQty(effectiveQtyAtBasis) : effectiveQtyAtBasis;
     const perUnitQty = base > 0 ? roundedQtyAtBasis / base : 0;
 
     const scaledQty = isFrozenQty ? roundedQtyAtBasis : perUnitQty * target;
-    const roundOffQty = isFrozenQty ? roundedQtyAtBasis : applyR ? Math.ceil(scaledQty) : scaledQty;
+    const roundOffQty = isFrozenQty ? roundedQtyAtBasis : applyR ? ceilQty(scaledQty) : scaledQty;
 
     const supplyRate = Number(l.supplyRate) || 0;
     const installRate = Number(l.installRate) || 0;
@@ -111,8 +112,8 @@ function isAllLinesLs(td: any): boolean {
     Array.isArray(td?.materialLines) && td.materialLines.length > 0
       ? td.materialLines
       : Array.isArray(td?.step11_items)
-      ? td.step11_items
-      : [];
+        ? td.step11_items
+        : [];
   return (
     lines.length > 0 &&
     lines.every((l: any) => String(l?.unit || "").trim().toLowerCase() === "ls")
@@ -216,10 +217,10 @@ function computeFinalizeItemMetrics(td: any, versionColumnConfig: any[]) {
   const displayQty = isLumpSumUnit
     ? 1
     : td?.targetRequiredQty !== undefined && td?.targetRequiredQty !== null
-    ? Number(td.targetRequiredQty) || 0
-    : td?.finalize_qty !== undefined && td?.finalize_qty !== null
-    ? Number(td.finalize_qty) || 0
-    : Number(itemQty) || 0;
+      ? Number(td.targetRequiredQty) || 0
+      : td?.finalize_qty !== undefined && td?.finalize_qty !== null
+        ? Number(td.finalize_qty) || 0
+        : Number(itemQty) || 0;
 
   const baseTotalValue = finalRate * displayQty;
 
@@ -241,8 +242,8 @@ function computeFinalizeItemMetrics(td: any, versionColumnConfig: any[]) {
     Array.isArray(td?.finalize_columns) && td.finalize_columns.length > 0
       ? td.finalize_columns
       : Array.isArray(versionColumnConfig)
-      ? versionColumnConfig
-      : [];
+        ? versionColumnConfig
+        : [];
   const rowVals =
     (td?.finalize_column_values && (td.finalize_column_values[0] || td.finalize_column_values["0"])) || {};
 
@@ -307,9 +308,9 @@ function computeFinalizeItemMetrics(td: any, versionColumnConfig: any[]) {
 
   const unit = String(
     td?.finalize_unit ||
-      td?.requiredUnitType ||
-      td?.unit ||
-      (step11[0]?.unit ? step11[0].unit : "Nos")
+    td?.requiredUnitType ||
+    td?.unit ||
+    (step11[0]?.unit ? step11[0].unit : "Nos")
   ).trim();
 
   const hsnSac = String(td?.hsn_sac_code || td?.hsn_code || td?.sac_code || "").trim();
@@ -597,8 +598,8 @@ export async function getProjectBillingWorkspace(args: {
       metrics.boqAmount > 0
         ? Math.min(100, round2((prevTotalAmount / metrics.boqAmount) * 100))
         : metrics.boqQty > 0
-        ? Math.min(100, round2((prevTotalQty / metrics.boqQty) * 100))
-        : 0;
+          ? Math.min(100, round2((prevTotalQty / metrics.boqQty) * 100))
+          : 0;
 
     const remainingAmount = Math.max(0, round2(metrics.boqAmount - prevTotalAmount));
     const remainingQty = Math.max(0, round2(metrics.boqQty - prevTotalQty));
@@ -650,10 +651,10 @@ export async function getProjectBillingWorkspace(args: {
   const weightedSitePct =
     contractTotal > 0 && siteMatchedCount > 0
       ? round2(
-          items.reduce((s, it) => s + it.boqAmount * ((it.siteProgressPct ?? 0) / 100), 0) /
-            contractTotal *
-            100
-        )
+        items.reduce((s, it) => s + it.boqAmount * ((it.siteProgressPct ?? 0) / 100), 0) /
+        contractTotal *
+        100
+      )
       : null;
 
   return {
@@ -666,13 +667,13 @@ export async function getProjectBillingWorkspace(args: {
     },
     version: activeVer
       ? {
-          id: String(activeVer.id),
-          versionNumber: Number(activeVer.version_number),
-          type: String(activeVer.type),
-          status: String(activeVer.status),
-          isLastFinal: Boolean(activeVer.is_last_final),
-          updatedAt: activeVer.updated_at,
-        }
+        id: String(activeVer.id),
+        versionNumber: Number(activeVer.version_number),
+        type: String(activeVer.type),
+        status: String(activeVer.status),
+        isLastFinal: Boolean(activeVer.is_last_final),
+        updatedAt: activeVer.updated_at,
+      }
       : null,
     availableVersions: available.map((v) => ({
       id: String(v.id),
@@ -1530,7 +1531,7 @@ export async function sendDraftToZohoBooks(args: {
     await query(
       `UPDATE boq_invoice_drafts SET status = 'draft', updated_at = NOW() WHERE id = $1 AND status = 'pushing'`,
       [args.draftId]
-    ).catch(() => {});
+    ).catch(() => { });
     throw err;
   }
 }

@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 import { useEffect, useState } from 'react';
 import apiFetch from '@/lib/api';
 import { computeBoq } from '@/lib/boqCalc';
@@ -32,7 +33,7 @@ function toRows(item: any, materialId: string): UsageRow[] {
             const required = lumpSum ? 1 : Number((Number(line.perUnitQty) * target).toFixed(2));
             const qty = target === 0 ? 0
                 : (line.freezeAndEdit || line.freeze_and_edit) ? line.roundOffQty
-                    : lumpSum ? 1 : line.applyRounding !== false ? Math.ceil(required) : required;
+                    : lumpSum ? 1 : line.applyRounding !== false ? ceilQty(required) : required;
             found.push({ qty: Number(qty) || 0, unit: line.unit || '' });
         });
     }

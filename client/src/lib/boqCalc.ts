@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 /**
  * BOQ Calculation Engine
  * Single source of truth for all BOQ math — matches Excel BOQ logic.
@@ -36,7 +37,7 @@ export type ComputedLine = MaterialLine & {
     perUnitQty: number;           // effectiveQty / baseRequiredQty
 
     scaledQty: number;            // perUnitQty * targetRequiredQty
-    roundOffQty: number;          // Math.ceil(scaledQty)
+    roundOffQty: number;          // ceilQty(scaledQty)
     supplyAmount: number;         // roundOffQty * supplyRate
     installAmount: number;        // roundOffQty * installRate
     lineTotal: number;            // supplyAmount + installAmount
@@ -64,7 +65,7 @@ export function computeBoq(
 ): BoqResult {
     const safeBasis = basis || {} as ConfigBasis;
     const safeLines = Array.isArray(lines) ? lines : [];
-    
+
     const base = Number(safeBasis.baseRequiredQty) || 1; // avoid div-by-zero
     const target = Number(targetRequiredQty) || 0;
     // Wastage is ALWAYS stored and entered as a percentage (e.g. 5 = 5%).
@@ -89,11 +90,11 @@ export function computeBoq(
         // This establishes a fixed "Rounded Qty per Basis Unit" which is then scaled linearly.
         // Example: If 16.5 units are needed for 100 Sqft, we round to 17. 
         // The rate becomes 17/100 = 0.17 per Sqft.
-        const roundedQtyAtBasis = applyR ? Math.ceil(effectiveQtyAtBasis) : effectiveQtyAtBasis;
+        const roundedQtyAtBasis = applyR ? ceilQty(effectiveQtyAtBasis) : effectiveQtyAtBasis;
         const perUnitQty = base > 0 ? roundedQtyAtBasis / base : 0;
 
         const scaledQty = isFrozenQty ? roundedQtyAtBasis : perUnitQty * target;
-        const roundOffQty = isFrozenQty ? roundedQtyAtBasis : (applyR ? Math.ceil(scaledQty) : scaledQty);
+        const roundOffQty = isFrozenQty ? roundedQtyAtBasis : (applyR ? ceilQty(scaledQty) : scaledQty);
 
         const supplyRate = Number(l.supplyRate) || 0;
         const installRate = Number(l.installRate) || 0;

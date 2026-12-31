@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Reorder, useDragControls } from "framer-motion";
 import { ChevronUp, ChevronDown, Loader2, CheckCircle2, XCircle, Lock, History, Clock, Briefcase, MapPin, IndianRupee, AlertCircle, FileText, GripVertical, Plus, Search, Users } from "lucide-react";
@@ -301,7 +302,7 @@ function BoqItemCard({ boqItem, boqIdx, isVersionSubmitted, expandedProductIds, 
       const reqQty = isFrozenQty ? Number((qty * base).toFixed(2)) : Number((qty * (tableData.targetRequiredQty || 1)).toFixed(2));
 
       const applyR = line.apply_rounding !== undefined ? Boolean(line.apply_rounding) : (line.applyRounding !== undefined ? Boolean(line.applyRounding) : true);
-      const roundOff = applyR ? Math.ceil(reqQty) : reqQty;
+      const roundOff = applyR ? ceilQty(reqQty) : reqQty;
       return {
         title: line.name, description: line.name, unit: line.unit, shop_name: line.shop_name,
         qtyPerSqf: qty, requiredQty: reqQty, roundOff: roundOff,

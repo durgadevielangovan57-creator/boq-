@@ -18,6 +18,7 @@
  *  - Disabled (503) until PMS_BASE_URL / PMS_EMP_CODE / PMS_PASSWORD are set.
  *  - Never edits or deletes anything in PMS; re-sync only adds NEW tasks.
  */
+import { ceilQty } from "../shared/ceilQty";
 import type { Express, Request, Response } from "express";
 import { query } from "./db/client";
 import { authMiddleware } from "./middleware";
@@ -179,10 +180,10 @@ export function bomLinesOfItem(tableData: any): any[] {
                     l.freeze_and_edit === true || l.freeze_and_edit === "true" || l.freeze_and_edit === 1;
 
                 const effectiveQtyAtBasis = baseQty + wastageQty;
-                const roundedQtyAtBasis = applyR ? Math.ceil(effectiveQtyAtBasis) : effectiveQtyAtBasis;
+                const roundedQtyAtBasis = applyR ? ceilQty(effectiveQtyAtBasis) : effectiveQtyAtBasis;
                 const perUnitQty = base > 0 ? roundedQtyAtBasis / base : 0;
                 const scaledQty = isFrozen ? roundedQtyAtBasis : Number((perUnitQty * target).toFixed(2));
-                const qty = isFrozen ? roundedQtyAtBasis : applyR ? Math.ceil(scaledQty) : scaledQty;
+                const qty = isFrozen ? roundedQtyAtBasis : applyR ? ceilQty(scaledQty) : scaledQty;
 
                 lines.push({ ...l, qty, item: l.name || l.material_name || "Unknown Item" });
             }

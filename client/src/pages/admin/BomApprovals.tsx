@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 import { Can } from "@/lib/access";
 import React, { useEffect, useState } from "react";
 import { Layout } from "@/components/layout/Layout";
@@ -616,7 +617,7 @@ export default function BomApprovals() {
                                                                             const sRate = Number(it.supply_rate ?? it.supplyRate ?? 0) || 0;
                                                                             const iRate = Number(it.install_rate ?? it.installRate ?? 0) || 0;
                                                                             const rateVal = Number(it.rate ?? (sRate + iRate)) || (sRate + iRate);
-                                                                            const finalRoundOff = it.roundOff !== undefined ? it.roundOff : Math.ceil(qty);
+                                                                            const finalRoundOff = it.roundOff !== undefined ? it.roundOff : ceilQty(qty);
                                                                             return {
                                                                                 ...it,
                                                                                 manual: true,
@@ -643,7 +644,7 @@ export default function BomApprovals() {
                                                                         const sRate = Number(it.supply_rate ?? it.supplyRate ?? 0) || 0;
                                                                         const iRate = Number(it.install_rate ?? it.installRate ?? 0) || 0;
                                                                         const rateVal = Number(it.rate ?? (sRate + iRate)) || (sRate + iRate);
-                                                                        const finalRoundOff = it.roundOff !== undefined ? it.roundOff : Math.ceil(qty);
+                                                                        const finalRoundOff = it.roundOff !== undefined ? it.roundOff : ceilQty(qty);
                                                                         return {
                                                                             ...it,
                                                                             qtyPerSqf: it.qtyPerSqf ?? 0,

@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { Reorder, useDragControls } from "framer-motion";
 import { ChevronUp, ChevronDown, Loader2, CheckCircle2, Lock, Unlock, History, Clock, Briefcase, MapPin, IndianRupee, GripVertical, Search, ArrowUp, ArrowLeft, ArrowRight, ArrowDown, Plus, Trash2, Save, MessageSquare, Users, ChevronsUpDown, Check, X, RefreshCw, Star, Edit, Reply, AlertTriangle, Zap, Store, FolderOpen, SlidersHorizontal, Settings, Package, PackagePlus, ListPlus, ClipboardList, Rows3, Send, FileSpreadsheet, FileText } from "lucide-react";
@@ -2339,7 +2340,7 @@ export default function CreateBom() {
           if (line.original_rate !== undefined && line.original_rate !== null && amendStatus !== 'approved') rate = Number(line.original_rate);
           const isLumpSum = (line.unit || "").toLowerCase() === "ls";
           const reqQty = isFrozen ? line.roundOffQty : (isLumpSum ? 1 : Number((qty * targetQtyEngine).toFixed(2)));
-          const roundOff = isFrozen ? line.roundOffQty : (isLumpSum ? 1 : (line.applyRounding !== false ? Math.ceil(reqQty) : reqQty));
+          const roundOff = isFrozen ? line.roundOffQty : (isLumpSum ? 1 : (line.applyRounding !== false ? ceilQty(reqQty) : reqQty));
           pushLine(line.shop_name, line.name, line.unit, Number(roundOff) || 0, rate, line.id || line.materialId || null);
         });
         step11Items.forEach((it: any, s11Idx: number) => {
@@ -2364,7 +2365,7 @@ export default function CreateBom() {
           const isLumpSum = u.toLowerCase() === "ls";
           const isManual = it.manual || !td.materialLines;
           const scaledQty = isManual ? (isLumpSum ? 1 : baseQty) : (isLumpSum ? 1 : Number((baseQty * target).toFixed(2)));
-          const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? Math.ceil(scaledQty) : scaledQty;
+          const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? ceilQty(scaledQty) : scaledQty;
           const sRate = Number(getEditedValue(itemKey, "supply_rate", it.supply_rate ?? 0)) || 0;
           const iRate = Number(getEditedValue(itemKey, "install_rate", it.install_rate ?? 0)) || 0;
           const rate = Number(getEditedValue(itemKey, "rate", sRate + iRate)) || (sRate + iRate);
@@ -2414,7 +2415,7 @@ export default function CreateBom() {
 
             const isLumpSumLine = (line.unit || "").toLowerCase() === "ls";
             const reqQty = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : Number((qty * target).toFixed(2)));
-            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? Math.ceil(reqQty) : reqQty));
+            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? ceilQty(reqQty) : reqQty));
 
             totalAmount += Number((roundOff * rate).toFixed(2));
           });
@@ -2446,7 +2447,7 @@ export default function CreateBom() {
         const isLumpSum = u.toLowerCase() === "ls";
         const isManual = it.manual || !td.materialLines;
         const scaledQty = isManual ? (isLumpSum ? 1 : baseQty) : (isLumpSum ? 1 : Number((baseQty * target).toFixed(2)));
-        const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? Math.ceil(scaledQty) : scaledQty;
+        const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? ceilQty(scaledQty) : scaledQty;
         const sRate = Number(getEditedValue(itemKey, "supply_rate", it.supply_rate ?? 0)) || 0;
         const iRate = Number(getEditedValue(itemKey, "install_rate", it.install_rate ?? 0)) || 0;
         const rate = Number(getEditedValue(itemKey, "rate", sRate + iRate)) || (sRate + iRate);
@@ -3312,7 +3313,7 @@ export default function CreateBom() {
             }
             const isLumpSumLine = (line.unit || "").toLowerCase() === "ls";
             const reqQty = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : Number((qty * targetQtyEngine).toFixed(2)));
-            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? Math.ceil(reqQty) : reqQty));
+            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? ceilQty(reqQty) : reqQty));
             return {
               title: line.name, description: line.name, unit: line.unit, shop_name: line.shop_name,
               qtyPerSqf: isLumpSumLine ? 1 : qty, requiredQty: reqQty, roundOff: roundOff,
@@ -3351,7 +3352,7 @@ export default function CreateBom() {
             // FIX: Match UI logic — manual items should NOT be scaled by target
             const isManual = it.manual || !tableData.materialLines;
             const scaledQty = isManual ? (isLumpSum ? 1 : baseQty) : (isLumpSum ? 1 : Number((baseQty * target).toFixed(2)));
-            const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? Math.ceil(scaledQty) : scaledQty;
+            const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? ceilQty(scaledQty) : scaledQty;
             const sRate = Number(getEditedValue(itemKey, "supply_rate", it.supply_rate ?? 0)) || 0;
             const iRate = Number(getEditedValue(itemKey, "install_rate", it.install_rate ?? 0)) || 0;
             const rate = Number(getEditedValue(itemKey, "rate", sRate + iRate)) || (sRate + iRate);
@@ -3587,7 +3588,7 @@ export default function CreateBom() {
             }
             const isLumpSumLine = (line.unit || "").toLowerCase() === "ls";
             const reqQty = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : Number((qty * targetQtyEngine).toFixed(2)));
-            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? Math.ceil(reqQty) : reqQty));
+            const roundOff = isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? ceilQty(reqQty) : reqQty));
             return {
               title: line.name, description: line.name, unit: line.unit, shop_name: line.shop_name,
               qtyPerSqf: isLumpSumLine ? 1 : qty, requiredQty: reqQty, roundOff: roundOff,
@@ -3624,7 +3625,7 @@ export default function CreateBom() {
             const isLumpSum = u.toLowerCase() === "ls";
             const isManual = it.manual || !td.materialLines;
             const scaledQty = isManual ? (isLumpSum ? 1 : baseQty) : (isLumpSum ? 1 : Number((baseQty * target).toFixed(2)));
-            const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? Math.ceil(scaledQty) : scaledQty;
+            const roundOff = (it.applyRounding !== false && !isManual && !isLumpSum) ? ceilQty(scaledQty) : scaledQty;
             const sRate = Number(getEditedValue(key, "supply_rate", it.supply_rate ?? 0)) || 0;
             const iRate = Number(getEditedValue(key, "install_rate", it.install_rate ?? 0)) || 0;
             const rate = Number(getEditedValue(key, "rate", sRate + iRate)) || (sRate + iRate);

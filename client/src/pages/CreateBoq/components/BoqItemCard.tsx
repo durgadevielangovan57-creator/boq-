@@ -1,3 +1,4 @@
+import { ceilQty } from "@shared/ceilQty";
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import type { TemplateLiveState } from "./templateSnapshot";
 import { Reorder, useDragControls } from "framer-motion";
@@ -479,7 +480,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
 
       const isLumpSumLine = (line.unit || "").toLowerCase() === "ls";
       const reqQty = calculationTarget === 0 ? 0 : (isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : Number((qty * calculationTarget).toFixed(2))));
-      const roundOff = calculationTarget === 0 ? 0 : (isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? Math.ceil(reqQty) : reqQty)));
+      const roundOff = calculationTarget === 0 ? 0 : (isFrozen ? line.roundOffQty : (isLumpSumLine ? 1 : (line.applyRounding !== false ? ceilQty(reqQty) : reqQty)));
 
       return {
         title: line.name, description: getEditedValue(itemKey, "description", line.description || line.name), unit: line.unit, shop_name: line.shop_name,
@@ -565,7 +566,7 @@ export const BoqItemCard = React.memo(function BoqItemCard({ boqItem, boqIdx, is
       const isManual = it.manual || !tableData.materialLines;
       const isLumpSumLine = (it.unit || "").toLowerCase() === "ls";
       const scaledQty = isManual ? (isLumpSumLine ? 1 : baseQty) : (calculationTarget === 0 ? 0 : (isLumpSumLine ? 1 : Number((baseQty * calculationTarget).toFixed(2))));
-      const roundOff = isManual ? scaledQty : (calculationTarget === 0 ? 0 : ((it.applyRounding !== false && !isLumpSumLine) ? Math.ceil(scaledQty) : scaledQty));
+      const roundOff = isManual ? scaledQty : (calculationTarget === 0 ? 0 : ((it.applyRounding !== false && !isLumpSumLine) ? ceilQty(scaledQty) : scaledQty));
       const amount = Number((roundOff * rate).toFixed(2));
       const originalEngineRate = Number(it.supply_rate || 0) + Number(it.install_rate || 0);
       return {

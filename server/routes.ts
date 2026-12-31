@@ -1,3 +1,4 @@
+import { ceilQty } from "../shared/ceilQty";
 import type { Express, Request, Response } from "express";
 import {
   registerVendorOnboardingRoutes, normalizeEmail, findUserByEmail, findShopByVendorEmail,
@@ -13899,14 +13900,14 @@ export async function registerRoutes(
 
                 // Include wastage so PO matches BOM exactly
                 const effectiveQtyAtBasis = baseQty + wastageQty;
-                const roundedQtyAtBasis = applyR ? Math.ceil(effectiveQtyAtBasis) : effectiveQtyAtBasis;
+                const roundedQtyAtBasis = applyR ? ceilQty(effectiveQtyAtBasis) : effectiveQtyAtBasis;
                 // Always recompute fresh from current base/wastage/rounding so PO qty matches
                 // the BOM exactly (including wastage). Do NOT fall back to any stored l.perUnitQty —
                 // that field can go stale after edits and silently drop wastage from just that line.
                 const perUnitQty = base > 0 ? roundedQtyAtBasis / base : 0;
 
                 const scaledQty = isFrozenQty ? roundedQtyAtBasis : Number((perUnitQty * target).toFixed(2));
-                const roundOffQty = isFrozenQty ? roundedQtyAtBasis : (applyR ? Math.ceil(scaledQty) : scaledQty);
+                const roundOffQty = isFrozenQty ? roundedQtyAtBasis : (applyR ? ceilQty(scaledQty) : scaledQty);
 
                 const sRate = Number(l.supply_rate || l.supplyRate || 0);
                 const iRate = Number(l.install_rate || l.installRate || 0);
@@ -14932,7 +14933,7 @@ export async function registerRoutes(
               tableData.materialLines.forEach((l: any) => {
                 const baseQty = Number(l.baseQty || l.qty || 0);
                 const applyR = l.apply_rounding !== undefined ? Boolean(l.apply_rounding) : true;
-                const roundedQtyAtBasis = applyR ? Math.ceil(baseQty) : baseQty;
+                const roundedQtyAtBasis = applyR ? ceilQty(baseQty) : baseQty;
                 const perUnitQty = l.perUnitQty !== undefined ? Number(l.perUnitQty) : (base > 0 ? roundedQtyAtBasis / base : 0);
                 const theoreticalQty = perUnitQty * target;
 
